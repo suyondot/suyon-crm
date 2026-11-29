@@ -739,6 +739,40 @@ export const MIGRATIONS = [
     name: 'postventa: la IA responde dudas de clientas ya agendadas con el bot en pausa',
     sql: ['ALTER TABLE bot_settings ADD COLUMN postventa_on INTEGER'],
   },
+  {
+    id: 37,
+    name: 'Orión Vestido (tienda 8): Negro y Rosado bebé agotados, Perla (blanco) disponible',
+    sql: [
+      `UPDATE bot_settings SET ia_prompt = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(ia_prompt,
+          'Acepta SOLO los 7 colores disponibles: Negro, Rojo, Rosado bebé, Azul noche, Celeste bebé, Marrón y Beige (hay los 7 en S, M y L).',
+          'Acepta SOLO los colores disponibles: Rojo, Azul noche, Celeste bebé, Marrón, Beige y Perla (hay todos en S, M y L). Negro y Rosado bebé están AGOTADOS.'),
+          'COLORES DISPONIBLES (nombres oficiales): Negro, Rojo, Rosado bebé, Azul noche, Celeste bebé, Marrón y Beige. Hay los 7 en S, M y L. Negro y Rojo son los más pedidos.',
+          'COLORES DISPONIBLES (nombres oficiales): Rojo, Azul noche, Celeste bebé, Marrón, Beige y Perla (blanco). Hay todos en S, M y L. AGOTADOS por ahora: Negro y Rosado bebé. Rojo y Perla son los más pedidos.'),
+          'dile que hay 7 colores (negro, rojo, rosado bebé, azul noche, celeste bebé, marrón y beige)',
+          'dile que hay 6 colores (rojo, azul noche, celeste bebé, marrón, beige y perla; el negro y el rosado bebé se agotaron)'),
+          'Blanco u otro color: no lo tenemos; ofrece el más parecido.',
+          '"Blanco", "hueso" o "perla" = Perla (sí lo tenemos). Otro color: no lo tenemos; ofrece el más parecido.'),
+          'Por ahora tenemos este vestido en 7 colores',
+          'Por ahora tenemos este vestido en 6 colores')
+        WHERE store_id = 8`,
+      `UPDATE bot_settings SET ia_prompt = ia_prompt || char(10) || char(10) || '## COLORES AL DÍA (29 nov · esto manda sobre cualquier otra parte que hable de colores)
+- DISPONIBLES: Rojo, Azul noche, Celeste bebé, Marrón, Beige y Perla (blanco). Hay todos en S, M y L.
+- AGOTADOS por ahora: Negro y Rosado bebé (aunque salgan en la imagen de colores). Nunca los pongas en un pedido ni en un formulario.
+- Si pide negro: «El negro se nos agotó por ahora 🙈 Te recomiendo el Azul noche o el Marrón, que también son súper elegantes 😍 ¿Cuál te gusta?».
+- Si pide rosado: «El rosado bebé se nos agotó por ahora 🙈 Te recomiendo el Perla o el Celeste bebé, igual de lindos 😍 ¿Cuál te gusta?».
+- Si elige por número de la imagen y ese número es el negro o el rosado, dile lo mismo y ofrécele los otros.
+- «Blanco», «hueso», «perla», «marfil» = Perla (SÍ lo tenemos). «Crema», «nude», «camel» = Beige.
+- Los más pedidos ahora: Rojo y Perla.'
+        WHERE store_id = 8 AND ia_prompt IS NOT NULL AND ia_prompt NOT LIKE '%COLORES AL DÍA%'`,
+      `UPDATE bot_flows SET graph = REPLACE(REPLACE(graph,
+          'El Negro y el Rojo son los más pedidos', 'El Rojo y el Perla son los más pedidos'),
+          '7 colores', '6 colores')
+        WHERE store_id = 8`,
+      `UPDATE stores SET order_cfg = json_set(COALESCE(order_cfg, '{}'), '$.colores',
+          json_array('Rojo', 'Azul noche', 'Celeste bebé', 'Marrón', 'Beige', 'Perla', 'Negro', 'Rosado bebé')), rev = rev + 1
+        WHERE id = 8 AND json_valid(COALESCE(order_cfg, '{}'))`,
+    ],
+  },
 ];
 
 let ready = null;
