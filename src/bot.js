@@ -1052,11 +1052,11 @@ const COLOR_GRUPOS = [
   ['azul', 'navy', 'marino', 'noche'],
   ['beige', 'nude', 'camel', 'arena', 'crema'],
   ['celeste', 'celestito', 'bebe', 'cielo'],
-  ['rosa', 'rosado', 'rosada', 'fucsia', 'palo'],
-  ['verde', 'militar', 'olivo', 'esmeralda'],
+  ['rosa', 'rosado', 'rosada', 'fucsia', 'palo', 'malva', 'malvia', 'mauve'],
+  ['verde', 'militar', 'olivo', 'oliva', 'esmeralda'],
   ['marron', 'cafe', 'chocolate'],
   ['morado', 'morada', 'lila', 'lavanda', 'purpura'],
-  ['amarillo', 'mostaza'],
+  ['amarillo', 'mostaza', 'ladrillo'],
   ['naranja', 'coral'],
 ];
 const nrm = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
