@@ -5,8 +5,8 @@ import { sendText, uploadMedia, sendMediaById, kindForMime, sendButtons, sendLis
 import { PROMPT_PANTALON, KNOWLEDGE_PANTALON, PROMPT_GENERICO } from './bot-template.js';
 import { iaAllowed } from './billetera.js';
 import { fechaValida, proximosDias, diaTexto, programarFecha, fechaRecordar } from './fecha.js';
-import { draftFromChat, insertOrder, cfgOf, cfgForChat, varsFromForm, modoFor, pedidoAbierto, preciosDeChat, lugarLima, parseColores, priceFor, storeColors, avisoCantidad, shape, itemsText, MODOS, addEvent } from './orders.js';
-import { agenciesNear, agenciesIn, agencyOptions, matchAgency } from './shalom.js';
+import { zonasSin, draftFromChat, insertOrder, cfgOf, cfgForChat, varsFromForm, modoFor, pedidoAbierto, preciosDeChat, lugarLima, parseColores, priceFor, storeColors, avisoCantidad, shape, itemsText, MODOS, addEvent } from './orders.js';
+import { agenciesNear, agenciesIn, agencyOptions, matchAgency, agenciesByPoint } from './shalom.js';
 import { onOrderCreated } from './automations.js';
 import { storeBlocked, loadPlan, priceText } from './billing.js';
 import { addSpend } from './saldo.js';
@@ -1212,7 +1212,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   }
   const limit = Math.min(Math.max(Number(settings.ia_history) || 50, 4), 100);
   const { results } = await env.DB.prepare(
-    "SELECT id, direction, sender, type, body, transcript, media_key, media_mime FROM messages WHERE chat_id = ? AND sender != 'sys' ORDER BY id DESC LIMIT ?"
+    "SELECT id, direction, sender, type, body, transcript, media_key, media_mime, extra FROM messages WHERE chat_id = ? AND sender != 'sys' ORDER BY id DESC LIMIT ?"
   ).bind(chat.id, limit).all();
   results.reverse();
   const seenId = results.filter((m) => m.direction === 'in').reduce((a, m) => Math.max(a, m.id), 0);
@@ -1241,6 +1241,27 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
       if (v) {
         vars.talla = v;
         break;
+      }
+    }
+  }
+  // ¿Mandó su ubicación de WhatsApp? Se buscan las agencias Shalom más cercanas (WhatsApp no da la IP ni la ubicación sola)
+  let ubic = null;
+  const locMsg = results.slice(lastOut + 1).filter((m) => m.direction === 'in' && m.type === 'location').pop();
+  if (locMsg && settings.agencias_on !== 0) {
+    let lx = {};
+    try {
+      lx = JSON.parse(locMsg.extra || '{}').location || {};
+    } catch {}
+    ubic = await agenciesByPoint(env, lx.latitude, lx.longitude, 3).catch(() => null);
+    if (ubic) {
+      const tc = (x) => String(x || '').toLowerCase().replace(/(^|[\s-])\S/g, (c) => c.toUpperCase());
+      const z = ubic.zona;
+      if (z.lima && z.km < 12) {
+        if (!vars.distrito) vars.distrito = tc(z.dist);
+        if (!vars.destino) vars.destino = 'Lima';
+      } else {
+        if (!vars.destino) vars.destino = tc(z.prov === z.dist ? z.dep : z.prov);
+        if (!vars.distrito) vars.distrito = tc(z.dist);
       }
     }
   }
@@ -1332,6 +1353,14 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
     const zona = (ag.zonas || []).find((z) => z.t.toLowerCase() === lastIn);
     if (zona) near = await agenciesIn(env, ag.nivel, zona.n, ag.dep).catch(() => null);
     // (si pidió Shalom / agencia, aunque sea de Lima, buscarAgencias también ofrece agencias de Lima)
+    // Su ubicación: en provincia (o Lima sin cobertura / si pidió agencia) se le ofrecen las 3 agencias más cercanas
+    if (!near && ubic) {
+      const z = ubic.zona;
+      const quiere = /shalom|agencia|recoj|recog/i.test([...ins.slice(-4), vars.destino].filter(Boolean).join(' '));
+      const sinCob = zonasSin(cfgOf(store).sin_cobertura).some((x) => !x.parcial && normL(z.dist).includes(normL(x.name)));
+      if (!(z.lima && z.km < 12) || quiere || sinCob) near = ubic;
+      else system += `\n\n## UBICACIÓN DE LA CLIENTA\nMandó su ubicación: está en ${z.dist}, Lima. Ahí llega el motorizado (contra entrega). Úsala como referencia de su dirección; igual pídele su dirección escrita (calle y número) si no la dio.`;
+    }
     if (!near) near = await buscarAgencias();
     if (near && !datosOk()) {
       system += `\n\n## AGENCIA SHALOM: TODAVÍA NO\nLa clienta va por agencia (${near.lugar}). Primero pide sus datos (nombre y apellido, DNI y celular) en un solo mensaje. NO le preguntes la agencia ni la sede todavía: apenas dé sus datos, el sistema le manda la lista de agencias para tocar.`;

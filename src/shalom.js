@@ -200,7 +200,7 @@ async function index(env) {
     } catch {}
     // Palabras propias del nombre de la agencia («QUILLABAMBA», «HUAYCAN»): sirven para encontrar pueblos que no son distrito
     const lw = norm([r.name, String(x.nombre || '').split('/').pop()].join(' ')).split(/[^a-z0-9]+/).filter((w) => w.length >= 6 && !LUGAR_STOP.has(w));
-    return { id: r.id, dep: r.dep, prov: r.prov, dist: r.dist, name: r.name, address: r.address, ok: x.habilitado !== false, horario: x.horario?.hora_atencion || null, n: { dep: norm(r.dep), prov: norm(r.prov), dist: norm(r.dist) }, lw: [...new Set(lw)] };
+    return { id: r.id, dep: r.dep, prov: r.prov, dist: r.dist, name: r.name, address: r.address, ok: x.habilitado !== false, horario: x.horario?.hora_atencion || null, lat: Number(x.latitud) || null, lng: Number(x.longitud) || null, n: { dep: norm(r.dep), prov: norm(r.prov), dist: norm(r.dist) }, lw: [...new Set(lw)] };
   });
   // Lugares conocidos (distrito, provincia, departamento) para encontrarlos dentro del texto
   const places = new Map();
@@ -333,6 +333,36 @@ export async function agenciesIn(env, nivel, name, dep) {
 }
 
 // Opciones para tocar en WhatsApp: título ≤ 24 y descripción ≤ 72, títulos sin repetir
+// La clienta mandó su ubicación de WhatsApp: las agencias Shalom más cercanas (en línea recta)
+export async function agenciesByPoint(env, lat, lng, n = 3) {
+  lat = Number(lat);
+  lng = Number(lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || (!lat && !lng)) return null;
+  const ix = await index(env);
+  if (!ix) return null;
+  const R = 6371;
+  const rad = (x) => (x * Math.PI) / 180;
+  const km = (a) => {
+    const dLat = rad(a.lat - lat);
+    const dLng = rad(a.lng - lng);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat)) * Math.cos(rad(a.lat)) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  };
+  const near = ix.rows.filter((r) => r.ok && r.lat && r.lng && Math.abs(r.lat) <= 20 && Math.abs(r.lng) <= 85).map((r) => ({ r, d: km(r) })).sort((a, b) => a.d - b.d).slice(0, n);
+  if (!near.length || near[0].d > 150) return null; // lejos de toda agencia (o ubicación fuera del Perú)
+  const top = near[0].r;
+  return {
+    kind: 'agencias',
+    lugar: `cerca de tu ubicación (${top.dist || top.prov}, ${top.dep})`,
+    total: near.length,
+    agencias: near.map(({ r, d }) => {
+      const { n: _n, lw: _lw, ...a } = r;
+      return { ...a, km: Math.round(d * 10) / 10 };
+    }),
+    zona: { dep: top.dep, prov: top.prov, dist: top.dist, lima: isLimaDep(top.n.dep) && /^(lima|callao)$/.test(top.n.prov), km: near[0].d },
+  };
+}
+
 export function agencyOptions(list) {
   const used = new Set();
   const max = list.length <= 3 ? 20 : 24; // botones: 20 letras; lista: 24
@@ -340,7 +370,7 @@ export function agencyOptions(list) {
     let title = a.name.length > max ? `${a.name.slice(0, max - 1)}…` : a.name;
     for (let i = 2; used.has(title.toLowerCase()); i++) title = `${a.name.slice(0, max - 4)} ${i}`;
     used.add(title.toLowerCase());
-    const desc = [a.address, a.dist].filter(Boolean).join(' · ');
+    const desc = [a.km != null ? `a ${a.km} km` : null, a.address, a.dist].filter(Boolean).join(' · ');
     return { title, desc: desc.length > 72 ? `${desc.slice(0, 71)}…` : desc, full: `${a.name} — ${a.address || ''} (${[a.dist, a.prov, a.dep].filter(Boolean).join(', ')})` };
   });
 }

@@ -87,8 +87,8 @@ const meta = http.createServer(async (req, res) => {
     if (p === 'shalom/v1/agencies') {
       // Formato real: { items: [...] } y ?page=N (100 por página)
       const all = [
-        { id: 1, nombre: 'PUNO / PUNO / PUNO / PUNO CENTRO', lugar_over: 'PUNO CENTRO', departamento: 'PUNO', provincia: 'PUNO', direccion: 'Jr. Lima 123', habilitado: true, horario: { hora_atencion: 'LUNES A SÁBADO 8 AM A 8 PM' } },
-        { id: 2, nombre: 'PUNO / SAN ROMÁN / JULIACA / JULIACA TERMINAL', lugar_over: 'JULIACA TERMINAL', departamento: 'PUNO', provincia: 'SAN ROMÁN', direccion: 'Av. Circunvalación 45', habilitado: true },
+        { id: 1, nombre: 'PUNO / PUNO / PUNO / PUNO CENTRO', lugar_over: 'PUNO CENTRO', departamento: 'PUNO', provincia: 'PUNO', direccion: 'Jr. Lima 123', habilitado: true, latitud: '-15.8400', longitud: '-70.0230', horario: { hora_atencion: 'LUNES A SÁBADO 8 AM A 8 PM' } },
+        { id: 2, nombre: 'PUNO / SAN ROMÁN / JULIACA / JULIACA TERMINAL', lugar_over: 'JULIACA TERMINAL', departamento: 'PUNO', provincia: 'SAN ROMÁN', direccion: 'Av. Circunvalación 45', habilitado: true, latitud: '-15.4960', longitud: '-70.1330' },
         { id: 3, nombre: 'AREQUIPA / AREQUIPA / CAYMA / AREQUIPA CAYMA', lugar_over: 'AREQUIPA CAYMA', departamento: 'AREQUIPA', provincia: 'AREQUIPA', direccion: 'Av. Ejército 900', habilitado: false },
         { id: 4, nombre: 'LIMA / LIMA / MIRAFLORES / AV LARCO', lugar_over: 'AV LARCO', departamento: 'LIMA', provincia: 'LIMA', direccion: 'Av. Larco 100', habilitado: true },
         { id: 5, nombre: 'LIMA / LIMA / ANCON / ANCON CENTRO', lugar_over: 'ANCON CENTRO', departamento: 'LIMA', provincia: 'LIMA', direccion: 'Jr. Ancón 5', habilitado: true },
@@ -2289,6 +2289,16 @@ try {
     assert.ok(JSON.stringify(list.extra || '').includes('JULIACA TERMINAL'), 'lista para tocar');
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'JULIACA TERMINAL' });
     assert.match(sm.chat.vars.sede_shalom, /^JULIACA TERMINAL — Av\. Circunvalación 45 \(JULIACA, SAN ROMÁN, PUNO\)$/, 'queda la sede exacta');
+    // Manda su ubicación de WhatsApp (cerca de Juliaca): las agencias más cercanas, la primera Juliaca Terminal
+    await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
+    sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' });
+    await conDatos(sm);
+    n = iaCalls.length;
+    sm = await call('POST', `/api/stores/${sid}/sim/send`, { location: { latitude: -15.50, longitude: -70.14 } });
+    assert.match(iaCalls.slice(n).pop().system, /AGENCIAS SHALOM EN cerca de tu ubicación \(JULIACA, PUNO\)[\s\S]*1\. JULIACA TERMINAL/);
+    const lst2 = sm.messages.filter((m) => m.sender === 'bot').pop();
+    assert.ok(/cerca de tu ubicación/.test(lst2.body) && /a 0\.\d km/.test(JSON.stringify(lst2.extra || '')), lst2.body + JSON.stringify(lst2.extra));
+    assert.equal(sm.chat.vars.distrito, 'Juliaca');
     // Lima con cobertura: no ofrece agencias
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
     await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' });

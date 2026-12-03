@@ -491,6 +491,7 @@ r.post('/stores/:id/sim/send', async (c) => {
   let type = 'text';
   let text = '';
   let file = null;
+  let loc = null;
   if ((c.req.header('content-type') || '').includes('multipart/form-data')) {
     const form = await c.req.formData();
     file = form.get('file');
@@ -500,12 +501,22 @@ r.post('/stores/:id/sim/send', async (c) => {
       if (file.size > 5 * 1048576) fail(413, 'La foto pasa de 5 MB.');
       type = 'image';
     } else file = null;
-  } else text = String((await body(c)).text || '').trim();
+  } else {
+    const b = await body(c);
+    text = String(b.text || '').trim();
+    // Ubicación de WhatsApp (para probar las agencias más cercanas)
+    const lat = Number(b.location?.latitude), lng = Number(b.location?.longitude);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && (lat || lng)) {
+      type = 'location';
+      loc = { latitude: lat, longitude: lng, name: clip(String(b.location.name || ''), 100) || undefined };
+      text = text || loc.name || 'Ubicación';
+    }
+  }
   if (!text && !file) fail(400, 'Escribe un mensaje.');
   const t = now();
   const ins = await db.prepare(
-    `INSERT INTO messages (chat_id, store_id, direction, sender, type, body, media_mime, media_status, created_at, updated_at) VALUES (?, ?, 'in', 'cli', ?, ?, ?, ?, ?, ?)`
-  ).bind(chat.id, st.id, type, clip(text, 4000) || null, file ? file.type : null, file ? 'ok' : null, t, t).run();
+    `INSERT INTO messages (chat_id, store_id, direction, sender, type, body, media_mime, media_status, extra, created_at, updated_at) VALUES (?, ?, 'in', 'cli', ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(chat.id, st.id, type, clip(text, 4000) || null, file ? file.type : null, file ? 'ok' : null, loc ? JSON.stringify({ location: loc }) : null, t, t).run();
   const msgId = ins.meta.last_row_id;
   if (file) {
     const key = mediaKey(st.id, chat.id, msgId);
