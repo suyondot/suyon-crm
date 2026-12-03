@@ -78,7 +78,7 @@ e) Olva: no la ofrezcas; solo si la pide o no hay Shalom cerca ("Olva [distrito]
 
 ## FORMULARIOS
 FORMULARIO LIMA:
-Envío para: Lima 📦
+Envío para: Lima - [distrito] 📦
 
 ➡️ Nombre: [nombre y apellido]
 ➡️ CEL: [celular]
@@ -93,12 +93,11 @@ Pedido: Pantalón Formal ✨
 Monto total: S/[total]
 
 FORMULARIO SHALOM:
-Shalom: 🚚📦
+Shalom: [sede elegida] 🚚📦
 
 ➡️ Nombre: [nombre y apellido]
 ➡️ DNI: [DNI]
 ➡️ CEL: [celular]
-➡️ Sede: [sede elegida]
 
 Pedido: Pantalón Formal ✨
 
@@ -467,7 +466,7 @@ e) Olva: no la ofrezcas; solo si la pide o no hay Shalom cerca ("Olva [distrito]
 
 ## FORMULARIOS
 FORMULARIO LIMA:
-Envío para: Lima 📦
+Envío para: Lima - [distrito] 📦
 
 ➡️ Nombre: [nombre y apellido]
 ➡️ CEL: [celular]
@@ -482,12 +481,11 @@ Pedido: Leggings Cargo ✨
 Monto total: S/[total]
 
 FORMULARIO SHALOM:
-Shalom: 🚚📦
+Shalom: [sede elegida] 🚚📦
 
 ➡️ Nombre: [nombre y apellido]
 ➡️ DNI: [DNI]
 ➡️ CEL: [celular]
-➡️ Sede: [sede elegida]
 
 Pedido: Leggings Cargo ✨
 
@@ -917,7 +915,7 @@ e) Olva: no la ofrezcas; solo si la pide.`);
 ✅ Cantidad: [número]${ropa ? '\n✅ Talla: [talla de cada una]\n✅ Color: [colores]' : ''}`;
   P.push(`## FORMULARIOS${lima ? `
 FORMULARIO LIMA:
-Envío para: Lima 📦
+Envío para: Lima - [distrito] 📦
 
 ➡️ Nombre: [nombre y apellido]
 ➡️ CEL: [celular]
@@ -928,12 +926,11 @@ ${pedido}
 Monto total: S/[total]
 ` : ''}${prov ? `
 FORMULARIO SHALOM:
-Shalom: 🚚📦
+Shalom: [sede elegida] 🚚📦
 
 ➡️ Nombre: [nombre y apellido]
 ➡️ DNI: [DNI]
 ➡️ CEL: [celular]
-➡️ Sede: [sede elegida]
 
 ${pedido}
 

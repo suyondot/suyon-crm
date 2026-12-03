@@ -71,6 +71,10 @@ export async function mensajeAlAgendar(env, store, chatId, zona, userId) {
     const dia = diaTexto(fe).toUpperCase();
     text = (zona === 'lima' ? a.lima_manana : a.prov_manana).replace(/\{entrega\}/g, dia);
   }
+  // Si ese mismo texto ya salió en las últimas 24 h (la IA o el equipo), no se repite
+  const norm = (x) => String(x || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const { results: prev } = await env.DB.prepare("SELECT body FROM messages WHERE chat_id = ? AND direction = 'out' AND created_at > ? ORDER BY id DESC LIMIT 30").bind(chat.id, now() - 864e5).all();
+  if (prev.some((m) => norm(m.body) === norm(text))) return { skipped: 'repetido' };
   const t = now();
   const r = await env.DB.prepare(
     `INSERT INTO messages (chat_id, store_id, direction, sender, user_id, type, body, status, extra, created_at, updated_at) VALUES (?, ?, 'out', 'ase', ?, 'text', ?, 'sending', ?, ?, ?)`

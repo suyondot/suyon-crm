@@ -542,6 +542,16 @@ try {
     assert.equal(pendienteDe(st0, { destino: 'Lima' }, ''), null, 'falta el distrito');
     assert.equal(pendienteDe(st0, {}, 'Shalom: 🚚📦\n➡️ Sede: X\nPedido: Leggings\nMonto restante: S/179'), 'YAPE PENDIENTE');
     assert.equal(pendienteDe(st0, {}, 'Envío para: Lima 📦\n➡️ Dirección: Av. 1\nPedido: Leggings'), 'LIMA PENDIENTE');
+    assert.equal(pendienteDe(st0, {}, 'Envío para: Lima - Los Olivos 📦\n➡️ Dirección: Av. 1\nPedido: Leggings'), 'LIMA PENDIENTE');
+    {
+      const { formText, varsFromForm: vff } = await import('../src/orders.js');
+      const ft = formText({ modo: 'lima', distrito: 'Los Olivos', direccion: 'Av. 1', nombre: 'Ana', items: [], total: 89 }, { producto: 'Jumper' });
+      assert.match(ft, /^Envío para: Lima - Los Olivos 📦/);
+      const fo = formText({ modo: 'agencia', courier: 'olva', sede: 'Olva Trujillo Centro', nombre: 'Ana', items: [], total: 89, adelanto: 30 }, { producto: 'Jumper' });
+      assert.match(fo, /^Olva: Olva Trujillo Centro 🚚📦/);
+      assert.equal(vff('Shalom: Piura Centro 🚚📦\n➡️ Nombre: Ana\nPedido: X ✨\n✅ Cantidad: 1').sede_shalom, 'Piura Centro');
+      assert.equal(vff('Shalom: [sede elegida] 🚚📦\n➡️ Nombre: Ana\nPedido: X ✨\n✅ Cantidad: 1').sede_shalom, undefined);
+    }
   });
   await step('crear, renombrar y borrar etiqueta; las automáticas están protegidas', async () => {
     assert.equal((await call('POST', `/api/stores/${store.id}/labels`, { name: 'VIP', color: '--t-blue' })).status, 200);
@@ -1612,7 +1622,7 @@ try {
     // «Copiar formulario» del chat sale del pedido de Shopify, con el formato Shalom de siempre
     const chf = await chatOf('51915555555');
     const fm = await call('GET', `/api/chats/${chf.id}/formulario`);
-    assert.ok(/^Shalom: 🚚📦/.test(fm.texto) && /➡️ DNI: 41085894/.test(fm.texto) && /➡️ Sede: \S/.test(fm.texto) && /Monto total: S\/139/.test(fm.texto), fm.texto);
+    assert.ok(/^Shalom: [^\n]*[A-Za-z][^\n]*🚚📦/.test(fm.texto) && !/➡️ Sede:/.test(fm.texto) && /➡️ DNI: 41085894/.test(fm.texto) && /Monto total: S\/139/.test(fm.texto), fm.texto);
     assert.equal(fm.pedido, o.number);
     const vid = () => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body?.to === '51915555555' && x.body?.type === 'video').pop();
     await until(() => /adelanto de \*S\/30\*/.test(vid()?.body.video.caption || '') || /asesora te env/i.test(lastText()));

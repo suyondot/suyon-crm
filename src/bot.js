@@ -1474,6 +1474,14 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
       reply.mensajes.push({ texto: `¡Gracias${vars.nombre ? `, ${String(vars.nombre).trim().split(/\s+/)[0]}` : ''}! 💕 Ahora elige la agencia Shalom donde vas a recoger 👇` });
     }
   }
+  // «✅ PEDIDO LISTO» lo manda el equipo al poner ✅ LIMA (Mensaje al agendar): la IA no lo repite (pedido de Jordan, 2 dic)
+  if (sendIt && cfgOf(store).al_agendar?.on) {
+    const antes = reply.mensajes.length;
+    reply.mensajes = reply.mensajes.filter((m) => !/PEDIDO LISTO|LLEGA SU PEDIDO/i.test(String(m.texto || '')));
+    if (reply.mensajes.length < antes && !reply.mensajes.some((m) => String(m.texto || '').trim())) {
+      reply.mensajes.push({ texto: '¡Listo! 💕 Tu pedido ya quedó separado. En unos minutos mi compañera te confirma la entrega 😊' });
+    }
+  }
   if (sendIt) {
     const sentMedia = new Set(results.filter((m) => m.direction === 'out' && m.media_key).map((m) => m.media_key));
     // Video de envíos garantizado: si la IA pide los datos de Shalom (DNI) y se olvidó del video, va antes de ese mensaje
