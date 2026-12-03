@@ -4,6 +4,7 @@ import { now, clip, windowOpen, DEFAULT_TZ, localParts, tzOffset, localDay, Http
 import { sendText, uploadMedia, sendMediaById, kindForMime, sendButtons, sendList } from './whatsapp.js';
 import { PROMPT_PANTALON, KNOWLEDGE_PANTALON, PROMPT_GENERICO } from './bot-template.js';
 import { iaAllowed } from './billetera.js';
+import { fechaValida, proximosDias, diaTexto, programarFecha, fechaRecordar } from './fecha.js';
 import { draftFromChat, insertOrder, cfgOf, cfgForChat, varsFromForm, modoFor, pedidoAbierto, preciosDeChat, lugarLima, parseColores, priceFor, storeColors, avisoCantidad, shape, itemsText, MODOS, addEvent } from './orders.js';
 import { agenciesNear, agenciesIn, agencyOptions, matchAgency } from './shalom.js';
 import { onOrderCreated } from './automations.js';
@@ -848,6 +849,11 @@ export function buildSystem(settings, node, labels, vars, assets) {
 ${knowledge ? `## CONOCIMIENTO\n${fillPrompt(knowledge, settings, labels, vars)}\n\n` : ''}## AHORA MISMO (calculado por el sistema, úsalo tal cual)
 Si una clienta de Lima confirma ahora, su pedido llega ${entregaDia(now(), settings.timezone, settings)}, ${String(settings.entrega_horario || DEFAULT_SETTINGS.entrega_horario).replace(/\.+$/, '')}. Donde tu guía diga [HOY/MAÑANA], escribe: ${entregaDia(now(), settings.timezone, settings)}.
 
+## SI QUIERE SU PEDIDO OTRO DÍA (sábado, «el 24», la otra semana…)
+Sí se puede: NO la pases a una asesora por esto. Próximos días: ${proximosDias(settings.timezone)}.${settings.entrega_dom ? '' : ' Los domingos no hay entregas: ofrécele el sábado o el lunes.'}
+- Si no te dio la fecha exacta, pregúntale cuál: «¿Me indicas la fecha exacta, porfa? Por ejemplo, sábado 5 de diciembre 😊».
+- Cuando la tengas, guárdala en "datos" como "fecha_entrega": "AAAA-MM-DD" y dile que se lo dejas separado para ese día, que un día antes le escribes para confirmar y que, si puede, ella también te escriba un día antes 💕. Luego sigue con el cierre normal (datos y confirmación), poniendo ese día en lugar de [HOY/MAÑANA].${vars.fecha_entrega && vars.fecha_entrega >= localDay(now(), settings.timezone) ? `\n- Esta clienta ya eligió: ${diaTexto(vars.fecha_entrega)} (${vars.fecha_entrega}). Usa ese día; no le preguntes otra vez.` : ''}
+
 ## CÓMO DISTINGUIR CELULAR Y DOCUMENTO (Perú)
 - Celular: 9 dígitos y empieza con 9 (ej. 987 654 321).
 - DNI: 8 dígitos; puede empezar con cualquier número, también con 9 (ej. 73559594).
@@ -866,7 +872,7 @@ Responde SOLO con un JSON válido, sin texto antes ni después:
 - "mensajes": cada elemento es un mensaje de WhatsApp separado, en orden. "archivo": la clave de un archivo para adjuntar en ese mensaje, o null. Si solo envías el archivo, deja "texto" vacío.
 - "caso": si la clienta está en uno de estos casos, pon su clave exacta; si no, null.
 ${cases || '(sin casos)'}
-- "datos": lo que la clienta ya dijo de: talla, colores, cantidad, destino, distrito, nombre, celular, dni, direccion, sede_shalom. Solo lo que dijo; no inventes. Cada vez que elija o cambie colores, pon en "colores" TODOS los que lleva (ej. "Negro, 2 Beige") y en "cantidad" el total de prendas.${settings.language && settings.language !== 'es' && LANGS[settings.language] ? `\n\nIDIOMA: escribe los "texto" siempre en ${LANGS[settings.language]}.` : ''}`;
+- "datos": lo que la clienta ya dijo de: talla, colores, cantidad, destino, distrito, nombre, celular, dni, direccion, sede_shalom, fecha_entrega (solo si pidió otro día). Solo lo que dijo; no inventes. Cada vez que elija o cambie colores, pon en "colores" TODOS los que lleva (ej. "Negro, 2 Beige") y en "cantidad" el total de prendas.${settings.language && settings.language !== 'es' && LANGS[settings.language] ? `\n\nIDIOMA: escribe los "texto" siempre en ${LANGS[settings.language]}.` : ''}`;
 }
 
 function historyFor(rows) {
@@ -1423,8 +1429,17 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
     const still = coloresNoPedidos(reply.datos.colores, ins);
     if (still.length) reply.datos.colores = String(reply.datos.colores).split(/\s*,\s*|\s+y\s+/).filter((c) => !still.includes(c.trim())).join(', ');
   }
+  const prevFecha = vars.fecha_entrega || null;
   for (const [k, v] of Object.entries(reply.datos)) if (v != null && String(v).trim()) vars[k] = clip(String(v), 200);
   fixIds(vars, lastIn);
+  // Entrega en el día que eligió: fecha válida (hoy a 45 días) y recordatorios diarios hasta la víspera
+  if (vars.fecha_entrega !== prevFecha) {
+    const f = fechaValida(vars.fecha_entrega, store.timezone, settings);
+    if (f) vars.fecha_entrega = f;
+    else if (prevFecha) vars.fecha_entrega = prevFecha;
+    else delete vars.fecha_entrega;
+    if (f && f !== prevFecha) await programarFecha(env, store, chat, f).catch((e) => console.error('fecha', e));
+  }
   if (celWa && !vars.celular) vars.celular = celWa;
   // «20» (un monto) no es una agencia: caso real Salvia «Sede: 20 (Chancay)»
   if (vars.sede_shalom && vars.sede_shalom !== prevSede && !sedeValida(vars.sede_shalom)) {
@@ -1764,6 +1779,7 @@ async function postventaRun(env, j) {
 export async function runJob(env, j) {
   if (j.kind === 'postventa') return postventaRun(env, j);
   if (j.kind === 'provincia_rec') return (await import('./provincia.js')).provinciaRecordar(env, j);
+  if (j.kind === 'fecha_rec') return fechaRecordar(env, j);
   const store = await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(j.store_id).first();
   const chat = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(j.chat_id).first();
   if (!store || !chat || chat.bot_paused) return;

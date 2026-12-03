@@ -141,7 +141,7 @@ r.get('/chats/:id/pedido-borrador', async (c) => {
   const { chat, store } = await chatFor(c, c.req.param('id'));
   const d = draftFromChat(await chatConForm(c.env, chat), store);
   const e = await defaultEntrega(c.env, store);
-  return c.json({ borrador: { ...d, entrega: d.modo === 'agencia' ? null : e.dia }, horario: e.horario, colores: storeColors(store) });
+  return c.json({ borrador: { ...d, entrega: d.modo === 'agencia' ? null : d.entrega || e.dia }, horario: e.horario, colores: storeColors(store) });
 });
 
 // Datos del bot + lo que falte del último formulario que mandó la IA

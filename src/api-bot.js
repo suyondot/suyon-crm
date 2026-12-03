@@ -453,7 +453,7 @@ async function simState(env, chatId) {
     labels,
     jobs: jobs.map((j) => {
       const seq = flow?.graph.sequences?.find((s) => s.id === j.seq_id);
-      const label = j.kind === 'seq' ? `${seq?.name || 'Seguimiento'} · mensaje ${j.step + 1}` : j.kind === 'ia_follow' ? 'Seguimiento de la IA' : 'Espera de tiempo';
+      const label = j.kind === 'seq' ? `${seq?.name || 'Seguimiento'} · mensaje ${j.step + 1}` : j.kind === 'ia_follow' ? 'Seguimiento de la IA' : j.kind === 'fecha_rec' ? `Recordatorio de su día de entrega (${j.node_id})` : j.kind === 'postventa' ? 'Postventa' : j.kind === 'provincia_rec' ? 'Recordatorio de provincia' : 'Espera de tiempo';
       return { id: j.id, label, run_at: j.run_at };
     }),
   };

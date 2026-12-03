@@ -1,9 +1,10 @@
 // Agendar un chat: crea el pedido con su último formulario (o pasa a Confirmado/Validado el que dejó la IA)
-import { now, windowOpen, localParts, clip } from './util.js';
+import { now, windowOpen, localParts, localDay, clip } from './util.js';
 import { draftFromChat, insertOrder, varsFromForm, cfgOf, avisoCantidad } from './orders.js';
 import { sendText } from './whatsapp.js';
 import { entregaDia, loadSettings } from './bot.js';
 import { onOrderCreated, setOrderStatus } from './automations.js';
+import { diaTexto } from './fecha.js';
 
 export async function pedidoAlAgendar(env, store, chatId, zona, userId) {
   const open = await env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND status NOT IN ('cancelado') AND created_at > ? ORDER BY id DESC LIMIT 1").bind(chatId, now() - 7 * 864e5).first();
@@ -58,7 +59,18 @@ export async function mensajeAlAgendar(env, store, chatId, zona, userId) {
   if (!chat || chat.sim) return { skipped: 'sim' };
   if (store.status !== 'activo') return { skipped: 'sin número' };
   if (!windowOpen(chat)) return { skipped: 'ventana', error: 'Pasaron más de 24 h desde su último mensaje: el mensaje de agendado no salió.' };
-  const text = await textoAlAgendar(env, store, zona);
+  let text = await textoAlAgendar(env, store, zona);
+  // Si eligió otro día (sábado, el 24…), el mensaje dice ese día
+  let fe = null;
+  try {
+    fe = JSON.parse(chat.bot_vars || '{}').fecha_entrega || null;
+  } catch {}
+  const hoyL = localDay(now(), store.timezone || 'America/Lima');
+  if (fe && /^\d{4}-\d{2}-\d{2}$/.test(fe) && fe > hoyL) {
+    const a = cfgOf(store).al_agendar;
+    const dia = diaTexto(fe).toUpperCase();
+    text = (zona === 'lima' ? a.lima_manana : a.prov_manana).replace(/\{entrega\}/g, dia);
+  }
   const t = now();
   const r = await env.DB.prepare(
     `INSERT INTO messages (chat_id, store_id, direction, sender, user_id, type, body, status, extra, created_at, updated_at) VALUES (?, ?, 'out', 'ase', ?, 'text', ?, 'sending', ?, ?, ?)`

@@ -61,6 +61,13 @@ const meta = http.createServer(async (req, res) => {
     if (/pidedatos/i.test(txt)) return json(200, { content: [{ type: 'text', text: JSON.stringify({ mensajes: [{ texto: 'Te lo enviamos GRATIS por Shalom 🚚' }, { texto: 'Separas con S/30 👇\nNombre y apellido:\nDNI:\nCelular:' }], caso: null, datos: {} }) }], usage: { input_tokens: 10, output_tokens: 10 } });
     if (/cuenta bcp/i.test(txt)) return json(200, { content: [{ type: 'text', text: JSON.stringify({ mensajes: [{ texto: 'Cuenta BCP: [FALTA BCP]' }], caso: null, datos: {} }) }], usage: { input_tokens: 10, output_tokens: 10 } });
     if (/sedelibre/i.test(txt)) return json(200, { content: [{ type: 'text', text: JSON.stringify({ mensajes: [{ texto: 'Revisa tus datos 👇\nShalom: 🚚📦\n➡️ Sede: Av. Brasil\nMonto total: S/109\nAdelanto: S/30\nMonto restante: S/79' }], caso: null, datos: { sede_shalom: 'Av. Brasil' } }) }], usage: { input_tokens: 10, output_tokens: 10 } });
+    if (/para el sábado/i.test(txt)) {
+      // Elige un día de la lista «Próximos días» del sistema (3 o más días adelante, no domingo)
+      const dias = [...String(body.system).matchAll(/(\S+) \d+ \S+ = (\d{4}-\d{2}-\d{2})/g)];
+      const f = dias.find((d, i) => i >= 3 && d[1] !== 'dom')[2];
+      globalThis.__fechaIA = f;
+      return json(200, { content: [{ type: 'text', text: JSON.stringify({ mensajes: [{ texto: '¡Claro! Te lo dejo separado para ese día 💕 Un día antes te escribo para confirmar.' }], caso: null, datos: { fecha_entrega: f, distrito: 'Los Olivos' } }) }], usage: { input_tokens: 10, output_tokens: 10 } });
+    }
     if (/juliaca|miraflores|ancón|ancon|terminal|libertad|trujillo/i.test(txt)) {
       const sede = /terminal/i.test(txt) ? { sede_shalom: 'Juliaca Terminal' } : {};
       return json(200, { content: [{ type: 'text', text: JSON.stringify({ mensajes: [{ texto: /terminal/i.test(txt) ? '¡Listo! Anotado 💕' : '¡Sí enviamos! 📦 Va por Shalom, ¿qué agencia te queda mejor?' }], caso: null, datos: sede }) }], usage: { input_tokens: 10, output_tokens: 10 } });
@@ -1212,6 +1219,31 @@ try {
     assert.ok(!s.messages.some((m) => m.sender === 'ia' && /FALTA/.test(m.body || '')), 'no manda [FALTA …]');
     assert.ok(s.messages.some((m) => m.sender === 'sys' && /datos de pago/.test(m.body)));
     assert.equal(s.chat.paused, 1);
+  });
+  await step('entrega en el día que elige: guarda la fecha y le escribe cada día hasta la víspera', async () => {
+    await call('PATCH', `/api/stores/${store.id}/bot/settings`, { bot_on: false });
+    let s = await call('POST', `/api/stores/${store.id}/sim/reset`, { flow_id: flowId });
+    await call('POST', `/api/stores/${store.id}/sim/send`, { text: 'soy M' });
+    await call('POST', `/api/stores/${store.id}/sim/send`, { text: 'me gusta el negro' });
+    const n = iaCalls.length;
+    s = await call('POST', `/api/stores/${store.id}/sim/send`, { text: 'lo quiero para el sábado' });
+    assert.match(iaCalls[n].system, /SI QUIERE SU PEDIDO OTRO DÍA/);
+    const f = globalThis.__fechaIA;
+    assert.equal(s.chat.vars.fecha_entrega, f, JSON.stringify(s.chat.vars));
+    const recs = s.jobs.filter((j) => /Recordatorio de su día de entrega/.test(j.label));
+    const dias = Math.round((Date.parse(f) - Date.parse(new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10))) / 864e5);
+    assert.equal(recs.length, dias - 1, `un recordatorio por día hasta la víspera: ${JSON.stringify(s.jobs)}`);
+    // La IA ya sabe su día en la siguiente respuesta
+    await call('POST', `/api/stores/${store.id}/sim/send`, { text: 'ok' });
+    assert.match(iaCalls[iaCalls.length - 1].system, /Esta clienta ya eligió: el \S+ \d+ de/);
+    // Fecha inválida (pasada) no se guarda encima de la buena
+    const { fechaValida, diaTexto } = await import('../src/fecha.js');
+    assert.equal(fechaValida('2020-01-01', 'America/Lima'), null);
+    assert.match(diaTexto('2026-12-05'), /^el sábado 5 de diciembre$/);
+    // El mensajito del día no sale si conversaron hace poco (no molestar)
+    for (let i = 0; i < 25 && s.jobs.some((j) => /Recordatorio de su día/.test(j.label)); i++) s = await call('POST', `/api/stores/${store.id}/sim/next`);
+    assert.ok(!s.messages.some((m) => /Sigo separándote/.test(m.body || '')), 'conversaron hace poco: no se manda el mensajito');
+    await call('PATCH', `/api/stores/${store.id}/bot/settings`, { bot_on: true });
   });
   await step('simulador: adelantar seguimiento, foto, y no ensucia bandeja ni números', async () => {
     let s = await call('POST', `/api/stores/${store.id}/sim/reset`, { flow_id: flowId });
