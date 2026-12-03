@@ -1731,6 +1731,7 @@ async function postventaRun(env, j) {
 
 export async function runJob(env, j) {
   if (j.kind === 'postventa') return postventaRun(env, j);
+  if (j.kind === 'provincia_rec') return (await import('./provincia.js')).provinciaRecordar(env, j);
   const store = await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(j.store_id).first();
   const chat = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(j.chat_id).first();
   if (!store || !chat || chat.bot_paused) return;

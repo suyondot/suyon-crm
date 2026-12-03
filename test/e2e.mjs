@@ -1614,6 +1614,39 @@ try {
     assert.equal(R.usd, 0.44);
     await call('DELETE', `/api/pedidos/${o.id}`);
   });
+  await step('Shopify provincia: ✅ PROVINCIA sin agencia → se le manda la lista de agencias; recordatorio si no responde', async () => {
+    await shopHook('orders/create', { id: 5570, name: '#1020', total_price: '139.00', note: '41234567', shipping_address: { first_name: 'Lucia', last_name: 'Mamani', phone: '916666666', address1: 'Jr. Puno 5', city: 'Puno', province: 'Puno' }, line_items: [{ title: 'Pantalón formal', variant_title: 'S / Negro', quantity: 2 }] }, 'shp-secret', shopUrl);
+    const o = await until(async () => (await call('GET', `/api/stores/${store.id}/pedidos?q=Lucia`)).pedidos[0]);
+    assert.equal(o.modo, 'agencia');
+    assert.ok(!o.sede);
+    const said = (id, body) => hook(md({ contacts: [{ profile: { name: 'Lucia' }, wa_id: '51916666666' }], messages: [{ from: '51916666666', id, timestamp: ts(), type: 'text', text: { body } }] }));
+    await said('wamid.LU1', 'Hola, ya pagué el adelanto');
+    const ch = await until(async () => chatOf('51916666666'));
+    const labs = (await call('GET', `/api/stores/${store.id}/labels`)).labels;
+    const prov = labs.find((l) => l.name === '✅ PROVINCIA');
+    const r = await call('PUT', `/api/chats/${ch.id}/labels/${prov.id}`);
+    assert.equal(r.pedido?.sede, 'pedida', JSON.stringify(r));
+    const toLu = () => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body?.to === '51916666666');
+    const pide = () => toLu().filter((x) => x.body?.type === 'interactive' || /agencia Shalom/i.test(x.body?.text?.body || ''));
+    await until(() => pide().length >= 1);
+    // no responde → 1 recordatorio (una sola vez)
+    const antes = pide().length;
+    await call('POST', '/__test/jobs?shift=' + 15 * 3600e3);
+    await until(() => pide().length === antes + 1);
+    await call('POST', '/__test/jobs?shift=' + 15 * 3600e3);
+    await wait(300);
+    assert.equal(pide().length, antes + 1, 'el recordatorio va una sola vez');
+    const lst = toLu().filter((x) => x.body?.type === 'interactive').pop();
+    if (lst) {
+      const row = lst.body.interactive.action.sections[0].rows[0];
+      await hook(md({ contacts: [{ profile: { name: 'Lucia' }, wa_id: '51916666666' }], messages: [{ from: '51916666666', id: 'wamid.LU2', timestamp: ts(), type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: row.id, title: row.title } } }] }));
+    } else await said('wamid.LU2', 'Agencia Puno Centro');
+    const o2 = await until(async () => { const x = (await call('GET', `/api/pedidos/${o.id}`)).pedido; return x.sede ? x : null; });
+    assert.equal(o2.status, 'validado', 'sigue agendado: no se le pide adelanto otra vez');
+    await until(() => toLu().some((x) => /sale a la agencia Shalom/.test(x.body?.text?.body || '')));
+    assert.ok(!toLu().some((x) => /adelanto de/.test(x.body?.text?.body || x.body?.video?.caption || '')), 'no pide adelanto');
+    await call('DELETE', `/api/pedidos/${o.id}`);
+  });
   await step('Shopify: provincia va por agencia, cancelar y carrito abandonado', async () => {
     await shopHook('orders/create', { id: 5553, name: '#1003', total_price: '139.00', shipping_address: { first_name: 'Eva', phone: '913333333', address1: 'Av. Sol 1', city: 'Cusco', province: 'Cusco' }, line_items: [{ title: 'Pantalón formal', variant_title: 'M / Perla', quantity: 2 }] }, 'shp-secret', shopUrl);
     const o = await until(async () => (await call('GET', `/api/stores/${store.id}/pedidos?q=Eva`)).pedidos[0]);

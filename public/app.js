@@ -1663,6 +1663,8 @@ async function toggleTag(labelId) {
     if (p?.error) toast('Agendado, pero no pude crear el pedido: ' + p.error + '. Créalo con «+ Crear pedido» en la ficha.');
     else if (p?.id && p.ya && p.estado) toast(`✅ Pedido #${p.num} pasó a ${p.estado === 'confirmado' ? 'Confirmado' : 'Validado'}`);
     else if (p?.id && !p.ya) toast(`✅ Pedido #${p.num} creado${p.capi ? ' · compra enviada a Meta' : p.capi_on ? '' : ' (la compra a Meta está apagada en Configuración → Pedidos)'}`);
+    if (p?.sede === 'pedida') setTimeout(() => toast('📍 Le faltaba la agencia Shalom: le mandé la lista para que elija'), 2600);
+    else if (p?.sede) setTimeout(() => toast('📍 ' + p.sede), 2600);
     if (p?.id) renderFicha();
   } catch (e) {
     c.labels = on ? [...c.labels, labelId] : c.labels.filter((x) => x !== labelId);

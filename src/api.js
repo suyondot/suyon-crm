@@ -10,6 +10,7 @@ import { preview, mediaKey, fetchMediaToR2 } from './webhook.js';
 import botApi, { pauseForHuman, pendingCounts } from './api-bot.js';
 import { quitarPendientes, removeLabel } from './bot.js';
 import { pedidoAlAgendar, mensajeAlAgendar } from './agendar.js';
+import { pedirSedeSiFalta } from './provincia.js';
 import { retryAutoTemplate } from './automations.js';
 import pagosApi from './api-pagos.js';
 import gastoApi from './api-gasto.js';
@@ -1017,6 +1018,11 @@ api.put('/chats/:id/labels/:labelId', async (c) => {
     // Mensaje de «pedido listo / agendado» (Configuración → Pedidos), como si lo escribiera la asesora
     const m = await mensajeAlAgendar(c.env, store, chat.id, zona, u.id).catch((e) => ({ error: e.message }));
     if (pedido && !pedido.error) pedido.mensaje = m?.ok ? 'enviado' : m?.error || null;
+    // Tienda Shopify: si al pedido de agencia le falta la agencia Shalom (o el DNI), se le manda la lista para que elija
+    if (zona === 'provincia') {
+      const sd = await pedirSedeSiFalta(c.env, store, chat.id).catch((e) => ({ error: e.message }));
+      if (pedido && !pedido.error && (sd?.ok || sd?.error)) pedido.sede = sd.ok ? 'pedida' : sd.error;
+    }
   }
   await bump(c.env, store.id);
   return c.json({ ok: true, pedido });
