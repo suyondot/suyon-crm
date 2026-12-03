@@ -4,7 +4,7 @@
 import { now, clip, windowOpen } from './util.js';
 import { sendText, sendList, sendButtons } from './whatsapp.js';
 import { notify, loadSettings, addLabel, botSend, fitWindow, sedeValida } from './bot.js';
-import { cfgOf, addEvent, getOrder, shape, storeColors, units } from './orders.js';
+import { cfgOf, addEvent, getOrder, shape, storeColors, units, priceFor } from './orders.js';
 import { agenciesNear, agenciesIn, agencyOptions } from './shalom.js';
 
 const CUR = (c) => (c === 'olva' ? 'Olva' : 'Shalom');
@@ -30,7 +30,7 @@ async function setPaso(env, chatId, st, store = null) {
       .bind(store.id, chatId, st.paso, fitWindow(now() + REC_MIN * 60000, 8, 22, store.timezone), now()).run();
   }
 }
-const REC_PASOS = ['colores', 'colores_txt', 'colores_n', 'dni', 'zona', 'sede', 'sede_txt', 'pago'];
+const REC_PASOS = ['colores', 'colores_txt', 'colores_n', 'cambio', 'dni', 'zona', 'sede', 'sede_txt', 'pago'];
 const REC_MIN = 60;
 // Pedido que ya no se mueve (entregado, cancelado…): no se le pide nada
 const CERRADOS = ['cancelado', 'recogido', 'falta_abonar', 'no_recogido', 'entregado', 'rechazado'];
@@ -65,13 +65,12 @@ export async function aAsesora(env, store, chat, order, why) {
   await notify(env, store.id, { kind: 'asesora', chatId: chat.id, title: `${order?.nombre || 'Una clienta'} (pedido #${order?.number || '?'}) necesita respuesta`, body: why });
 }
 
-// Shalom primero (es más barato). Si la clienta escribe «Olva», se le manda la lista de Olva.
+// Solo Shalom (es más barato; no se le ofrece Olva). Si ELLA escribe «Olva», se le manda la lista de Olva.
 async function mandarAgencias(env, store, chat, order, r, courier = 'shalom') {
   const cur = CUR(courier);
-  const olva = courier === 'olva' ? '' : '\n¿Prefieres Olva? Escríbeme *Olva* 🚚';
   if (r?.kind === 'agencias') {
     const opts = agencyOptions(r.agencias);
-    await out(env, store, chat, `Elige la agencia ${cur} donde lo recogerás en ${r.lugar} 📍${olva}`, {
+    await out(env, store, chat, `Elige la agencia ${cur} donde lo recogerás en ${r.lugar} 📍`, {
       list: { button: 'Ver agencias', rows: opts.map((o, i) => ({ id: `shp:ag:${i}`, title: o.title, description: o.desc })) },
     });
     await setPaso(env, chat.id, { o: order.id, paso: 'sede', c: courier, opts: opts.map((o) => ({ t: o.title, full: o.full })), lugar: r.lugar }, store);
@@ -92,7 +91,7 @@ async function pedirAgencia(env, store, chat, order, courier, texto = '') {
   const lugar = texto || [order.distrito, order.ciudad, order.direccion].filter(Boolean).join(' ');
   const r = await agenciesNear(env, lugar, '', true, courier).catch(() => null);
   if (await mandarAgencias(env, store, chat, order, r, courier)) return;
-  await out(env, store, chat, `¿En qué agencia ${CUR(courier)} de tu ciudad lo recoges? 📍 Escríbeme el distrito o el nombre de la agencia.${courier === 'olva' ? '' : '\n¿Prefieres Olva? Escríbeme *Olva* 🚚'}`);
+  await out(env, store, chat, `¿En qué agencia ${CUR(courier)} de tu ciudad lo recoges? 📍 Escríbeme el distrito o el nombre de la agencia.`);
   return setPaso(env, chat.id, { o: order.id, paso: 'sede_txt', c: courier }, store);
 }
 
@@ -153,10 +152,10 @@ export async function provinciaSiguiente(env, store, chat, order0) {
 export async function handleProvinciaStep(env, store, chat0, msg) {
   const v = await getVars(env, chat0.id);
   const st = v.__shp;
-  if (!st) return false;
+  if (!st) return cambioSuelto(env, store, chat0, msg);
   const chat = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(chat0.id).first();
   const order = await getOrder(env, st.o);
-  const pasoDatos = ['dni', 'zona', 'sede', 'sede_txt', 'colores', 'colores_txt', 'colores_n'].includes(st.paso);
+  const pasoDatos = ['dni', 'zona', 'sede', 'sede_txt', 'colores', 'colores_txt', 'colores_n', 'cambio'].includes(st.paso);
   if (!order || (pasoDatos ? CERRADOS.includes(order.status) : order.status !== 'por_pagar')) {
     await setPaso(env, chat.id, null);
     return false;
@@ -168,6 +167,11 @@ export async function handleProvinciaStep(env, store, chat0, msg) {
     await env.DB.prepare(`UPDATE orders SET ${campo} = ?, updated_at = ? WHERE id = ?`).bind(valor, now(), order.id).run();
     await addEvent(env, order.id, 'edicion', txt);
   };
+  // Quiere cambiar colores o talla en medio del camino (pidiendo el adelanto, el DNI o la agencia): se cambia y se sigue
+  if (!media && !st.paso.startsWith('colores') && st.paso !== 'cambio' && (CAMBIO_FUERTE.test(body) || ((st.paso === 'pago' || st.paso === 'listo') && quiereCambiar(body, true)))) {
+    await iniciarCambio(env, store, chat, shape(order), body, 'agencia', st.paso);
+    return true;
+  }
   if (st.paso === 'pago' || st.paso === 'listo') {
     if (media) {
       // Sin respuesta automática: la captura cae en Pagos y el equipo la confirma
@@ -221,7 +225,7 @@ export async function handleProvinciaStep(env, store, chat0, msg) {
     await provinciaSiguiente(env, store, chat, order);
     return true;
   }
-  if (st.paso === 'colores' || st.paso === 'colores_txt' || st.paso === 'colores_n') return coloresPaso(env, store, chat, shape(order), st, { body, payload, media });
+  if (st.paso === 'colores' || st.paso === 'colores_txt' || st.paso === 'colores_n' || st.paso === 'cambio') return coloresPaso(env, store, chat, shape(order), st, { body, payload, media });
   return false;
 }
 
@@ -309,10 +313,66 @@ export async function preguntarColores(env, store, chat, order, sig) {
 }
 
 // Después de los colores: Lima → gracias + 📌 para agendar · agencia → DNI / agencia / adelanto
-async function seguirDespuesDeColores(env, store, chat, order, sig, resumen = '') {
+async function seguirDespuesDeColores(env, store, chat, order, sig, resumen = '', volver = null) {
+  if (volver === 'pago') {
+    const saldo = Math.max(0, (Number(order.total) || 0) - (Number(order.adelanto) || 0));
+    await out(env, store, chat, `El adelanto sigue siendo *${money(order.adelanto || cfgOf(store).adelanto || 30)}* 💸${saldo ? ` y el resto (*${money(saldo)}*) lo pagas al recoger` : ''}.\nEnvíame la captura cuando yapees 📸`);
+    return setPaso(env, chat.id, { o: order.id, paso: 'pago' }, store);
+  }
+  if (volver === 'listo' || volver === 'fin') {
+    // Ya había pagado o ya se agendó: el equipo tiene que verlo
+    await env.DB.prepare('UPDATE chats SET unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(now(), chat.id).run();
+    await notify(env, store.id, { kind: 'asesora', chatId: chat.id, title: `${order.nombre || 'Una clienta'} cambió su pedido #${order.number}`, body: resumen });
+    return setPaso(env, chat.id, volver === 'listo' ? { o: order.id, paso: 'listo' } : null);
+  }
   if (sig === 'agencia') return provinciaSiguiente(env, store, chat, order);
   await setPaso(env, chat.id, null);
   return limaConfirmada(env, store, chat, order, resumen);
+}
+
+/* ---------- Cambio de colores o talla en cualquier momento («el color se puede cambiar», «los 3 colores») ---------- */
+const CAMBIO_FUERTE = /\b(cambi\w*|otro colou?r|otros colou?res|otra talla)\b/i;
+// soloPalabras: solo cuenta si dice «cambiar», «color(es)» o «talla» (no basta con nombrar un color:
+// «¿el negro es oscuro?» es una pregunta, no un cambio)
+export function quiereCambiar(text, soloPalabras = false) {
+  const t = String(text || '');
+  if (!t || t.length > 200) return false;
+  if (CAMBIO_FUERTE.test(t) || /\bcolou?r(es)?\b|\btalla\b/i.test(t)) return true;
+  if (soloPalabras || /\?/.test(t)) return false;
+  return leerColores(t).colores.length > 0;
+}
+
+export async function iniciarCambio(env, store, chat, order, body, sig, volver = null) {
+  const prods = [...new Set((order.items || []).map((i) => sinT(i.producto)))];
+  if (prods.length !== 1) {
+    await aAsesora(env, store, chat, order, `Pedido #${order.number}: quiere cambiar algo («${clip(body, 120)}»)`);
+    await setPaso(env, chat.id, null);
+    return;
+  }
+  const st = { o: order.id, paso: 'cambio', sig, p: order.items[0].producto, volver };
+  await addEvent(env, order.id, 'nota', `Quiere cambiar colores/talla: «${clip(body, 120)}»`);
+  // Si ya dijo la lista de colores en el mismo mensaje («No, quiero negro y beige»), se cambian de una vez.
+  // «Cambia el negro por beige» no se adivina: se le pregunta cómo queda todo
+  const r = leerColores(body, [...storeColors(store), ...order.items.map((i) => i.color)]);
+  if ((r.colores.length || r.talla) && !/\b(por|en vez|cambi\w*|sin|menos)\b/i.test(body)) return coloresPaso(env, store, chat, order, st, { body, payload: '', media: false });
+  const lista = storeColors(store);
+  const g = order.items;
+  const ahora = `${[...new Set(g.map((i) => i.talla).filter(Boolean))].join('/')}${g.some((i) => i.talla) ? ' · ' : ''}${g.map((i) => (i.cantidad > 1 ? `${i.cantidad} ${i.color}` : i.color)).join(', ')}`;
+  await out(env, store, chat, `¡Claro! 😊 Ahora tienes: *${ahora}*${lista.length ? `\nTenemos: ${lista.slice(0, 8).join(', ')}` : ''}\n¿Cómo lo quieres? Escríbeme todos los colores, ej: *Negro y Beige*`);
+  await setPaso(env, chat.id, st, store);
+}
+
+// Sin paso activo (ya confirmó o ya se agendó) y escribe que quiere otro color/talla → se cambia el pedido abierto
+async function cambioSuelto(env, store, chat0, msg) {
+  if ((store.canal || 'mensajes') !== 'shopify') return false;
+  const body = String(msg.body || '').trim();
+  if (msg.type !== 'text' || !CAMBIO_FUERTE.test(body)) return false;
+  const o = await env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND status IN ('nuevo', 'por_pagar', 'confirmado', 'validado', 'reprogramado') AND created_at > ? ORDER BY id DESC LIMIT 1")
+    .bind(chat0.id, now() - 7 * 864e5).first();
+  if (!o) return false;
+  const chat = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(chat0.id).first();
+  await iniciarCambio(env, store, chat, shape(o), body, o.modo === 'agencia' ? 'agencia' : 'lima', o.status === 'por_pagar' ? 'pago' : 'fin');
+  return true;
 }
 
 export async function limaConfirmada(env, store, chat, order, resumen = '') {
@@ -326,6 +386,7 @@ export async function limaConfirmada(env, store, chat, order, resumen = '') {
 async function coloresPaso(env, store, chat, order, st, { body, payload, media }) {
   const g = (order.items || []).filter((i) => sinT(i.producto) === sinT(st.p));
   const cant = units(g);
+  if (st.paso === 'cambio') return cambioPaso(env, store, chat, order, st, g, { body, media });
   if (!g.length || cant < 2) {
     await seguirDespuesDeColores(env, store, chat, order, st.sig);
     return true;
@@ -379,7 +440,47 @@ async function coloresPaso(env, store, chat, order, st, { body, payload, media }
   if (order.chat_id) await env.DB.prepare('UPDATE chats SET updated_at = ? WHERE id = ?').bind(now(), order.chat_id).run();
   const next = shape(await getOrder(env, order.id));
   if (st.sig === 'agencia') await out(env, store, chat, `¡Listo! ✅ ${resumen}`);
-  await seguirDespuesDeColores(env, store, chat, next, st.sig, resumen);
+  await seguirDespuesDeColores(env, store, chat, next, st.sig, resumen, st.volver);
+  return true;
+}
+
+// Cambio libre: los colores que diga son el pedido (si dice 3 colores son 3 prendas y el total se recalcula)
+async function cambioPaso(env, store, chat, order, st, g, { body, media }) {
+  const cant = units(g);
+  const r = media ? { talla: '', colores: [] } : leerColores(body, [...storeColors(store), ...(order.items || []).map((i) => i.color)]);
+  if (!g.length || (!r.colores.length && !r.talla)) {
+    await aAsesora(env, store, chat, order, `Pedido #${order.number}: quiere cambiar algo y escribió «${clip(body || 'un archivo', 120)}»`);
+    await setPaso(env, chat.id, null);
+    return true;
+  }
+  const talla = r.talla || g[0].talla || '';
+  // Solo la talla: mismos colores
+  const final = r.colores.length ? r.colores : g.map((i) => ({ color: i.color, n: i.cantidad }));
+  const nueva = final.reduce((a, c) => a + c.n, 0);
+  const nuevos = final.map((c) => ({ producto: g[0].producto, talla, color: c.color, cantidad: c.n, ...(g[0].precio != null ? { precio: g[0].precio } : {}) }));
+  const items = [...(order.items || []).filter((i) => sinT(i.producto) !== sinT(st.p)), ...nuevos];
+  const set = { items: JSON.stringify(items), unidades: units(items) };
+  let totalTxt = '';
+  if (nueva !== cant) {
+    const total = priceFor(nueva, cfgOf(store));
+    if (!total) {
+      await aAsesora(env, store, chat, order, `Pedido #${order.number}: quiere ${nueva} en vez de ${cant} y no hay precio para ${nueva} en Pedidos`);
+      await setPaso(env, chat.id, null);
+      return true;
+    }
+    set.total = total;
+    totalTxt = ` · Total *${money(total)}*`;
+  }
+  const keys = Object.keys(set);
+  await env.DB.prepare(`UPDATE orders SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).bind(...keys.map((k) => set[k]), now(), order.id).run();
+  const resumen = `${nueva} ${g[0].producto}${talla ? ` talla ${talla}` : ''} · ${nuevos.map((x) => (x.cantidad > 1 ? `${x.cantidad} ${x.color}` : x.color)).join(', ')}`;
+  await addEvent(env, order.id, 'edicion', `Cambio por WhatsApp: ${resumen}${set.total ? ` · total S/${set.total}` : ''}`);
+  if (order.chat_id) await env.DB.prepare('UPDATE chats SET updated_at = ? WHERE id = ?').bind(now(), order.chat_id).run();
+  await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+  const next = shape(await getOrder(env, order.id));
+  const lima = st.sig !== 'agencia' && !st.volver;
+  if (!lima) await out(env, store, chat, `¡Listo! ✅ Tu pedido quedó así:\n${resumen}${totalTxt}`);
+  await seguirDespuesDeColores(env, store, chat, next, st.sig, `${resumen}${totalTxt}`, st.volver);
   return true;
 }
 
@@ -416,7 +517,9 @@ export async function provinciaRecordar(env, job) {
   const first = String(order.nombre || '').trim().split(/\s+/)[0];
   const hola = first ? `${first}, ` : '';
   const cur = CUR(st.c === 'olva' || order.courier === 'olva' ? 'olva' : 'shalom');
-  if (st.paso === 'colores' || st.paso === 'colores_txt' || st.paso === 'colores_n') {
+  if (st.paso === 'cambio') {
+    await out(env, store, chat, `${hola}¿qué colores quieres para tu pedido? 🎨 Escríbemelos y te lo dejo listo 😊`);
+  } else if (st.paso === 'colores' || st.paso === 'colores_txt' || st.paso === 'colores_n') {
     const u = colorUnico(order);
     if (!u) return;
     await out(env, store, chat, `${hola}¿tus ${u.cantidad} ${u.producto} van todos en *${u.color}* o en colores distintos? 🎨`, {

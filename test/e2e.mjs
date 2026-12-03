@@ -1623,6 +1623,22 @@ try {
     await shopHook('orders/cancelled', { id: 5554, cancelled_at: new Date().toISOString() }, 'shp-secret', shopUrl);
     await until(async () => (await call('GET', `/api/pedidos/${o.id}`)).pedido.status === 'cancelado');
   });
+  await step('Shopify Lima: responde la confirmación con «Los 3 colores» → se pregunta, se cambia y el total se recalcula', async () => {
+    await shopHook('orders/create', { id: 5580, name: '#1030', total_price: '139.00', shipping_address: { first_name: 'Nely', last_name: 'Quispe', phone: '917777777', address1: 'Av. Perú 200', city: 'Los Olivos', province: 'Lima' }, line_items: [{ title: 'Pantalón formal', variant_title: 'M / Negro', quantity: 1 }, { title: 'Pantalón formal', variant_title: 'M / Vino', quantity: 1 }] }, 'shp-secret', shopUrl);
+    const o = await until(async () => (await call('GET', `/api/stores/${store.id}/pedidos?q=Nely`)).pedidos[0]);
+    await until(() => calls.some((x) => x.path === `${PHONE_ID}/messages` && x.body?.to === '51917777777' && x.body?.type === 'template'));
+    const said = (id, body) => hook(md({ contacts: [{ profile: { name: 'Nely' }, wa_id: '51917777777' }], messages: [{ from: '51917777777', id, timestamp: ts(), type: 'text', text: { body } }] }));
+    const lastText = () => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body?.to === '51917777777' && x.body?.type === 'text').pop()?.body.text.body || '';
+    await said('wamid.NQ1', 'Los 3 colores');
+    await until(() => /Ahora tienes: \*M · Negro, Vino\*/.test(lastText()));
+    await said('wamid.NQ2', 'negro, vino y perla');
+    const x = await until(async () => { const p = (await call('GET', `/api/pedidos/${o.id}`)).pedido; return p.items.length === 3 ? p : null; });
+    assert.equal(x.total, 175, 'precio de 3');
+    await until(() => /quedó confirmado:\n3 Pantalón formal talla M · Negro, Vino, Perla · Total \*S\/175\*/.test(lastText()));
+    const ch = await chatOf('51917777777');
+    assert.ok(ch.listo_at > (ch.pin_visto || 0), '📌 para agendar');
+    await call('DELETE', `/api/pedidos/${o.id}`);
+  });
   await step('Shopify provincia: confirma con botones y el bot pide DNI → agencia → adelanto; captura a Pagos; gasto de WhatsApp', async () => {
     await call('PATCH', `/api/stores/${store.id}/autos/confirmar_agencia`, { on: true });
     let r = await call('POST', `/api/stores/${store.id}/autos/confirmar_agencia/plantilla`);
@@ -1676,6 +1692,13 @@ try {
     const vid = () => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body?.to === '51915555555' && x.body?.type === 'video').pop();
     await until(() => /adelanto de \*S\/30\*/.test(vid()?.body.video.caption || '') || /asesora te env/i.test(lastText()));
     if (vid()) assert.ok(/Yape o Plin/.test(vid().body.video.caption) && !/adelanto de/.test(lastText()), 'el adelanto va una sola vez, con el video');
+    // Pidiendo el adelanto escribe «El color se puede cambiar» → se le pregunta, se cambia y se le recuerda el adelanto
+    await said('wamid.PV3c', 'El color se puede cambiar');
+    await until(() => /Ahora tienes: \*S · Negro, Azul noche\*/.test(lastText()));
+    await said('wamid.PV3d', 'negro y beige');
+    await until(async () => (await call('GET', `/api/pedidos/${o.id}`)).pedido.items.some((i) => i.color === 'Beige'));
+    await until(() => /El adelanto sigue siendo \*S\/30\*/.test(lastText()));
+    assert.ok(calls.some((x) => x.body?.to === '51915555555' && /Tu pedido quedó así:\n2 Pantalón formal talla S · Negro, Beige/.test(x.body?.text?.body || '')));
     let ch = await chatOf('51915555555');
     const labs = (await call('GET', `/api/stores/${store.id}/labels`)).labels;
     assert.ok(ch.labels.includes(labs.find((l) => l.name === 'YAPE PENDIENTE').id), 'queda YAPE PENDIENTE');
@@ -1734,8 +1757,8 @@ try {
     await call('POST', '/__test/jobs?shift=' + 15 * 3600e3);
     await wait(300);
     assert.equal(pide().length, antes + 1, 'el recordatorio va una sola vez');
-    // La lista de Shalom ofrece Olva; escribe «Olva» → el pedido pasa a Olva y se le piden las agencias de Olva
-    assert.ok(toLu().some((x) => /Prefieres Olva/.test(x.body?.interactive?.body?.text || x.body?.text?.body || '')), JSON.stringify(toLu().map((x) => x.body.interactive?.body?.text || x.body.text?.body)));
+    // Solo se ofrece Shalom; si ELLA escribe «Olva» → el pedido pasa a Olva y se le piden las agencias de Olva
+    assert.ok(!toLu().some((x) => /Olva/.test(x.body?.interactive?.body?.text || x.body?.text?.body || '')), 'no se ofrece Olva');
     await said('wamid.LU1b', 'Mejor por Olva');
     await until(async () => (await call('GET', `/api/pedidos/${o.id}`)).pedido.courier === 'olva');
     await until(() => toLu().some((x) => /agencia Olva|Agencias? Olva/i.test(x.body?.text?.body || x.body?.interactive?.body?.text || '')));

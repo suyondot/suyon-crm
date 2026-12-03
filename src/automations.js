@@ -4,7 +4,7 @@ import { sendText, sendButtons, sendTemplate, createTemplate, templateStatus } f
 import { notify, loadSettings, addLabel, cancelJobs } from './bot.js';
 import { sendPurchase } from './capi.js';
 import { sendConversion, CONFIRMADOS } from './conversiones.js';
-import { provinciaSiguiente, preguntarColores, limaConfirmada } from './provincia.js';
+import { provinciaSiguiente, preguntarColores, limaConfirmada, quiereCambiar, iniciarCambio } from './provincia.js';
 import { shape, itemsText, cfgOf, normPhone, addEvent, getOrder, ESTADOS, VENDIDO } from './orders.js';
 
 export const AUTOS = [
@@ -247,6 +247,19 @@ export async function handleOrderReply(env, store, chat, msg) {
     if (si || no) {
       const last = await env.DB.prepare("SELECT extra FROM messages WHERE chat_id = ? AND direction = 'out' ORDER BY id DESC LIMIT 1").bind(chat.id).first();
       if (/"auto":"confirmar(_agencia)?"/.test(last?.extra || '')) kind = si ? 'ok' : 'edit';
+    }
+  }
+  // Respondió a «¿Confirmas…?» pidiendo otro color o talla («Los 3 colores», «No, quiero negro y beige»):
+  // se le cambia el pedido ahí mismo (en vez de dejarlo para la asesora)
+  if ((!kind || (kind === 'edit' && msg.type === 'text' && !/^(no|nop)[\s.!]*$/i.test(body))) && msg.type === 'text' && quiereCambiar(body)) {
+    const last = await env.DB.prepare("SELECT extra FROM messages WHERE chat_id = ? AND direction = 'out' ORDER BY id DESC LIMIT 1").bind(chat.id).first();
+    if (/"auto":"confirmar(_agencia)?"/.test(last?.extra || '')) {
+      const o = await env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND status IN ('nuevo', 'por_pagar') ORDER BY id DESC LIMIT 1").bind(chat.id).first();
+      if (o && (store.rubro || 'ropa') !== 'simple') {
+        await addEvent(env, o.id, 'nota', 'La clienta respondió la confirmación pidiendo un cambio');
+        await iniciarCambio(env, store, chat, shape(o), body, o.modo === 'agencia' && o.status === 'por_pagar' ? 'agencia' : 'lima');
+        return true;
+      }
     }
   }
   if (!kind) return false;
