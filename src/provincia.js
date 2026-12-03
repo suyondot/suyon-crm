@@ -362,6 +362,15 @@ export async function iniciarCambio(env, store, chat, order, body, sig, volver =
   await setPaso(env, chat.id, st, store);
 }
 
+// La asesora ya le preguntó qué colores quiere: el bot solo espera su respuesta
+export async function esperarCambio(env, store, chat, order, sig, volver = null) {
+  let items = [];
+  try {
+    items = JSON.parse(order.items || '[]');
+  } catch {}
+  await setPaso(env, chat.id, { o: order.id, paso: 'cambio', sig, p: items[0]?.producto || '', volver }, store);
+}
+
 // Sin paso activo (ya confirmó o ya se agendó) y escribe que quiere otro color/talla → se cambia el pedido abierto
 async function cambioSuelto(env, store, chat0, msg) {
   if ((store.canal || 'mensajes') !== 'shopify') return false;

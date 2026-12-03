@@ -1,7 +1,7 @@
 // API de Pedidos y de Configuración → Pedidos y Shopify
 import { Hono } from 'hono';
 import { now, fail, clip, localDay, tzOffset, randomToken, windowOpen } from './util.js';
-import { provinciaSiguiente } from './provincia.js';
+import { provinciaSiguiente, iniciarCambio, esperarCambio } from './provincia.js';
 import { storeFor, chatFor, requireUser } from './auth.js';
 import {
   MODOS, ESTADOS, FLUJO, VENDIDO, PERDIDO, cfgOf, DEFAULT_CFG, cleanOrder, insertOrder, getOrder, shape, draftFromChat, formText, varsFromForm, storeColors, defaultEntrega, addEvent, orderText, firstStatus, pedidoAbierto,
@@ -204,6 +204,33 @@ r.post('/chats/:id/provincia-seguir', async (c) => {
     paso = JSON.parse(v?.bot_vars || '{}').__shp?.paso || null;
   } catch {}
   return c.json({ ok: true, pedido: o.number, paso });
+});
+
+// La asesora deja que el bot termine un cambio de colores/talla: con `colores` («negro, beige y azul») lo cambia ya;
+// sin `colores` solo deja al bot esperando su respuesta (ej.: la asesora ya le preguntó «¿cuáles te cambio?»)
+r.post('/chats/:id/cambio', async (c) => {
+  const { chat, store } = await chatFor(c, c.req.param('id'));
+  const u = await requireUser(c);
+  const b = await c.req.json().catch(() => ({}));
+  if (!windowOpen(chat)) fail(409, 'Pasaron más de 24 h desde el último mensaje de la clienta: ya no se le puede escribir gratis.');
+  const o = await c.env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND status IN ('nuevo', 'por_pagar', 'confirmado', 'validado', 'reprogramado') AND created_at > ? ORDER BY id DESC LIMIT 1")
+    .bind(chat.id, now() - 7 * 864e5).first();
+  if (!o) fail(404, 'Este chat no tiene un pedido abierto.');
+  await c.env.DB.prepare(
+    `DELETE FROM chat_labels WHERE chat_id = ? AND label_id IN (SELECT id FROM labels WHERE store_id = ? AND name IN ('ATENDER PENDIENTE', 'ASESOR'))`
+  ).bind(chat.id, store.id).run();
+  const sig = o.modo === 'agencia' ? 'agencia' : 'lima';
+  const v = await c.env.DB.prepare('SELECT bot_vars FROM chats WHERE id = ?').bind(chat.id).first();
+  let paso = null;
+  try {
+    paso = JSON.parse(v?.bot_vars || '{}').__shp?.paso || null;
+  } catch {}
+  const volver = o.status === 'por_pagar' && paso === 'pago' ? 'pago' : ['confirmado', 'validado', 'reprogramado'].includes(o.status) ? 'fin' : null;
+  const colores = String(b.colores || '').trim();
+  await addEvent(c.env, o.id, 'nota', colores ? `La asesora cambió los colores por el bot: ${colores}` : 'La asesora dejó al bot esperando los colores nuevos', u.id);
+  if (colores) await iniciarCambio(c.env, store, chat, shape(o), colores, sig, volver);
+  else await esperarCambio(c.env, store, chat, o, sig, volver);
+  return c.json({ ok: true, pedido: o.number });
 });
 
 r.patch('/pedidos/:id', async (c) => {
