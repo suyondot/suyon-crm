@@ -1256,10 +1256,10 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
     try {
       lx = JSON.parse(locMsg.extra || '{}').location || {};
     } catch {}
-    ubic = await agenciesByPoint(env, lx.latitude, lx.longitude, 3, quiereOlva ? 'olva' : 'shalom').catch(() => null);
+    ubic = await agenciesByPoint(env, lx.latitude, lx.longitude, 5, quiereOlva ? 'olva' : 'shalom').catch(() => null);
     // Shalom muy lejos (más de 25 km) y Olva más cerca: se le ofrece Olva
     if (!quiereOlva && (!ubic || ubic.zona.km > 25)) {
-      const o = await agenciesByPoint(env, lx.latitude, lx.longitude, 3, 'olva').catch(() => null);
+      const o = await agenciesByPoint(env, lx.latitude, lx.longitude, 5, 'olva').catch(() => null);
       if (o && (!ubic || o.zona.km < ubic.zona.km - 5)) ubic = o;
     }
     if (ubic) {

@@ -404,9 +404,16 @@ export async function agenciesByPoint(env, lat, lng, n = 3, courier = 'shalom') 
     const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat)) * Math.cos(rad(a.lat)) * Math.sin(dLng / 2) ** 2;
     return 2 * R * Math.asin(Math.sqrt(h));
   };
-  const near = ix.rows.filter((r) => r.ok && r.lat && r.lng && Math.abs(r.lat) <= 20 && Math.abs(r.lng) <= 85).map((r) => ({ r, d: km(r) })).sort((a, b) => a.d - b.d).slice(0, n);
-  if (!near.length || near[0].d > 150) return null; // lejos de toda agencia (o ubicación fuera del Perú)
-  const top = near[0].r;
+  const conPunto = ix.rows.filter((r) => r.ok && r.lat && r.lng && Math.abs(r.lat) <= 20 && Math.abs(r.lng) <= 85).map((r) => ({ r, d: km(r) })).sort((a, b) => a.d - b.d);
+  if (!conPunto.length || conPunto[0].d > 60) return null; // lejos de toda agencia (o ubicación fuera del Perú)
+  const top = conPunto[0].r;
+  // Las cercanas (hasta 25 km) y, como no todas las agencias tienen su punto en el mapa, las de su misma provincia
+  const cerca = conPunto.filter((x) => x.d <= 25);
+  const ids = new Set(cerca.map((x) => x.r.id));
+  const misma = ix.rows.filter((r) => r.ok && !ids.has(r.id) && r.n.dep === top.n.dep && r.n.prov === top.n.prov).map((r) => ({ r, d: r.lat && r.lng ? km(r) : null }))
+    .filter((x) => x.d == null || x.d <= 60)
+    .sort((a, b) => (a.r.n.dist === top.n.dist ? 0 : 1) - (b.r.n.dist === top.n.dist ? 0 : 1) || (a.d ?? 99) - (b.d ?? 99));
+  const near = [...cerca, ...misma].slice(0, n);
   return {
     kind: 'agencias',
     courier,
@@ -414,9 +421,9 @@ export async function agenciesByPoint(env, lat, lng, n = 3, courier = 'shalom') 
     total: near.length,
     agencias: near.map(({ r, d }) => {
       const { n: _n, lw: _lw, ...a } = r;
-      return { ...a, km: Math.round(d * 10) / 10 };
+      return { ...a, km: d == null ? null : Math.round(d * 10) / 10 };
     }),
-    zona: { dep: top.dep, prov: top.prov, dist: top.dist, lima: isLimaDep(top.n.dep) && /^(lima|callao)$/.test(top.n.prov), km: near[0].d },
+    zona: { dep: top.dep, prov: top.prov, dist: top.dist, lima: isLimaDep(top.n.dep) && /^(lima|callao)$/.test(top.n.prov), km: conPunto[0].d },
   };
 }
 
