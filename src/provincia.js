@@ -3,7 +3,7 @@
 // La captura cae en Pagos para que el equipo la confirme. El paso va en chats.bot_vars.__shp.
 import { now, clip, windowOpen } from './util.js';
 import { sendText, sendList } from './whatsapp.js';
-import { notify, loadSettings, addLabel, botSend, fitWindow } from './bot.js';
+import { notify, loadSettings, addLabel, botSend, fitWindow, sedeValida } from './bot.js';
 import { cfgOf, addEvent, getOrder, shape } from './orders.js';
 import { agenciesNear, agenciesIn, agencyOptions } from './shalom.js';
 
@@ -177,7 +177,7 @@ export async function handleProvinciaStep(env, store, chat0, msg) {
     const zona = m ? st.zonas?.[Number(m[1])] : (st.zonas || []).find((z) => z.toLowerCase() === body.toLowerCase());
     const r = zona ? await agenciesIn(env, st.nivel, zona, st.dep).catch(() => null) : await agenciesNear(env, body, '', true).catch(() => null);
     if (!(await mandarAgencias(env, store, chat, order, r))) {
-      if (body && !media) {
+      if (body && !media && sedeValida(body)) {
         await setOrder('sede', clip(body, 200), `Sede: ${clip(body, 200)}`);
         await provinciaSiguiente(env, store, chat, order);
       } else await aAsesora(env, store, chat, order, 'No pude encontrar su agencia Shalom');
@@ -191,7 +191,7 @@ export async function handleProvinciaStep(env, store, chat0, msg) {
       const r = await agenciesNear(env, body, '', true).catch(() => null);
       if (await mandarAgencias(env, store, chat, order, r)) return true;
     }
-    if (!sede && body && !media) sede = clip(body, 200);
+    if (!sede && body && !media && sedeValida(body)) sede = clip(body, 200);
     if (!sede) {
       await aAsesora(env, store, chat, order, 'Esperaba que elija su agencia Shalom');
       return true;

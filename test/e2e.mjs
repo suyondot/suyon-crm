@@ -747,10 +747,17 @@ try {
     assert.match(formularioNoCuadra([{ texto: 'Pedido: Vestido ✨\n✅ Cantidad: 4\n✅ Color: 2 Negro, 1 Vino, 1 Celeste\nMonto total: S/209' }], { precios: { 4: 219 } }) || '', /S\/219/);
     assert.equal(formularioNoCuadra([{ texto: 'Pedido: Polo ✨\n✅ Cantidad: 6\n✅ Talla: 4 L y 2 M\n✅ Color: L: Blanco, Negro, Café claro, Naranja · M: Blanco, Naranja\nMonto total: S/109' }], cfgP, pol), null);
     assert.equal(formularioNoCuadra([{ texto: 'Pedido: Polo ✨\n✅ Cantidad: 5\n✅ Color: 5 Negro\nMonto total: S/120' }], cfgP, pol), null, 'sin precio exacto en la tabla no se revisa el total');
+    // Salvia 2 dic: «resto S/123» con total S/159 y adelanto S/30; «Sede: 20 (Chancay)»
+    const cfgJ = { precios: { 1: 79, 2: 129, 3: 159 }, adelanto: 30 };
+    assert.match(formularioNoCuadra([{ texto: 'Shalom:\nSede: Chancay Centro\nPedido: Jumper\nCantidad: 3\nColor: Verde olivo, Negro, Rosado\nMonto total: S/159\nAdelanto: S/30\nMonto restante: S/123' }], cfgJ) || '', /S\/129/);
+    assert.match(formularioNoCuadra([{ texto: 'Shalom:\nSede: 20 (Chancay)\nPedido: Jumper\nCantidad: 3\nColor: Verde olivo, Negro, Rosado\nMonto total: S/159\nAdelanto: S/30\nMonto restante: S/129' }], cfgJ) || '', /no es una agencia/);
+    assert.equal(formularioNoCuadra([{ texto: 'Shalom:\nSede: [sede elegida]\nPedido: Jumper\nCantidad: 3\nColor: Verde olivo, Negro, Rosado\nMonto total: S/159\nAdelanto: S/30\nMonto restante: S/129' }], cfgJ), null);
+    const { sedeValida } = await import('../src/bot.js');
+    assert.ok(!sedeValida('20 (Chancay)') && !sedeValida('30') && sedeValida('CHANCAY CENTRO — Av. Lima 1') && sedeValida('Agencia Puno Centro'));
     assert.equal(followText(fx, {}, { ropa: false }), fx.ia_follow_text);
     // «Dijo que no»: se deja de insistir (casos reales del 912)
     const { esRechazo } = await import('../src/bot.js');
-    for (const t of ['No gracias', 'No deseo', 'Está fuera de mi presupuesto Gracias.', 'no me interesa', 'Por ahora no', 'ya no gracias', 'No, gracias 🙏']) assert.ok(esRechazo(t), t);
+    for (const t of ['No gracias', 'No deseo', 'Está fuera de mi presupuesto Gracias.', 'no me interesa', 'Por ahora no', 'ya no gracias', 'No, gracias 🙏', 'Ya no lo quiero', 'ya no quiero']) assert.ok(esRechazo(t), t);
     for (const t of ['no sé mi talla', 'No es strech?', 'no tengo wsp en el otro cel, quiero 2 en talla M', 'No', '32', 'Precio', 'no me queda claro el precio', 'No gracias, quiero solo 1 en talla M']) assert.ok(!esRechazo(t), t);
     const t = Date.UTC(2026, 10, 3, 4, 0); // 11 p. m. en Lima
     assert.equal(new Date(fitWindow(t, 8, 22) - 5 * 3600e3).getUTCHours(), 8);

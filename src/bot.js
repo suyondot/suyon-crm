@@ -71,6 +71,7 @@ const RECHAZO = [
   /\bno,? (gracias|grax|grs|muchas gracias)\b/,
   /\bno (deseo|quiero|me interesa|estoy interesad|necesito|voy a comprar|lo voy a comprar|lo quiero)\b/,
   /\b(ya )?no (gracias|deseo|me interesa)\b/,
+  /\bya no (lo |la |los |las )?(quiero|deseo|voy a querer)\b/,
   /\b(fuera de|no me alcanza|no entra en) (mi |el )?presupuesto\b/,
   /\bno tengo (presupuesto|dinero|plata)\b/,
   /\b(por ahora|x ahora|de momento) no\b|\bno,? por ahora\b|\ben otra (ocasion|oportunidad)\b/,
@@ -1061,6 +1062,12 @@ const COLOR_GRUPOS = [
 ];
 const nrm = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 // ¿El formulario que manda la IA no cuadra? Devuelve el motivo (o null). Mira «Cantidad:», los colores y «Monto total:».
+// Una sede necesita letras (fuera de lo que va entre paréntesis): «20 (Chancay)» no es una agencia
+export function sedeValida(v) {
+  const base = String(v || '').replace(/\([^)]*\)/g, ' ').trim();
+  return /[a-záéíóúñ]{3,}/i.test(base);
+}
+
 export function formularioNoCuadra(mensajes, cfg, own = []) {
   const t = (mensajes || []).map((m) => String(m.texto || '')).find((x) => /pedido\s*:/i.test(x) && /cantidad\s*:/i.test(x));
   if (!t) return null;
@@ -1078,6 +1085,14 @@ export function formularioNoCuadra(mensajes, cfg, own = []) {
   const exacto = (cfg.precios && cfg.precios[dice] != null) || (cfg.mayor_desde && cfg.mayor_unit && dice >= cfg.mayor_desde);
   const esperado = exacto ? priceFor(dice, cfg) : 0;
   if (tot && esperado && Math.abs(Number(tot[1].replace(/,/g, '')) - esperado) > 1) motivos.push(`para ${dice} prendas el total es S/${esperado} (pusiste S/${tot[1]})`);
+  // Monto restante = total − adelanto
+  const totN = tot ? Number(tot[1].replace(/,/g, '')) : esperado;
+  const rest = t.match(/(?:monto restante|resto|saldo)\s*:\s*\**\s*S\/\s*([\d.,]+)/i);
+  const adel = t.match(/adelanto\s*:\s*\**\s*S\/\s*([\d.,]+)/i);
+  const adelN = adel ? Number(adel[1].replace(/,/g, '')) : Number(cfg.adelanto) || 0;
+  if (rest && totN && adelN && Math.abs(totN - adelN - Number(rest[1].replace(/,/g, ''))) > 1) motivos.push(`el monto restante es S/${Math.round((totN - adelN) * 100) / 100} (S/${totN} − S/${adelN}), pusiste S/${rest[1]}`);
+  const sede = t.match(/(?:sede|agencia)\s*:\s*([^\n]+)/i);
+  if (sede && sede[1].trim() && !/^\[/.test(sede[1].trim()) && !sedeValida(sede[1])) motivos.push(`«${sede[1].trim()}» no es una agencia Shalom (un número suelto es un monto): pregúntale en qué agencia recoge`);
   return motivos.length ? motivos.join('; ') : null;
 }
 
@@ -1241,6 +1256,16 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   if (zonaTxt && lugarLima(zonaTxt) === 'prov') {
     system += `\n\n## ZONA DE LA CLIENTA\nLo que dijo («${zonaTxt.slice(0, 80)}») es una PROVINCIA del departamento de Lima, fuera de Lima Metropolitana: ahí NO llega el motorizado. Trátala como provincia: envío GRATIS por agencia Shalom con adelanto, igual que a provincia. No digas «déjame confirmar» ni la pases a una asesora por esto.`;
   }
+  // Saldo al recoger ya calculado (caso real Salvia: «3 jumpers S/159 … resto S/123» en vez de S/129)
+  const pc = cfgForChat(store, chat);
+  const adel = Number(ocfg.adelanto) || 30;
+  const maxU = Math.max(0, ...Object.keys(pc.precios || {}).map(Number).filter(Boolean), pc.mayor_desde || 0);
+  const saldos = [];
+  for (let u = 1; u <= Math.min(maxU, 12); u++) {
+    const t = priceFor(u, pc);
+    if (t > adel) saldos.push(`${u} → total S/${t}, resto S/${Math.round((t - adel) * 100) / 100}`);
+  }
+  if (saldos.length) system += `\n\n## CUENTAS YA HECHAS (provincia: adelanto S/${adel}, el resto se paga al recoger)\n${saldos.join(' · ')}\nUsa estos números tal cual; no hagas la resta tú.`;
   system += `\n\n## CÓMO RESPONDER (reglas del sistema)
 - Si la clienta te hizo una pregunta, respóndela PRIMERO (en tu primer mensaje) y recién después pide lo que falta. Nunca la ignores ni empieces con «Disculpa» o «Perdón».
 - No repitas un mensaje que ya le mandaste igual (por ejemplo, el pedido de datos o el adelanto): si falta algo, pídelo en una línea corta.
@@ -1250,6 +1275,8 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
 - Si pregunta qué talla le queda, pídele su talla de jean (o su peso y estatura) y recomiéndale una. No le muestres colores hasta saber su talla.
 - Nunca digas «déjame confirmar», «te aviso en un momento» ni algo parecido: responde con lo que sabes. Si no tienes una sede en la lista, pregúntale su distrito o la ciudad más cercana.
 - No digas «de nada» si no te agradeció.
+- Un número suelto («20», «30», «10») NUNCA es una agencia ni una sede: casi siempre es un monto. La sede sale solo de la lista de agencias o del nombre de una agencia.
+- No prometas regalos, descuentos ni nada que no esté en tu guía.
 - Si dice que no le interesa, «no gracias» o que no le alcanza: no insistas ni le vuelvas a preguntar la talla. Si fue por el precio, ofrécele en 1 línea llevar solo 1 unidad (y, si es de Lima, que paga al recibir); si no, despídete amable en 1 mensaje corto y deja la puerta abierta.${vars.__no ? '\n- ESTA CLIENTA ACABA DE DECIR QUE NO: responde solo con lo de arriba (un mensaje corto), sin preguntas de venta.' : ''}
 - Si pregunta cómo pagar o a qué número yapear: en Lima con cobertura paga al recibir; para Shalom/provincia dale el adelanto con los datos de pago${settings.pay_yape ? ` (Yape / Plin: ${settings.pay_yape}${settings.pay_titular ? `, a nombre de ${settings.pay_titular}` : ''})` : ''}, aunque todavía no le hayas mandado el formulario. NUNCA digas que no tienes la información de pago ni que contacte a otra persona.`;
   if (vars.__volvio) {
@@ -1399,6 +1426,11 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   for (const [k, v] of Object.entries(reply.datos)) if (v != null && String(v).trim()) vars[k] = clip(String(v), 200);
   fixIds(vars, lastIn);
   if (celWa && !vars.celular) vars.celular = celWa;
+  // «20» (un monto) no es una agencia: caso real Salvia «Sede: 20 (Chancay)»
+  if (vars.sede_shalom && vars.sede_shalom !== prevSede && !sedeValida(vars.sede_shalom)) {
+    if (prevSede) vars.sede_shalom = prevSede;
+    else delete vars.sede_shalom;
+  }
   // Sede que puso la IA sin que la clienta la tocara de la lista: solo vale si es UNA agencia real de su zona
   // (caso real: «Shalom Av grau» → la IA la guardó tal cual y la lista nunca salió)
   if (!ag.chosen && vars.sede_shalom && vars.sede_shalom !== prevSede && settings.agencias_on !== 0) {
