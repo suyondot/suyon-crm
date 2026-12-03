@@ -710,16 +710,17 @@ function drawSeqs() {
   const seqs = (B.flow.graph.sequences ||= []);
   const unit = (m) => (m % 60 ? `${m} min` : `${m / 60} h`);
   box.innerHTML = `${flowBar()}${assetList()}
-    <p class="note">Se envían solos si la clienta se queda callada. El tiempo cuenta desde que empieza el seguimiento (lo inicia un bloque «Acción»). Si un mensaje falla, sale en rojo con el motivo y en Avisos.</p>
+    <p class="note">Se envían solos si la clienta se queda callada. El tiempo cuenta desde que empieza el seguimiento (lo inicia un bloque «Acción»), o desde el mensaje anterior si marcas «Contar desde el mensaje anterior». Si un mensaje falla, sale en rojo con el motivo y en Avisos. Un archivo WEBP sale como sticker.</p>
     ${seqs.map((s, si) => `<div class="card bseq" data-seq="${si}">
       <div class="brow"><input data-sk="name" value="${e(s.name)}" aria-label="Nombre" style="flex:1;font-weight:700"><label class="note" style="display:flex;gap:6px;align-items:center;white-space:nowrap">Se cancela si
         <select data-sk="cancel_on"><option value="reply" ${s.cancel_on === 'reply' ? 'selected' : ''}>responde algo</option><option value="image" ${s.cancel_on === 'image' ? 'selected' : ''}>manda una foto (captura)</option><option value="none" ${s.cancel_on === 'none' ? 'selected' : ''}>nunca</option></select></label>
         <button class="iconbtn" data-sdel="${si}">Borrar</button></div>
+      <label class="chk note"><input type="checkbox" data-sk="chain" ${s.chain ? 'checked' : ''}> ⏱ Contar desde el mensaje anterior (cada mensaje espera su tiempo después del que se envió antes)</label>
       ${(s.steps || []).map((st, i) => {
         const k = B.stats[`seq:${s.id}:${i}`] || {};
         return `<div class="bstep ${k.sent && k.failed === k.sent ? 'allfail' : ''}" data-step="${i}">
           <div class="brow"><span class="bt">${unit(st.after_min)}</span>
-            <label class="note">Después de <input type="number" min="1" data-tk="after_min" value="${st.after_min}" style="width:76px"> min</label>
+            <label class="note">Después de <input type="number" min="1" data-tk="after_min" value="${st.after_min}" style="width:76px"> min${s.chain && i ? ' del mensaje anterior' : ''}</label>
             <label class="note">Solo de <input type="number" min="0" max="23" data-tk="from_h" value="${st.from_h ?? ''}" placeholder="—" style="width:52px"> a <input type="number" min="1" max="24" data-tk="to_h" value="${st.to_h ?? ''}" placeholder="—" style="width:52px"> h</label>
             <span class="grow"></span><button class="iconbtn" data-tdel="${i}">Quitar</button></div>
           <div class="bstepstats">${k.sent ? `Env <b>${fmt(k.sent)}</b> · Entregados <b>${fmt(k.delivered)}</b> · Leídos <b>${fmt(k.read)}</b> · <span class="${k.failed ? 'bad' : ''}">Fallidos <b>${fmt(k.failed)}</b></span> · Respondieron <b>${fmt(k.replied)}</b>` : 'Sin envíos todavía'}${k.last_error ? `<br><span class="bad">Último error: ${e(k.last_error)}</span>` : ''}</div>
@@ -735,7 +736,10 @@ function drawSeqs() {
     const stepEl = t.closest('[data-step]');
     const st = stepEl ? s.steps[Number(stepEl.dataset.step)] : null;
     const d = t.dataset;
-    if (d.sk) s[d.sk] = t.value;
+    if (d.sk) {
+      s[d.sk] = t.type === 'checkbox' ? t.checked : t.value;
+      if (t.type === 'checkbox') return markDirty(), drawSeqs();
+    }
     else if (d.tk && st) st[d.tk] = t.value === '' ? null : Number(t.value);
     else if (d.ik && st) {
       const i = Number(d.i);

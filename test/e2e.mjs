@@ -1286,6 +1286,33 @@ try {
     assert.equal((await call('POST', `/api/stores/${store.id}/sim/send`, { text: '' })).status, 400);
     await call('PATCH', `/api/stores/${store.id}/bot/settings`, { bot_on: true });
   });
+  await step('seguimiento «desde el mensaje anterior» y sticker WEBP en el bot', async () => {
+    const f = (await call('GET', `/api/bot/flows/${flowId}`)).flow;
+    const original = JSON.parse(JSON.stringify(f.graph));
+    const seq = f.graph.sequences.find((x) => x.steps.length >= 3);
+    seq.chain = true;
+    seq.steps[0].items = [{ kind: 'file', asset: 'sticker-sigues' }];
+    assert.equal((await call('PUT', `/api/bot/flows/${flowId}`, { name: f.name, graph: f.graph })).status, 200);
+    // Sticker WEBP (RIFF....WEBP)
+    const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.from([30, 0, 0, 0]), Buffer.from('WEBPVP8 '), Buffer.alloc(18)]);
+    const fd = new FormData();
+    fd.append('key', 'sticker-sigues');
+    fd.append('file', new Blob([webp], { type: 'image/webp' }), 'sigues.webp');
+    assert.equal((await call('POST', `/api/stores/${store.id}/bot/assets`, undefined, { form: fd })).status, 200);
+    await call('PATCH', `/api/stores/${store.id}/bot/settings`, { bot_on: false });
+    let s = await call('POST', `/api/stores/${store.id}/sim/reset`, { flow_id: flowId });
+    const mine = (x) => x.jobs.filter((j) => new RegExp(seq.name).test(j.label));
+    if (mine(s).length) {
+      assert.equal(mine(s).length, 1, 'solo se programa el primero: ' + JSON.stringify(s.jobs));
+      for (let i = 0; i < 6 && !s.messages.some((m) => m.type === 'sticker'); i++) s = await call('POST', `/api/stores/${store.id}/sim/next`);
+      const stk = s.messages.find((m) => m.type === 'sticker');
+      assert.ok(stk && !stk.body, 'sale como sticker, sin texto');
+      assert.equal(mine(s).length, 1, 'al mandarse, se programa el siguiente: ' + JSON.stringify(s.jobs));
+      assert.match(mine(s)[0].label, /mensaje 2/);
+    }
+    await call('PUT', `/api/bot/flows/${flowId}`, { name: f.name, graph: original });
+    await call('PATCH', `/api/stores/${store.id}/bot/settings`, { bot_on: true });
+  });
   await step('Configuración General: zona horaria, país, moneda e idioma', async () => {
     let me = await call('GET', '/api/me');
     let st = me.stores.find((s) => s.id === store.id);

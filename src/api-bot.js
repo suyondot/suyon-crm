@@ -145,6 +145,7 @@ export function validateGraph(g) {
     id: ID_RE.test(s?.id || '') ? s.id : 'seq' + Math.random().toString(36).slice(2, 7),
     name: str(s?.name || 'Seguimiento', 60),
     cancel_on: ['reply', 'image', 'none'].includes(s?.cancel_on) ? s.cancel_on : 'reply',
+    ...(s?.chain ? { chain: true } : {}),
     steps: (Array.isArray(s?.steps) ? s.steps : []).slice(0, 20).map((st) => {
       const from = st?.from_h === '' || st?.from_h == null ? null : Math.min(Math.max(Number(st.from_h) || 0, 0), 23);
       const to = st?.to_h === '' || st?.to_h == null ? null : Math.min(Math.max(Number(st.to_h) || 0, 1), 24);
@@ -258,8 +259,13 @@ r.post('/stores/:id/bot/assets', async (c) => {
   if (!file || typeof file === 'string') fail(400, 'No llegó el archivo.');
   const mime = String(file.type || '').split(';')[0].toLowerCase() || 'application/octet-stream';
   const kind = kindForMime(mime);
-  if (file.size > SEND_RULES[kind].max) fail(413, `El archivo pasa de ${Math.round(SEND_RULES[kind].max / 1048576)} MB.`);
-  if (kind === 'document' && !/pdf/.test(mime)) fail(400, 'Usa foto JPG/PNG, video MP4, audio (MP3, M4A, OGG) o PDF.');
+  if (mime === 'image/webp') {
+    // Sticker: WEBP de 512 × 512, fijo hasta 100 KB y animado hasta 500 KB
+    if (file.size > 500 * 1024) fail(413, 'El sticker pasa de 500 KB.');
+  } else {
+    if (file.size > SEND_RULES[kind].max) fail(413, `El archivo pasa de ${Math.round(SEND_RULES[kind].max / 1048576)} MB.`);
+    if (kind === 'document' && !/pdf/.test(mime)) fail(400, 'Usa foto JPG/PNG, video MP4, audio (MP3, M4A, OGG), PDF o un sticker WEBP.');
+  }
   const r2 = `s${st.id}/bot/${key}-${now()}`;
   await c.env.MEDIA.put(r2, await file.arrayBuffer(), { httpMetadata: { contentType: mime } });
   const old = await c.env.DB.prepare('SELECT r2_key FROM bot_assets WHERE store_id = ? AND key = ?').bind(st.id, key).first();

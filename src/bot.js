@@ -388,6 +388,11 @@ export async function botSend(env, store, chat, item, { flowId, node, sender = '
     }
     type = item.kind === 'file' ? kindForMime(asset.mime) : item.kind || kindForMime(asset.mime);
     body = item.caption ? fill(item.caption, vars) : null;
+    // WEBP = sticker (WhatsApp no acepta texto debajo de un sticker)
+    if (/^image\/webp/i.test(asset.mime || '')) {
+      type = 'sticker';
+      body = null;
+    }
   }
   // Botones para tocar (solo en textos): hasta 3 = botones, 4 a 10 = lista
   const opciones = type === 'text' && Array.isArray(item.opciones) ? item.opciones.map((o) => fill(String(o), vars).trim()).filter(Boolean).slice(0, 10) : [];
@@ -424,7 +429,7 @@ export async function botSend(env, store, chat, item, { flowId, node, sender = '
     await env.DB.prepare("UPDATE messages SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").bind(clip(e.message, 300), now(), msgId).run();
     await notify(env, store.id, { kind: 'error', chatId: chat.id, title: `No se pudo enviar (${node || 'bot'})`, body: e.message });
   }
-  const label = { image: '📷 Foto', video: '🎥 Video', audio: '🎤 Audio', document: '📄 Documento' }[type];
+  const label = { image: '📷 Foto', video: '🎥 Video', audio: '🎤 Audio', document: '📄 Documento', sticker: 'Sticker' }[type];
   const pv = clip(label ? (body ? `${label}: ${body}` : label) : (body || '').split('\n')[0], 120);
   await env.DB.prepare(
     `UPDATE chats SET last_msg_at = ?, last_preview = ?, last_dir = 'out', updated_at = ?,
@@ -462,7 +467,9 @@ async function startSequence(env, store, chat, flow, seqId, t0 = now()) {
   const seq = (flow.graph.sequences || []).find((s) => s.id === seqId);
   if (!seq) return;
   await cancelJobs(env, chat.id, seqId);
-  const stmts = (seq.steps || []).map((st, i) =>
+  // «chain»: cada mensaje cuenta su tiempo desde el anterior (pedido de Jordan, 3 dic): se programa solo el primero
+  const steps = seq.chain ? (seq.steps || []).slice(0, 1) : seq.steps || [];
+  const stmts = steps.map((st, i) =>
     env.DB.prepare(
       `INSERT INTO bot_jobs (store_id, chat_id, flow_id, kind, seq_id, step, cancel_on, run_at, created_at) VALUES (?, ?, ?, 'seq', ?, ?, ?, ?, ?)`
     ).bind(store.id, chat.id, flow.id, seqId, i, seq.cancel_on || 'reply', fitWindow(t0 + (Number(st.after_min) || 0) * MIN, st.from_h, st.to_h, store.timezone), now())
@@ -1852,6 +1859,12 @@ export async function runJob(env, j) {
     if (!st) return;
     const ok = await sendItems(env, store, chat, st.items, { flowId: flow.id, node: `seq:${seq.id}:${j.step}`, vars, gap: sim ? 0 : undefined });
     if (!ok) await cancelJobs(env, chat.id, seq.id); // ventana cerrada: no tiene sentido seguir
+    else if (seq.chain && seq.steps[j.step + 1]) {
+      // El siguiente cuenta desde ESTE mensaje
+      const nx = seq.steps[j.step + 1];
+      await env.DB.prepare(`INSERT INTO bot_jobs (store_id, chat_id, flow_id, kind, seq_id, step, cancel_on, run_at, created_at) VALUES (?, ?, ?, 'seq', ?, ?, ?, ?, ?)`)
+        .bind(store.id, chat.id, flow.id, seq.id, j.step + 1, seq.cancel_on || 'reply', fitWindow(now() + (Number(nx.after_min) || 0) * MIN, nx.from_h, nx.to_h, store.timezone), now()).run();
+    }
   } else if (j.kind === 'ia_follow') {
     const captura = !!(await env.DB.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND direction = 'in' AND type IN ('image', 'document') LIMIT 1").bind(chat.id).first());
     const { results: outs } = await env.DB.prepare("SELECT body FROM messages WHERE chat_id = ? AND direction = 'out' AND body IS NOT NULL ORDER BY id DESC LIMIT 25").bind(chat.id).all();
