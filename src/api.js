@@ -9,7 +9,7 @@ import { sendText, uploadMedia, sendMediaById, listTemplates, sendTemplateFull, 
 import { preview, mediaKey, fetchMediaToR2 } from './webhook.js';
 import botApi, { pauseForHuman, pendingCounts } from './api-bot.js';
 import { quitarPendientes, removeLabel } from './bot.js';
-import { pedidoAlAgendar, mensajeAlAgendar } from './agendar.js';
+import { pedidoAlAgendar, mensajeAlAgendar, pedidoDesdeFormulario } from './agendar.js';
 import { pedirSedeSiFalta } from './provincia.js';
 import { retryAutoTemplate } from './automations.js';
 import pagosApi from './api-pagos.js';
@@ -1291,7 +1291,10 @@ api.post('/chats/:id/messages', async (c) => {
   const msg = { id: r.meta.last_row_id, type: 'text', body: text, context_wamid: reply?.wamid || null };
   // La asesora ya le escribió: deja de estar «por atender»
   await removeLabel(c.env, store.id, chat.id, 'ATENDER PENDIENTE');
-  return c.json({ message: await deliver(c.env, store, chat, msg) });
+  const sent = await deliver(c.env, store, chat, msg);
+  // Si mandó un formulario, el pedido de la clienta se actualiza con lo que dice
+  const upd = await pedidoDesdeFormulario(c.env, store, chat.id, text, u.id).catch((e) => (console.error('form', e), null));
+  return c.json({ message: sent, ...(upd ? { pedido_actualizado: upd } : {}) });
 });
 
 function normalizeMime(mime, filename) {

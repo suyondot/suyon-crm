@@ -4,7 +4,7 @@ import { sendText, sendButtons, sendTemplate, createTemplate, templateStatus } f
 import { notify, loadSettings, addLabel, cancelJobs } from './bot.js';
 import { sendPurchase } from './capi.js';
 import { sendConversion, CONFIRMADOS } from './conversiones.js';
-import { provinciaSiguiente } from './provincia.js';
+import { provinciaSiguiente, preguntarColores, limaConfirmada } from './provincia.js';
 import { shape, itemsText, cfgOf, normPhone, addEvent, getOrder, ESTADOS, VENDIDO } from './orders.js';
 
 export const AUTOS = [
@@ -277,17 +277,17 @@ export async function handleOrderReply(env, store, chat, msg) {
     }
   }
   if (kind === 'ok') {
+    // Pidió 2 o más y todas salieron del mismo color (suele ser el color marcado por defecto en la web):
+    // antes de seguir se le pregunta si de verdad son todas de ese color (rubro ropa)
+    const conColores = (store.rubro || 'ropa') !== 'simple';
     if (order.status === 'nuevo') {
       // Decisión de Jordan (11 nov): el «Sí» de la clienta NO agenda. El pedido sigue Nuevo con «👍 Dijo Sí»
       // y queda agendado (Confirmado) recién cuando el equipo pone ✅ LIMA / ✅ PROVINCIA.
       await addEvent(env, order.id, 'nota', 'La clienta confirmó por WhatsApp (dijo Sí) · falta agendar con ✅ LIMA');
-      await reply(`¡Gracias${first ? `, ${first}` : ''}! ✅ Tu pedido #${order.number} quedó confirmado.`);
-      // 📌 arriba de la lista para que el equipo lo agende
-      await env.DB.prepare('UPDATE chats SET listo_at = ?, updated_at = ? WHERE id = ?').bind(now(), now(), chat.id).run();
-      await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+      if (!(conColores && (await preguntarColores(env, store, chat, shape(order), 'lima')))) await limaConfirmada(env, store, chat, order);
     } else if (order.status === 'por_pagar' && order.modo === 'agencia') {
       await addEvent(env, order.id, 'nota', 'La clienta confirmó por WhatsApp');
-      await provinciaSiguiente(env, store, chat, order);
+      if (!(conColores && (await preguntarColores(env, store, chat, shape(order), 'agencia')))) await provinciaSiguiente(env, store, chat, order);
     } else await addEvent(env, order.id, 'nota', 'La clienta volvió a confirmar por WhatsApp');
   } else {
     // «No»: sin bot; queda para que la asesora la atienda o la llame

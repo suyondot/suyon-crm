@@ -1644,13 +1644,24 @@ try {
     const lastText = () => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body?.to === '51915555555' && x.body?.type === 'text').pop()?.body.text.body || '';
     // «Sí» escrito (no con el botón) también vale porque lo último que le mandamos fue el «¿Tus datos están correctos?»
     await said('wamid.PV1', 'Sí 👍');
+    // Pidió 2 y los 2 salieron Negro (el color marcado por defecto en la web): se le pregunta antes de seguir
+    const colQ = await until(() => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body?.to === '51915555555' && x.body?.type === 'interactive' && x.body.interactive.type === 'button').pop());
+    assert.match(colQ.body.interactive.body.text, /Pediste \*2 Pantalón formal talla M\*, los 2 en \*Negro\*/);
+    assert.deepEqual(colQ.body.interactive.action.buttons.map((b) => b.reply.title), ['Así está bien', 'Colores distintos']);
+    // corrige la talla primero → se cambia y se vuelve a preguntar por los colores
+    await said('wamid.PV1b', 'Pedí talla S');
+    await until(async () => (await call('GET', `/api/pedidos/${o.id}`)).pedido.items.every((i) => i.talla === 'S'));
+    await said('wamid.PV1c', 'el color es negro y azul');
+    const oc = await until(async () => { const x = (await call('GET', `/api/pedidos/${o.id}`)).pedido; return x.items.length === 2 ? x : null; });
+    assert.deepEqual(oc.items.map((i) => `${i.cantidad} ${i.talla} ${i.color}`).sort(), ['1 S Azul noche', '1 S Negro']);
     await until(() => /DNI/.test(lastText()));
     await said('wamid.PV2', 'mi dni es 41 085 894');
     await until(async () => (await call('GET', `/api/pedidos/${o.id}`)).pedido.dni === '41085894');
-    await until(() => /agencia Shalom|Elige la agencia/i.test(lastText()) || calls.some((x) => x.body?.to === '51915555555' && x.body?.type === 'interactive'));
-    if (!calls.some((x) => x.body?.to === '51915555555' && x.body?.type === 'interactive')) await said('wamid.PV3', 'Agencia Piura Centro');
+    await until(() => /agencia Shalom|Elige la agencia/i.test(lastText()) || calls.some((x) => x.body?.to === '51915555555' && x.body?.type === 'interactive' && x.body.interactive.type === 'list'));
+    const listas = () => calls.filter((x) => x.body?.to === '51915555555' && x.body?.type === 'interactive' && x.body.interactive.type === 'list');
+    if (!listas().length) await said('wamid.PV3', 'Agencia Piura Centro');
     else {
-      const lst = calls.filter((x) => x.body?.to === '51915555555' && x.body?.type === 'interactive').pop();
+      const lst = listas().pop();
       const row = lst.body.interactive.action.sections[0].rows[0];
       await hook(md({ contacts: [{ profile: { name: 'Rosa' }, wa_id: '51915555555' }], messages: [{ from: '51915555555', id: 'wamid.PV3', timestamp: ts(), type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: row.id, title: row.title } } }] }));
     }
@@ -1661,6 +1672,7 @@ try {
     const fm = await call('GET', `/api/chats/${chf.id}/formulario`);
     assert.ok(/^Shalom: [^\n]*[A-Za-z][^\n]*🚚📦/.test(fm.texto) && !/➡️ Sede:/.test(fm.texto) && /➡️ DNI: 41085894/.test(fm.texto) && /Monto total: S\/139/.test(fm.texto), fm.texto);
     assert.equal(fm.pedido, o.number);
+    assert.match(fm.texto, /✅ Color: Negro, Azul noche|✅ Color: Azul noche, Negro/);
     const vid = () => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body?.to === '51915555555' && x.body?.type === 'video').pop();
     await until(() => /adelanto de \*S\/30\*/.test(vid()?.body.video.caption || '') || /asesora te env/i.test(lastText()));
     if (vid()) assert.ok(/Yape o Plin/.test(vid().body.video.caption) && !/adelanto de/.test(lastText()), 'el adelanto va una sola vez, con el video');
@@ -1722,15 +1734,30 @@ try {
     await call('POST', '/__test/jobs?shift=' + 15 * 3600e3);
     await wait(300);
     assert.equal(pide().length, antes + 1, 'el recordatorio va una sola vez');
-    const lst = toLu().filter((x) => x.body?.type === 'interactive').pop();
+    // La lista de Shalom ofrece Olva; escribe «Olva» → el pedido pasa a Olva y se le piden las agencias de Olva
+    assert.ok(toLu().some((x) => /Prefieres Olva/.test(x.body?.interactive?.body?.text || x.body?.text?.body || '')), JSON.stringify(toLu().map((x) => x.body.interactive?.body?.text || x.body.text?.body)));
+    await said('wamid.LU1b', 'Mejor por Olva');
+    await until(async () => (await call('GET', `/api/pedidos/${o.id}`)).pedido.courier === 'olva');
+    await until(() => toLu().some((x) => /agencia Olva|Agencias? Olva/i.test(x.body?.text?.body || x.body?.interactive?.body?.text || '')));
+    const lst = toLu().filter((x) => x.body?.type === 'interactive' && /Olva/.test(x.body.interactive.body?.text || '')).pop();
     if (lst) {
       const row = lst.body.interactive.action.sections[0].rows[0];
       await hook(md({ contacts: [{ profile: { name: 'Lucia' }, wa_id: '51916666666' }], messages: [{ from: '51916666666', id: 'wamid.LU2', timestamp: ts(), type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: row.id, title: row.title } } }] }));
     } else await said('wamid.LU2', 'Agencia Puno Centro');
     const o2 = await until(async () => { const x = (await call('GET', `/api/pedidos/${o.id}`)).pedido; return x.sede ? x : null; });
     assert.equal(o2.status, 'validado', 'sigue agendado: no se le pide adelanto otra vez');
-    await until(() => toLu().some((x) => /sale a la agencia Shalom/.test(x.body?.text?.body || '')));
+    await until(() => toLu().some((x) => /sale a la agencia Olva/.test(x.body?.text?.body || '')));
     assert.ok(!toLu().some((x) => /adelanto de/.test(x.body?.text?.body || x.body?.video?.caption || '')), 'no pide adelanto');
+    const fo = await call('GET', `/api/chats/${ch.id}/formulario`);
+    assert.match(fo.texto, /^Olva: /);
+    // La asesora manda un formulario con lo que la clienta cambió → el pedido se actualiza solo
+    const form = `Olva: ${o2.sede} 🚚📦\n\n➡️ Nombre: Lucia Mamani\n➡️ DNI: 41234567\n➡️ CEL: 916666666\n\nPedido: Pantalón formal ✨\n\n✅ Cantidad: 3\n✅ Talla: S\n✅ Color: Negro, Vino, Perla\n\nMonto total: S/175\nAdelanto: S/30\nMonto restante: S/145`;
+    const sent = await call('POST', `/api/chats/${ch.id}/messages`, { text: form, raw: true });
+    assert.equal(sent.pedido_actualizado?.num, o.number, JSON.stringify(sent));
+    const o3 = (await call('GET', `/api/pedidos/${o.id}`)).pedido;
+    assert.equal(o3.total, 175);
+    assert.deepEqual(o3.items.map((i) => `${i.cantidad} ${i.talla} ${i.color}`).sort(), ['1 S Negro', '1 S Perla', '1 S Vino']);
+    assert.match((await call('GET', `/api/chats/${ch.id}/formulario`)).texto, /✅ Cantidad: 3[\s\S]*Monto total: S\/175/);
     await call('DELETE', `/api/pedidos/${o.id}`);
   });
   await step('Shopify: provincia va por agencia, cancelar y carrito abandonado', async () => {

@@ -1,8 +1,8 @@
 // Agendar un chat: crea el pedido con su último formulario (o pasa a Confirmado/Validado el que dejó la IA)
 import { now, windowOpen, localParts, localDay, clip } from './util.js';
-import { draftFromChat, insertOrder, varsFromForm, cfgOf, avisoCantidad } from './orders.js';
+import { draftFromChat, insertOrder, varsFromForm, cfgOf, avisoCantidad, pedidoAbierto, shape, itemsFromVars, storeColors, cantidadNoCuadra, units, itemsText, addEvent } from './orders.js';
 import { sendText } from './whatsapp.js';
-import { entregaDia, loadSettings } from './bot.js';
+import { entregaDia, loadSettings, sedeValida } from './bot.js';
 import { onOrderCreated, setOrderStatus } from './automations.js';
 import { diaTexto } from './fecha.js';
 
@@ -92,4 +92,70 @@ export async function mensajeAlAgendar(env, store, chatId, zona, userId) {
     env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id),
   ]);
   return { ok: true };
+}
+
+// La asesora mandó un formulario («Pedido: … / Cantidad / Color / Monto total») en un chat que ya tiene pedido:
+// el pedido se actualiza con lo que dice (colores, talla, cantidad, datos, agencia, total), así «📋 Copiar formulario»
+// y Pedidos muestran lo último que pidió la clienta. Solo pedidos que todavía no salieron.
+const EDITABLES = ['nuevo', 'por_pagar', 'confirmado', 'validado', 'reprogramado'];
+export async function pedidoDesdeFormulario(env, store, chatId, text, userId = null) {
+  if (!/pedido\s*:/i.test(text) || !/(cantidad|monto total)\s*:/i.test(text)) return null;
+  const o = await pedidoAbierto(env, chatId, 7);
+  if (!o || !EDITABLES.includes(o.status)) return null;
+  const v = varsFromForm(text);
+  const cur = shape(o);
+  const cfg = cfgOf(store);
+  const set = {};
+  const cambios = [];
+  // Productos: solo si los colores cuadran con la cantidad (si no, no se toca)
+  if (v.colores) {
+    const prod = v.producto || cur.items?.[0]?.producto || cfg.producto;
+    const items = itemsFromVars({ ...v, producto: prod }, cfg, storeColors(store));
+    const precio = cur.items?.find((i) => i.precio != null)?.precio;
+    if (items.length && !cantidadNoCuadra(v, items) && items.every((i) => i.color)) {
+      const nuevos = items.map((i) => ({ ...i, ...(precio != null ? { precio } : {}) }));
+      if (JSON.stringify(nuevos.map(({ talla, color, cantidad }) => [talla, color, cantidad])) !== JSON.stringify((cur.items || []).map(({ talla, color, cantidad }) => [talla || '', color, cantidad]))) {
+        set.items = JSON.stringify(nuevos);
+        set.unidades = units(nuevos);
+        cambios.push(itemsText(nuevos).replace(/\n/g, ' + '));
+      }
+    }
+  }
+  const total = Number(String(text.match(/monto total\s*:\s*S\/?\s*([\d.,]+)/i)?.[1] || '').replace(/,/g, ''));
+  if (total > 0 && total !== Number(o.total)) {
+    set.total = total;
+    cambios.push(`total S/${total}`);
+  }
+  const adel = Number(String(text.match(/adelanto\s*:\s*S\/?\s*([\d.,]+)/i)?.[1] || '').replace(/,/g, ''));
+  if (o.modo === 'agencia' && adel > 0 && adel !== Number(o.adelanto)) {
+    set.adelanto = adel;
+    cambios.push(`adelanto S/${adel}`);
+  }
+  const campo = (k, val, max) => {
+    const x = clip(String(val || '').trim(), max);
+    if (x && x !== String(o[k] || '').trim()) {
+      set[k] = x;
+      cambios.push(`${k} ${x}`);
+    }
+  };
+  campo('nombre', v.nombre, 80);
+  const dni = String(v.dni || '').replace(/\D/g, '');
+  if (/^(\d{8}|\d{9,12})$/.test(dni)) campo('dni', dni, 12);
+  if (o.modo === 'agencia') {
+    if (v.sede_shalom && sedeValida(v.sede_shalom)) campo('sede', v.sede_shalom, 160);
+    if (/^\s*olva\s*:/im.test(text) && o.courier !== 'olva') set.courier = 'olva';
+    else if (/^\s*shalom\s*:/im.test(text) && o.courier === 'olva') set.courier = 'shalom';
+  } else if (v.direccion) {
+    // «Dirección: Av. X 123, San Isidro» → sin el distrito del final (el formulario lo vuelve a poner)
+    const dist = String(o.distrito || '').trim();
+    let dir = v.direccion;
+    if (dist) dir = dir.replace(new RegExp(`(,\\s*${dist.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})+\\s*$`, 'i'), '').trim();
+    campo('direccion', dir, 200);
+  }
+  const keys = Object.keys(set);
+  if (!keys.length) return null;
+  await env.DB.prepare(`UPDATE orders SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).bind(...keys.map((k) => set[k]), now(), o.id).run();
+  await addEvent(env, o.id, 'edicion', `Actualizado con el formulario que mandó la asesora: ${clip(cambios.join(' · '), 300)}`, userId);
+  await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+  return { id: o.id, num: o.number, cambios };
 }

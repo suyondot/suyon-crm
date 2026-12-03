@@ -1412,6 +1412,7 @@ async function sendText() {
   try {
     const r = await api('POST', `/chats/${chatId}/messages`, { text, reply_to: replyTo || undefined });
     replaceLocal(chatId, tmp, r.message);
+    if (r.pedido_actualizado) toast(`📋 Pedido #${r.pedido_actualizado.num} actualizado con tu formulario`);
   } catch (e) {
     replaceLocal(chatId, tmp, null);
     if (S.openId === chatId && !$('#draft').value) {
