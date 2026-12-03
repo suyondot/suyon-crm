@@ -773,6 +773,23 @@ export const MIGRATIONS = [
         WHERE id = 8 AND json_valid(COALESCE(order_cfg, '{}'))`,
     ],
   },
+  {
+    id: 38,
+    name: 'agencias de Olva (tiendas y agentes, de su página pública)',
+    sql: [
+      `CREATE TABLE IF NOT EXISTS olva_agencies (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ext_id TEXT,
+        dep TEXT, prov TEXT, dist TEXT,
+        name TEXT NOT NULL,
+        address TEXT,
+        search TEXT NOT NULL,
+        raw TEXT,
+        updated_at INTEGER NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS olva_agencies_search ON olva_agencies (search)`,
+    ],
+  },
 ];
 
 let ready = null;

@@ -129,6 +129,59 @@ export async function syncAgencies(env) {
   return { total: list.length, sample: list.slice(0, 3).map(({ raw, search, ...x }) => x) };
 }
 
+// Olva: su página pública «Ubícanos» (olvacourier.com/ubicanos) carga tiendas y agentes desde admin-ajax (get_olva_stores)
+export const OLVA_URL = 'https://www.olvacourier.com/wp-admin/admin-ajax.php?action=get_olva_stores';
+const DIAS_H = [['monday', 'Lun'], ['tuesday', 'Mar'], ['wednesday', 'Mié'], ['thursday', 'Jue'], ['friday', 'Vie'], ['saturday', 'Sáb'], ['sunday', 'Dom']];
+function horarioOlva(h) {
+  if (!h || typeof h !== 'object') return null;
+  const grupos = [];
+  for (const [k, lbl] of DIAS_H) {
+    const d = h[k];
+    const v = d && d.open && d.close ? `${d.open}–${d.close}` : null;
+    const last = grupos[grupos.length - 1];
+    if (last && last.v === v) last.to = lbl;
+    else grupos.push({ from: lbl, to: lbl, v });
+  }
+  const txt = grupos.filter((g) => g.v).map((g) => `${g.from === g.to ? g.from : `${g.from}–${g.to}`} ${g.v}`).join(' · ');
+  return txt || null;
+}
+export function toOlva(a) {
+  const tc = (x) => String(x || '').trim();
+  // «TIENDA CHACHAPOYAS - JR. ORTIZ…» → «CHACHAPOYAS»; «AGENTE OLVA INDEPENDENCIA - BOTICA…» → «INDEPENDENCIA»
+  let name = tc(a.nombres).split(/\s+-\s+/)[0].replace(/^(TIENDA|AGENTE)(\s+OLVA)?\s+/i, '').trim() || tc(a.nombres);
+  if (/^AGENTE/i.test(tc(a.nombres)) || /AGENTE/i.test(tc(a.tipo))) name = `${name} (agente)`;
+  const dep = tc(a.department), prov = tc(a.province), dist = tc(a.district), address = tc(a.direccion);
+  const raw = { latitud: Number(a.lat) || null, longitud: Number(a.lng) || null, horario: { hora_atencion: horarioOlva(a.horario) }, tipo: tc(a.tipo), nombre: [dep, prov, dist, tc(a.nombres)].join(' / ') };
+  return { ext_id: tc(a.office_id) || null, dep, prov, dist, name: name.slice(0, 120), address, search: norm([dep, prov, dist, name, address].join(' ')), raw: JSON.stringify(raw) };
+}
+export async function saveOlva(env, items) {
+  const list = (Array.isArray(items) ? items : []).map(toOlva).filter((a) => a.name && a.dep);
+  if (list.length < 20) fail(502, `Olva devolvió muy pocas agencias (${list.length}). No cambié nada.`);
+  const t = now();
+  const db = env.DB;
+  const stmts = [db.prepare('DELETE FROM olva_agencies')];
+  for (const a of list) stmts.push(db.prepare('INSERT INTO olva_agencies (ext_id, dep, prov, dist, name, address, search, raw, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(a.ext_id, a.dep, a.prov, a.dist, a.name, a.address, a.search, a.raw, t));
+  for (let i = 0; i < stmts.length; i += 80) await db.batch(stmts.slice(i, i + 80));
+  return { total: list.length, departamentos: new Set(list.map((a) => a.dep)).size };
+}
+export async function syncOlva(env) {
+  let r;
+  try {
+    r = await fetch(env.OLVA_URL || OLVA_URL, { headers: { accept: 'application/json', 'user-agent': 'Mozilla/5.0 (ControlTotal)' } });
+  } catch (e) {
+    fail(502, `No pude conectar con Olva: ${e.message}`);
+  }
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j?.success) fail(502, `Olva respondió ${r.status}. Intenta más tarde.`);
+  let d = j.data;
+  if (d && Array.isArray(d.data)) d = d.data;
+  return saveOlva(env, d);
+}
+export async function olvaStats(env) {
+  const r = await env.DB.prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS at, COUNT(DISTINCT dep) AS deps FROM olva_agencies').first().catch(() => null);
+  return { total: r?.n || 0, departamentos: r?.deps || 0, at: r?.at || null };
+}
+
 // Buscar agencias por departamento, provincia, distrito o nombre (sin IA)
 export async function findAgencies(env, q, limit = 10) {
   const words = norm(q).split(' ').filter((w) => w.length > 1).slice(0, 5);
@@ -186,13 +239,16 @@ export async function track(env, guia, codigo = '') {
 }
 
 /* ---------- Agencias para el bot (sin IA) ---------- */
-let IDX = null; // copia en memoria: { at, rows, places }
+const IDXS = {}; // copia en memoria por courier: { at, rows, places }
+const TABLA = { shalom: 'shalom_agencies', olva: 'olva_agencies' };
 
-async function index(env) {
-  const st = await env.DB.prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS at FROM shalom_agencies').first().catch(() => null);
+async function index(env, courier = 'shalom') {
+  const tabla = TABLA[courier] || TABLA.shalom;
+  const st = await env.DB.prepare(`SELECT COUNT(*) AS n, MAX(updated_at) AS at FROM ${tabla}`).first().catch(() => null);
   if (!st?.n) return null;
+  const IDX = IDXS[courier];
   if (IDX && IDX.at === st.at && IDX.n === st.n) return IDX;
-  const { results } = await env.DB.prepare('SELECT id, dep, prov, dist, name, address, raw FROM shalom_agencies').all();
+  const { results } = await env.DB.prepare(`SELECT id, dep, prov, dist, name, address, raw FROM ${tabla}`).all();
   const rows = results.map((r) => {
     let x = {};
     try {
@@ -200,7 +256,7 @@ async function index(env) {
     } catch {}
     // Palabras propias del nombre de la agencia («QUILLABAMBA», «HUAYCAN»): sirven para encontrar pueblos que no son distrito
     const lw = norm([r.name, String(x.nombre || '').split('/').pop()].join(' ')).split(/[^a-z0-9]+/).filter((w) => w.length >= 6 && !LUGAR_STOP.has(w));
-    return { id: r.id, dep: r.dep, prov: r.prov, dist: r.dist, name: r.name, address: r.address, ok: x.habilitado !== false, horario: x.horario?.hora_atencion || null, lat: Number(x.latitud) || null, lng: Number(x.longitud) || null, n: { dep: norm(r.dep), prov: norm(r.prov), dist: norm(r.dist) }, lw: [...new Set(lw)] };
+    return { id: r.id, dep: r.dep, prov: r.prov, dist: r.dist, name: r.name, address: r.address, ok: x.habilitado !== false, horario: x.horario?.hora_atencion || null, lat: Number(x.latitud ?? x.lat) || null, lng: Number(x.longitud ?? x.lng) || null, n: { dep: norm(r.dep), prov: norm(r.prov), dist: norm(r.dist) }, lw: [...new Set(lw)] };
   });
   // Lugares conocidos (distrito, provincia, departamento) para encontrarlos dentro del texto
   const places = new Map();
@@ -216,8 +272,8 @@ async function index(env) {
   // Palabras que son parte del nombre de un distrito/provincia/departamento («martin» de San Martín) no son un pueblo aparte
   const placeWords = new Set([...places.values()].flatMap((p) => p.name.split(/[^a-z0-9]+/)));
   for (const r of rows) for (const w of r.lw) if (!placeWords.has(w)) places.set(`lugar:${w}`, { lv: 'lugar', name: w, full: w });
-  IDX = { at: st.at, n: st.n, rows, places: [...places.values()].sort((a, b) => b.name.length - a.name.length) };
-  return IDX;
+  IDXS[courier] = { at: st.at, n: st.n, rows: rows.map((r) => ({ ...r, courier })), places: [...places.values()].sort((a, b) => b.name.length - a.name.length) };
+  return IDXS[courier];
 }
 
 const isLimaDep = (d) => d === 'lima' || d === 'callao';
@@ -226,10 +282,10 @@ const LUGAR_STOP = new Set(['terminal', 'centro', 'mercado', 'avenida', 'princip
 const W = (name) => new RegExp(`(^|[^a-z0-9])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`);
 
 // Busca un lugar de provincia en el texto y devuelve sus agencias. Lima con cobertura → null (el bot no se mete).
-export async function agenciesNear(env, text, sinCobertura = '', quiereAgencia = false) {
+export async function agenciesNear(env, text, sinCobertura = '', quiereAgencia = false, courier = 'shalom') {
   const t = norm(text);
   if (!t) return null;
-  const ix = await index(env);
+  const ix = await index(env, courier);
   if (!ix) return null;
   const hits = ix.places.filter((p) => W(p.name).test(t));
   if (!hits.length) return null;
@@ -278,11 +334,11 @@ export async function agenciesNear(env, text, sinCobertura = '', quiereAgencia =
         for (const r of rows) groups.set(title(r, next), (groups.get(title(r, next)) || 0) + 1);
         const zonas = [...groups.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }));
         const lugar = lv === 'dep' ? rows[0].dep : `${rows[0].prov} (${rows[0].dep})`;
-        return { kind: 'zonas', nivel: next === 'prov' ? 'provincia' : 'distrito', lugar, dep: rows[0].dep, total: rows.length, zonas: zonas.slice(0, 10), mas: zonas.length > 10 };
+        return { kind: 'zonas', courier, nivel: next === 'prov' ? 'provincia' : 'distrito', lugar, dep: rows[0].dep, total: rows.length, zonas: zonas.slice(0, 10), mas: zonas.length > 10 };
       }
       const pick = rows.slice(0, 10);
       const lugar = lv === 'dep' ? pick[0].dep : lv === 'prov' ? `${pick[0].prov} (${pick[0].dep})` : lv === 'lugar' ? `${p.name.toUpperCase()} (${pick[0].dep})` : `${pick[0].dist} (${pick[0].dep})`;
-      return { kind: 'agencias', lugar, total: rows.length, agencias: pick.map(({ n, lw, ...r }) => r) };
+      return { kind: 'agencias', courier, lugar, total: rows.length, agencias: pick.map(({ n, lw, ...r }) => r) };
     }
   }
   return null;
@@ -292,8 +348,8 @@ export async function agenciesNear(env, text, sinCobertura = '', quiereAgencia =
 // dentro de su zona (destino/distrito/lo que dijo). Devuelve null si no hay agencias o no se sabe su zona,
 // { agencia } si hay una clara, o { ninguna: true } si no coincide o hay varias parecidas.
 const SEDE_STOP = new Set(['shalom', 'shalon', 'salom', 'chalom', 'agencia', 'agencias', 'sede', 'sucursal', 'recojo', 'recoger', 'recogo', 'recojer', 'oficina', 'avenida', 'jiron', 'calle', 'los', 'las', 'del', 'por', 'para', 'quiero', 'queda', 'cerca', 'frente', 'nro', 'numero', 'dni', 'con', 'que', 'una', 'uno', 'esta', 'este', 'seria', 'mejor', 'envio', 'envia', 'enviar', 'manden', 'mande', 'gracias', 'hola', 'porfavor', 'favor', 'nombre', 'celular']);
-export async function matchAgency(env, sedeText, zonaText = '') {
-  const ix = await index(env);
+export async function matchAgency(env, sedeText, zonaText = '', courier = 'shalom') {
+  const ix = await index(env, courier);
   if (!ix) return null;
   const words = [...new Set(norm(sedeText).split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !/^\d+$/.test(w) && !SEDE_STOP.has(w)))];
   if (!words.length) return null;
@@ -321,24 +377,24 @@ export async function matchAgency(env, sedeText, zonaText = '') {
 }
 
 // Agencias de una zona que la clienta tocó de la lista (provincia o distrito de un departamento)
-export async function agenciesIn(env, nivel, name, dep) {
-  const ix = await index(env);
+export async function agenciesIn(env, nivel, name, dep, courier = 'shalom') {
+  const ix = await index(env, courier);
   if (!ix) return null;
   const lv = nivel === 'provincia' ? 'prov' : 'dist';
   const rows = ix.rows.filter((r) => r.ok && r.n[lv] === norm(name) && (!dep || r.n.dep === norm(dep)));
   if (!rows.length) return null;
   const pick = rows.slice(0, 10);
   const lugar = lv === 'prov' ? `${pick[0].prov} (${pick[0].dep})` : `${pick[0].dist} (${pick[0].dep})`;
-  return { kind: 'agencias', lugar, total: rows.length, agencias: pick.map(({ n, lw, ...r }) => r) };
+  return { kind: 'agencias', courier, lugar, total: rows.length, agencias: pick.map(({ n, lw, ...r }) => r) };
 }
 
 // Opciones para tocar en WhatsApp: título ≤ 24 y descripción ≤ 72, títulos sin repetir
 // La clienta mandó su ubicación de WhatsApp: las agencias Shalom más cercanas (en línea recta)
-export async function agenciesByPoint(env, lat, lng, n = 3) {
+export async function agenciesByPoint(env, lat, lng, n = 3, courier = 'shalom') {
   lat = Number(lat);
   lng = Number(lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || (!lat && !lng)) return null;
-  const ix = await index(env);
+  const ix = await index(env, courier);
   if (!ix) return null;
   const R = 6371;
   const rad = (x) => (x * Math.PI) / 180;
@@ -353,6 +409,7 @@ export async function agenciesByPoint(env, lat, lng, n = 3) {
   const top = near[0].r;
   return {
     kind: 'agencias',
+    courier,
     lugar: `cerca de tu ubicación (${top.dist || top.prov}, ${top.dep})`,
     total: near.length,
     agencias: near.map(({ r, d }) => {

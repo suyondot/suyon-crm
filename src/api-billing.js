@@ -4,7 +4,7 @@ import { now, fail, hashPassword, insertStore, RUBROS, randomToken, sha256hex } 
 import { requireUser, companyFor, createSession } from './auth.js';
 import { loadPlan, savePlan, billingOf, statusOf, addPayment, usageOf, priceOf, optionsOf } from './billing.js';
 import { loadLanding, setVideo, removeVideo, addTestimonio, removeTestimonio } from './landing-data.js';
-import { loadShalom, saveShalom, shalomGet, syncAgencies, findAgencies, agencyStats, track, baseOf } from './shalom.js';
+import { loadShalom, saveShalom, shalomGet, syncAgencies, findAgencies, agencyStats, track, baseOf, syncOlva, olvaStats } from './shalom.js';
 import { loadSaldo, setSaldo } from './saldo.js';
 import { loadWallet, saveWallet, addRecarga, walletOf } from './billetera.js';
 import { mailReady, sendCode } from './correo.js';
@@ -305,7 +305,7 @@ const clip = (r) => {
 };
 r.get('/admin/shalom', async (c) => {
   await requireAdmin(c);
-  return c.json({ key: !!c.env.SHALOM_API_KEY, base: baseOf(c.env), cfg: await loadShalom(c.env), stats: await agencyStats(c.env) });
+  return c.json({ key: !!c.env.SHALOM_API_KEY, base: baseOf(c.env), cfg: await loadShalom(c.env), stats: await agencyStats(c.env), olva: await olvaStats(c.env) });
 });
 r.patch('/admin/shalom', async (c) => {
   await requireAdmin(c);
@@ -319,6 +319,11 @@ r.post('/admin/shalom/probar', async (c) => {
 r.post('/admin/shalom/agencias', async (c) => {
   await requireAdmin(c);
   return c.json(await syncAgencies(c.env));
+});
+// Olva: agencias de su página pública (olvacourier.com/ubicanos)
+r.post('/admin/olva/agencias', async (c) => {
+  await requireAdmin(c);
+  return c.json(await syncOlva(c.env));
 });
 r.post('/admin/shalom/rastrear', async (c) => {
   await requireAdmin(c);

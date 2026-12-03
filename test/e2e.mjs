@@ -81,6 +81,16 @@ const meta = http.createServer(async (req, res) => {
     if (auth !== 'OAuth test-token' || req.headers.file_offset !== '0' || !raw.length) return json(400, { error: { code: 100, message: 'bad upload' } });
     return json(200, { h: 'HANDLE1' });
   }
+  if (p === 'olva/stores') {
+    // Olva (página pública «Ubícanos»): { success, data: [...] }
+    const hor = { monday: { open: '08:00', close: '19:00' }, tuesday: { open: '08:00', close: '19:00' }, wednesday: { open: '08:00', close: '19:00' }, thursday: { open: '08:00', close: '19:00' }, friday: { open: '08:00', close: '19:00' }, saturday: { open: '08:00', close: '14:30' }, sunday: { open: null, close: null } };
+    const data = [
+      { office_id: '900', nombres: 'TIENDA OLVA ILAVE - JR. HUANCANE 120', tipo: 'TIENDAS', direccion: 'JR. HUANCANE 120', lat: '-16.0860', lng: '-69.6390', department: 'PUNO', province: 'EL COLLAO', district: 'ILAVE', horario: hor },
+      { office_id: '901', nombres: 'TIENDA JULIACA - AV. LOS INCAS 300', tipo: 'TIENDAS', direccion: 'AV. LOS INCAS 300', lat: '-15.4990', lng: '-70.1300', department: 'PUNO', province: 'SAN ROMAN', district: 'JULIACA', horario: hor },
+      ...Array.from({ length: 25 }, (_, i) => ({ office_id: String(1000 + i), nombres: `AGENTE OLVA X${i} - BOTICA ${i}`, tipo: 'AGENTES', direccion: `CALLE ${i}`, lat: '-12.0', lng: '-77.0', department: 'AMAZONAS', province: 'CHACHAPOYAS', district: 'CHACHAPOYAS', horario: hor })),
+    ];
+    return json(200, { success: true, data });
+  }
   if (p.startsWith('shalom/')) {
     // «Shalom API Peru» falso
     if (req.headers['x-api-key'] !== 'sh-test-key') return json(401, { error: 'API key inválida' });
@@ -227,7 +237,7 @@ const VARS = {
   GRAPH_API: `http://127.0.0.1:${META_PORT}`, ANTHROPIC_API: `http://127.0.0.1:${META_PORT}`, TEST_MODE: '1',
   WA_TOKEN: 'test-token', WA_VERIFY_TOKEN: 'verifica123', META_APP_SECRET: SECRET, SETUP_CODE: 'inicio-prueba', ANTHROPIC_API_KEY: 'ia-test-key', SHOPIFY_SECRET: 'shp-secret',
   OPENAI_API: `http://127.0.0.1:${META_PORT}`, OPENAI_API_KEY: 'oa-test-key', META_APP_ID: 'APP123', META_ES_CONFIG: 'CFG1',
-  SHALOM_API_BASE: `http://127.0.0.1:${META_PORT}/shalom`, SHALOM_API_KEY: 'sh-test-key',
+  SHALOM_API_BASE: `http://127.0.0.1:${META_PORT}/shalom`, SHALOM_API_KEY: 'sh-test-key', OLVA_URL: `http://127.0.0.1:${META_PORT}/olva/stores`,
   META_PIXEL_TOKEN: 'px-token', TIKTOK_EVENTS_TOKEN: 'tt-token', TIKTOK_API: `http://127.0.0.1:${META_PORT}/tiktok`,
 };
 const wd = spawn('npx', ['wrangler', 'dev', '--local', '--port', String(PORT), '--persist-to', persist, ...Object.entries(VARS).flatMap(([k, v]) => ['--var', `${k}:${v}`]), '--show-interactive-dev-session=false'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
@@ -2299,6 +2309,30 @@ try {
     const lst2 = sm.messages.filter((m) => m.sender === 'bot').pop();
     assert.ok(/cerca de tu ubicación/.test(lst2.body) && /a 0\.\d km/.test(JSON.stringify(lst2.extra || '')), lst2.body + JSON.stringify(lst2.extra));
     assert.equal(sm.chat.vars.distrito, 'Juliaca');
+    // Olva: se traen de su página pública; el bot las ofrece solo si ella pide Olva o si en su lugar no hay Shalom
+    const ov = await call('POST', '/api/admin/olva/agencias');
+    assert.equal(ov.total, 27, JSON.stringify(ov));
+    assert.equal((await call('GET', '/api/admin/shalom')).olva.total, 27);
+    await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
+    sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' });
+    await conDatos(sm);
+    n = iaCalls.length;
+    sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'Soy de Ilave, ¿envían?' });
+    assert.match(iaCalls.slice(n).pop().system, /AGENCIAS OLVA EN ILAVE[\s\S]*ILAVE — JR\. HUANCANE 120/, 'en Ilave no hay Shalom → Olva');
+    let lo = sm.messages.filter((m) => m.sender === 'bot').pop();
+    assert.match(lo.body, /Agencias Olva en ILAVE/);
+    sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'ILAVE' });
+    assert.match(sm.chat.vars.sede_shalom, /^ILAVE — JR\. HUANCANE 120/);
+    assert.equal(sm.chat.vars.courier, 'olva');
+    // En Juliaca hay Shalom: va Shalom, salvo que pida Olva
+    await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
+    sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' });
+    await conDatos(sm);
+    n = iaCalls.length;
+    sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'Vivo en Juliaca, lo quiero por Olva' });
+    assert.match(iaCalls.slice(n).pop().system, /AGENCIAS OLVA EN JULIACA/);
+    lo = sm.messages.filter((m) => m.sender === 'bot').pop();
+    assert.ok(/Agencias Olva/.test(lo.body) && /JULIACA/.test(JSON.stringify(lo.extra || '')), lo.body);
     // Lima con cobertura: no ofrece agencias
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
     await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' });

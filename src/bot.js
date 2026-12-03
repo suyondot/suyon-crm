@@ -7,6 +7,7 @@ import { iaAllowed } from './billetera.js';
 import { fechaValida, proximosDias, diaTexto, programarFecha, fechaRecordar } from './fecha.js';
 import { zonasSin, draftFromChat, insertOrder, cfgOf, cfgForChat, varsFromForm, modoFor, pedidoAbierto, preciosDeChat, lugarLima, parseColores, priceFor, storeColors, avisoCantidad, shape, itemsText, MODOS, addEvent } from './orders.js';
 import { agenciesNear, agenciesIn, agencyOptions, matchAgency, agenciesByPoint } from './shalom.js';
+const COURIER = { shalom: 'Shalom', olva: 'Olva' };
 import { onOrderCreated } from './automations.js';
 import { storeBlocked, loadPlan, priceText } from './billing.js';
 import { addSpend } from './saldo.js';
@@ -1246,13 +1247,21 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   }
   // ¿Mandó su ubicación de WhatsApp? Se buscan las agencias Shalom más cercanas (WhatsApp no da la IP ni la ubicación sola)
   let ubic = null;
+  // Olva solo si ella la pide (Shalom es más barato); también si en su zona no hay Shalom
+  const quiereOlva = vars.courier === 'olva' || /\bolva\b/i.test([...results.filter((m) => m.direction === 'in').slice(-6).map((m) => m.transcript || m.body || ''), vars.destino].join(' '));
+  if (quiereOlva) vars.courier = 'olva';
   const locMsg = results.slice(lastOut + 1).filter((m) => m.direction === 'in' && m.type === 'location').pop();
   if (locMsg && settings.agencias_on !== 0) {
     let lx = {};
     try {
       lx = JSON.parse(locMsg.extra || '{}').location || {};
     } catch {}
-    ubic = await agenciesByPoint(env, lx.latitude, lx.longitude, 3).catch(() => null);
+    ubic = await agenciesByPoint(env, lx.latitude, lx.longitude, 3, quiereOlva ? 'olva' : 'shalom').catch(() => null);
+    // Shalom muy lejos (más de 25 km) y Olva más cerca: se le ofrece Olva
+    if (!quiereOlva && (!ubic || ubic.zona.km > 25)) {
+      const o = await agenciesByPoint(env, lx.latitude, lx.longitude, 3, 'olva').catch(() => null);
+      if (o && (!ubic || o.zona.km < ubic.zona.km - 5)) ubic = o;
+    }
     if (ubic) {
       const tc = (x) => String(x || '').toLowerCase().replace(/(^|[\s-])\S/g, (c) => c.toUpperCase());
       const z = ubic.zona;
@@ -1331,12 +1340,16 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   const lineasSede = (t) => String(t || '').split(/\n+/).filter((l) => /shal?l?o[mn]|salom|agencia|sede|recoj|recog/i.test(l)).join(' . ');
   if (!tapped && !vars.sede_shalom && settings.agencias_on !== 0) {
     const txt = ag.opts?.length ? lastIn : lineasSede(ins[ins.length - 1]);
-    const m = txt ? await matchAgency(env, txt, zonaAg()).catch(() => null) : null;
-    if (m?.agencia) tapped = { f: m.agencia.full, escrita: true };
+    const m = txt ? await matchAgency(env, txt, zonaAg(), quiereOlva ? 'olva' : 'shalom').catch(() => null) : null;
+    if (m?.agencia) tapped = { f: m.agencia.full, escrita: true, c: quiereOlva ? 'olva' : 'shalom' };
   }
   if (tapped) {
     vars.sede_shalom = tapped.f;
     ag.chosen = tapped.f;
+    const cur = tapped.c || ag.courier || 'shalom';
+    if (cur === 'olva') vars.courier = 'olva';
+    else delete vars.courier;
+    if (cur === 'olva') system += `\n\n## VA POR OLVA\nEligió una agencia de Olva: en el formulario escribe «Olva: [sede] 🚚📦» en vez de Shalom.`;
     system = system.replace('## DATOS YA GUARDADOS DE ESTA CLIENTA\n', `## DATOS YA GUARDADOS DE ESTA CLIENTA\nsede_shalom (la eligió de la lista): ${tapped.f} · `);
     system += `\n\n## LA CLIENTA ACABA DE ELEGIR SU AGENCIA: ${tapped.f}\n${tapped.escrita ? 'La escribió ella y es una agencia real del sistema: usa este nombre exacto en el formulario. ' : ''}Confírmala en una línea y sigue con lo que falta: ${datosOk() ? 'ya tiene sus datos, así que envía el formulario Shalom con los datos de pago y pide la captura del adelanto' : 'si en sus mensajes ya están su nombre y DNI, envía el formulario Shalom con los datos de pago y pide la captura del adelanto; si falta alguno, pídelo'}. ${hasCaptura ? '' : 'Todavía NO envió la captura del pago: NO uses el caso yape_sede ni digas que tu compañera valida el pago.'}`;
   }
@@ -1346,12 +1359,18 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
     const nombreRe = String(vars.nombre || '').trim().split(/\s+/).filter((w) => w.length > 2).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     const sinNombre = (t) => (nombreRe.length ? String(t).replace(new RegExp(`(^|[^\\p{L}])(${nombreRe.join('|')})(?=[^\\p{L}]|$)`, 'giu'), '$1') : t);
     const quiere = /shalom|agencia|recoj|recog/i.test([...ins.slice(-4), vars.destino].filter(Boolean).join(' '));
-    return agenciesNear(env, [...ins.slice(-3).map(sinNombre), vars.destino, vars.distrito].filter(Boolean).join(' . '), cfgOf(store).sin_cobertura, quiere).catch(() => null);
+    const txt = [...ins.slice(-3).map(sinNombre), vars.destino, vars.distrito].filter(Boolean).join(' . ');
+    const sin = cfgOf(store).sin_cobertura;
+    return (async () => {
+      if (quiereOlva) return agenciesNear(env, txt, sin, true, 'olva');
+      // Shalom primero (más barato); si en su lugar no hay Shalom, Olva
+      return (await agenciesNear(env, txt, sin, quiere, 'shalom')) || (await agenciesNear(env, txt, sin, quiere, 'olva'));
+    })().catch(() => null);
   };
   if (!vars.sede_shalom && settings.agencias_on !== 0) {
     // ¿Tocó una provincia/distrito de la lista anterior? Se usa esa zona tal cual
     const zona = (ag.zonas || []).find((z) => z.t.toLowerCase() === lastIn);
-    if (zona) near = await agenciesIn(env, ag.nivel, zona.n, ag.dep).catch(() => null);
+    if (zona) near = await agenciesIn(env, ag.nivel, zona.n, ag.dep, ag.courier || 'shalom').catch(() => null);
     // (si pidió Shalom / agencia, aunque sea de Lima, buscarAgencias también ofrece agencias de Lima)
     // Su ubicación: en provincia (o Lima sin cobertura / si pidió agencia) se le ofrecen las 3 agencias más cercanas
     if (!near && ubic) {
@@ -1363,11 +1382,11 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
     }
     if (!near) near = await buscarAgencias();
     if (near && !datosOk()) {
-      system += `\n\n## AGENCIA SHALOM: TODAVÍA NO\nLa clienta va por agencia (${near.lugar}). Primero pide sus datos (nombre y apellido, DNI y celular) en un solo mensaje. NO le preguntes la agencia ni la sede todavía: apenas dé sus datos, el sistema le manda la lista de agencias para tocar.`;
+      system += `\n\n## AGENCIA ${COURIER[near.courier || 'shalom'].toUpperCase()}: TODAVÍA NO\nLa clienta va por agencia (${near.lugar}). Primero pide sus datos (nombre y apellido, DNI y celular) en un solo mensaje. NO le preguntes la agencia ni la sede todavía: apenas dé sus datos, el sistema le manda la lista de agencias para tocar.`;
     } else if (near?.kind === 'agencias') {
-      system += `\n\n## AGENCIAS SHALOM EN ${near.lugar} (lista real del sistema${near.total > near.agencias.length ? `, las ${near.agencias.length} primeras de ${near.total}` : ''})\n${near.agencias.map((a, i) => `${i + 1}. ${a.name} — ${a.address || ''}${a.horario ? ` · ${a.horario}` : ''}`).join('\n')}\nSi la clienta envía por agencia, ofrece SOLO estas, no inventes otras. Ya dio sus datos: ahora pregúntale en qué agencia recoge (el sistema le manda la lista para tocar justo después de tu mensaje: no la copies entera). NO envíes todavía el formulario ni los datos de pago: eso va cuando elija su agencia. Cuando elija, pon en "datos" sede_shalom con el nombre exacto.`;
+      system += `\n\n## AGENCIAS ${COURIER[near.courier || 'shalom'].toUpperCase()} EN ${near.lugar} (lista real del sistema${near.total > near.agencias.length ? `, las ${near.agencias.length} primeras de ${near.total}` : ''})\n${near.agencias.map((a, i) => `${i + 1}. ${a.name} — ${a.address || ''}${a.horario ? ` · ${a.horario}` : ''}`).join('\n')}\nSi la clienta envía por agencia, ofrece SOLO estas, no inventes otras. Ya dio sus datos: ahora pregúntale en qué agencia recoge (el sistema le manda la lista para tocar justo después de tu mensaje: no la copies entera). NO envíes todavía el formulario ni los datos de pago: eso va cuando elija su agencia. Cuando elija, pon en "datos" sede_shalom con el nombre exacto.`;
     } else if (near?.kind === 'zonas') {
-      system += `\n\n## AGENCIAS SHALOM EN ${near.lugar}\nHay ${near.total} agencias Shalom en ${near.lugar}: son demasiadas para ofrecerlas todas. Ya dio sus datos: ahora pregúntale en qué ${near.nivel} o ciudad está (por ejemplo: ${near.zonas.slice(0, 4).map((z) => z.name).join(', ')}). El sistema le manda la lista para tocar después de tu mensaje. No ofrezcas ninguna agencia todavía ni inventes direcciones.`;
+      system += `\n\n## AGENCIAS ${COURIER[near.courier || 'shalom'].toUpperCase()} EN ${near.lugar}\nHay ${near.total} agencias ${COURIER[near.courier || 'shalom']} en ${near.lugar}: son demasiadas para ofrecerlas todas. Ya dio sus datos: ahora pregúntale en qué ${near.nivel} o ciudad está (por ejemplo: ${near.zonas.slice(0, 4).map((z) => z.name).join(', ')}). El sistema le manda la lista para tocar después de tu mensaje. No ofrezcas ninguna agencia todavía ni inventes direcciones.`;
     }
   }
   const caseIds = (node.cases || []).map((c) => c.id);
@@ -1478,7 +1497,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   // Sede que puso la IA sin que la clienta la tocara de la lista: solo vale si es UNA agencia real de su zona
   // (caso real: «Shalom Av grau» → la IA la guardó tal cual y la lista nunca salió)
   if (!ag.chosen && vars.sede_shalom && vars.sede_shalom !== prevSede && settings.agencias_on !== 0) {
-    const m = await matchAgency(env, [vars.sede_shalom, lineasSede(lastIn)].join(' . '), zonaAg()).catch(() => null);
+    const m = await matchAgency(env, [vars.sede_shalom, lineasSede(lastIn)].join(' . '), zonaAg(), quiereOlva ? 'olva' : 'shalom').catch(() => null);
     if (m?.agencia) ag.chosen = m.agencia.full;
     else if (m?.ninguna && !hasCaptura) {
       if (!near && datosOk()) near = await buscarAgencias();
@@ -1495,7 +1514,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   const sendIt = !cs || cs.send_reply !== false;
   // Si en esta respuesta sale la lista de agencias, todavía no van el formulario ni los datos de pago (van cuando elija)
   if (sendIt && !near && !cs && !vars.sede_shalom && datosOk() && settings.agencias_on !== 0) near = await buscarAgencias();
-  if (sendIt && near && !cs && !vars.sede_shalom && datosOk() && ag.lugar !== `${near.kind}:${near.lugar}`) {
+  if (sendIt && near && !cs && !vars.sede_shalom && datosOk() && ag.lugar !== `${near.courier === "olva" ? "olva:" : ""}${near.kind}:${near.lugar}`) {
     const esForm = (t) => /monto restante|sede\s*:|yape|plin|captura|\d{3}\s?\d{3}\s?\d{3}/i.test(String(t || ''));
     const antes = reply.mensajes.length;
     reply.mensajes = reply.mensajes.filter((m) => !esForm(m.texto));
@@ -1537,7 +1556,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
     // Si recién en esta respuesta dio su nombre/DNI, se busca otra vez (ya sin su apellido) para mandarle la lista
     if (!near && !cs && !vars.sede_shalom && datosOk() && settings.agencias_on !== 0) near = await buscarAgencias();
     // La lista de agencias sale recién cuando ya están TODOS sus datos (nombre, DNI y celular), una vez por lugar
-    const key = near ? `${near.kind}:${near.lugar}` : null;
+    const key = near ? `${near.courier === "olva" ? "olva:" : ""}${near.kind}:${near.lugar}` : null;
     if (near && !cs && !vars.sede_shalom && datosOk() && ag.lugar !== key) {
       await sleep(chat.sim ? 0 : 900);
       const meta2 = { flowId: flow.id, node: node.id, sender: 'bot', vars: {} };
@@ -1545,21 +1564,21 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
         const opts = agencyOptions(near.agencias);
         await botSend(env, store, chat, {
           kind: 'text',
-          text: `📍 Agencias Shalom en ${near.lugar}${near.total > opts.length ? ` (${opts.length} de ${near.total})` : ''}. Toca la que te queda mejor 👇`,
+          text: `📍 Agencias ${COURIER[near.courier || 'shalom']} en ${near.lugar}${near.total > opts.length ? ` (${opts.length} de ${near.total})` : ''}. Toca la que te queda mejor 👇`,
           opciones: opts.map((o) => (o.desc ? `${o.title} · ${o.desc}` : o.title)),
           boton: 'Ver agencias',
         }, meta2);
-        ag = { lugar: key, opts: opts.map((o) => ({ t: o.title, f: o.full })) };
+        ag = { lugar: key, courier: near.courier || 'shalom', opts: opts.map((o) => ({ t: o.title, f: o.full })) };
       } else {
         const max = near.zonas.length <= 3 ? 20 : 24;
         const zt = near.zonas.map((z) => ({ t: z.name.length > max ? `${z.name.slice(0, max - 1)}…` : z.name, n: z.name, c: z.count }));
         await botSend(env, store, chat, {
           kind: 'text',
-          text: `📍 En ${near.lugar} tenemos ${near.total} agencias Shalom. ¿En qué ${near.nivel} estás? 👇${near.mas ? ' Si no está en la lista, escríbela.' : ''}`,
+          text: `📍 En ${near.lugar} tenemos ${near.total} agencias ${COURIER[near.courier || 'shalom']}. ¿En qué ${near.nivel} estás? 👇${near.mas ? ' Si no está en la lista, escríbela.' : ''}`,
           opciones: zt.map((z) => `${z.t} · ${z.c} ${z.c === 1 ? 'agencia' : 'agencias'}`),
           boton: near.nivel === 'provincia' ? 'Elegir provincia' : 'Elegir distrito',
         }, meta2);
-        ag = { lugar: key, nivel: near.nivel, dep: near.dep, zonas: zt.map(({ t, n }) => ({ t, n })) };
+        ag = { lugar: key, courier: near.courier || 'shalom', nivel: near.nivel, dep: near.dep, zonas: zt.map(({ t, n }) => ({ t, n })) };
       }
     }
   }

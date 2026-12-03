@@ -535,6 +535,7 @@ export function draftFromChat(chat, store) {
     total: priceFor(u, cfg),
     adelanto: modo === 'agencia' ? Number(cfg.adelanto) || 0 : 0,
     ad_id: chat.ad_id || null,
+    ...(v.courier === 'olva' && modo === 'agencia' ? { courier: 'olva' } : {}),
     aviso: cantidadNoCuadra(v, items),
     // Día que eligió la clienta (bot_vars.fecha_entrega); si no, el de siempre (HOY/MAÑANA)
     ...(modo !== 'agencia' && /^\d{4}-\d{2}-\d{2}$/.test(v.fecha_entrega || '') && v.fecha_entrega >= localDay(now(), store.timezone || 'America/Lima') ? { entrega: v.fecha_entrega } : {}),

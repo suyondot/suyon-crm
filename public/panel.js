@@ -498,6 +498,10 @@ async function drawShalom(content) {
         <p class="note" id="shsync" hidden></p>
         <div class="field" style="margin-top:12px"><label for="shq">Buscar (departamento, provincia, distrito o nombre)</label><input id="shq" placeholder="Ej. Puno, Juliaca, Arequipa Cayma" ${S0.stats.total ? '' : 'disabled'}></div>
         <div id="shres" class="shres"></div></div>
+      <div class="card"><h3>Agencias de Olva</h3>
+        <p class="sub">${S0.olva?.total ? `<b>${S0.olva.total}</b> tiendas y agentes de Olva en ${S0.olva.departamentos} departamentos · actualizado ${e(new Date(S0.olva.at).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' }))}` : 'Todavía no hay agencias de Olva.'} Salen de la página pública de Olva (olvacourier.com/ubicanos). El bot ofrece Shalom primero; Olva solo si la clienta la pide o si en su zona no hay Shalom.</p>
+        <button class="send" data-sh="olva">${S0.olva?.total ? 'Actualizar agencias de Olva' : 'Traer agencias de Olva'}</button>
+        <p class="note" id="olsync" hidden></p></div>
       <div class="card"><h3>3 · Rastrear una guía</h3>
         <form id="sht" class="fields3" style="align-items:end">
           <div class="field"><label>Nro. de orden (ticket)</label><input name="guia" class="mono" required placeholder="Ej. 10183909"></div>
@@ -515,6 +519,22 @@ async function drawShalom(content) {
   };
   root.onclick = async (ev) => {
     if (tabClick(ev, content)) return;
+    const bo = ev.target.closest('[data-sh="olva"]');
+    if (bo) {
+      const st = root.querySelector('#olsync');
+      st.hidden = false;
+      st.textContent = 'Trayendo agencias de Olva…';
+      bo.disabled = true;
+      try {
+        const r = await H.api('POST', '/admin/olva/agencias');
+        H.toast(`${r.total} agencias de Olva guardadas`);
+        drawShalom(content);
+      } catch (er) {
+        st.textContent = er.message;
+        bo.disabled = false;
+      }
+      return;
+    }
     const b = ev.target.closest('[data-sh="sync"]');
     if (!b) return;
     const st = root.querySelector('#shsync');
