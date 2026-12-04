@@ -580,6 +580,33 @@ async function botResumen(env, id) {
   return { id: st.id, name: st.name, canal: st.canal, rubro: st.rubro, setup: st.setup, order_cfg: JSON.parse(st.order_cfg || '{}'), asistente: asis, flows: fl.results, assets: as.results, labels: lb.results, rapidas: qr.results, ajustes: bs };
 }
 
+// Admin: cambiar prompt, conocimiento o un flujo de cualquier tienda sin borrar nada más (tiendas de otras empresas)
+r.post('/admin/bot-ajustes', async (c) => {
+  const u = await requireUser(c);
+  if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');
+  const b = await body(c);
+  const id = Number(b.store);
+  const db = c.env.DB;
+  const t = now();
+  await botResumen(c.env, id);
+  const sets = [];
+  const vals = [];
+  for (const k of ['ia_prompt', 'ia_knowledge']) if (typeof b[k] === 'string') { sets.push(`${k} = ?`); vals.push(b[k]); }
+  if (sets.length) await db.prepare(`UPDATE bot_settings SET ${sets.join(', ')}, updated_at = ? WHERE store_id = ?`).bind(...vals, t, id).run();
+  if (b.flow_id && b.graph) {
+    const f = await db.prepare('SELECT id FROM bot_flows WHERE id = ? AND store_id = ?').bind(Number(b.flow_id), id).first();
+    if (!f) fail(404, 'Ese flujo no es de esa tienda.');
+    await db.prepare('UPDATE bot_flows SET graph = ?, updated_at = ? WHERE id = ?').bind(JSON.stringify(validateGraph(typeof b.graph === 'string' ? JSON.parse(b.graph) : b.graph)), t, f.id).run();
+  }
+  if (b.flow_id && !b.graph) {
+    const f = await db.prepare('SELECT graph FROM bot_flows WHERE id = ? AND store_id = ?').bind(Number(b.flow_id), id).first();
+    if (!f) fail(404, 'Ese flujo no es de esa tienda.');
+    return c.json({ graph: JSON.parse(f.graph), resumen: await botResumen(c.env, id) });
+  }
+  await db.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(id).run();
+  return c.json({ ok: true, resumen: await botResumen(c.env, id) });
+});
+
 r.post('/admin/copiar-bot', async (c) => {
   const u = await requireUser(c);
   if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');

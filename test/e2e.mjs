@@ -2968,6 +2968,10 @@ try {
     assert.equal(cp2.despues.ajustes.bot_on, 1);
     assert.equal(cp2.archivos.length, 0);
     assert.deepEqual((await call('GET', `/api/stores/${ns.store_id}/bot`)).template_assets.map((a) => a.key), ['precios', 'colores'], 'lista propia de archivos');
+    const ba = await call('POST', '/api/admin/bot-ajustes', { store: ns.store_id, flow_id: cp2.flujos[0].id });
+    assert.ok(ba.graph.nodes.length > 0);
+    const ba2 = await call('POST', '/api/admin/bot-ajustes', { store: ns.store_id, ia_prompt: 'Jean stretch', flow_id: cp2.flujos[0].id, graph: ba.graph });
+    assert.equal(ba2.resumen.ajustes.prompt_len, 'Jean stretch'.length);
     await call('DELETE', `/api/stores/${ns.store_id}`).catch(() => {});
   });
   await step('páginas para Meta', async () => {
