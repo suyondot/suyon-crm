@@ -471,13 +471,19 @@ function storeInput(b, partial) {
 }
 
 api.post('/companies/:id/stores', async (c) => {
-  const co = await companyFor(c, c.req.param('id'));
+  const co = await companyFor(c, c.req.param('id'), 'tienda_nueva');
   const s = storeInput(await body(c), false);
   const db = c.env.DB;
+  // El «dueño de tienda» crea tiendas sin conectar el número (eso es del dueño de la empresa)
+  if (co.role !== 'dueno') for (const k of ['phone_number_id', 'waba_id', 'token_secret']) delete s[k];
   if (s.phone_number_id && (await db.prepare('SELECT 1 FROM stores WHERE phone_number_id = ?').bind(s.phone_number_id).first())) {
     fail(409, 'Ese número ya está en otra tienda.');
   }
   const storeId = await insertStore(db, co.id, s);
+  if (co.role !== 'dueno') {
+    const u = await requireUser(c);
+    await db.prepare('INSERT OR IGNORE INTO member_stores (user_id, store_id) VALUES (?, ?)').bind(u.id, storeId).run();
+  }
   c.set('access', undefined);
   return c.json({ ...(await mePayload(c)), store_id: storeId });
 });

@@ -107,7 +107,8 @@ export async function companyFor(c, companyId, need = 'config', { allowBlocked =
   if (!co) fail(404, 'No tienes acceso a esa empresa.');
   if (co.plan.blocked && !allowBlocked) fail(402, PLAN_OVER);
   // Lo de la empresa (equipo, invitar, tiendas, plan) es solo del dueño; el «dueño de tienda» no entra aquí
-  checkRole(co.role, need === 'config' ? 'owner' : need);
+  // 'tienda_nueva': crear una tienda también lo puede hacer el «dueño de tienda» (queda asignado a la nueva)
+  checkRole(co.role, need === 'config' ? 'owner' : need === 'tienda_nueva' ? 'config' : need);
   return co;
 }
 

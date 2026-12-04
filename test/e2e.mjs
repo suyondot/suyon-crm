@@ -697,10 +697,18 @@ try {
     assert.equal((await call('DELETE', `/api/stores/${store.id}`, { confirm: store.name })).status, 403);
     assert.equal((await call('GET', `/api/companies/${coId}/team`)).status, 403);
     assert.equal((await call('POST', `/api/companies/${coId}/invites`, { email: 'x@test.pe', role: 'asesora', all_stores: true })).status, 403);
-    assert.equal((await call('POST', `/api/companies/${coId}/stores`, { name: 'Otra' })).status, 403);
     assert.equal((await call('GET', `/api/companies/${coId}/plan`)).status, 403);
     assert.equal((await call('GET', `/api/stores/${store2.id}/chats`)).status, 404, 'no ve otras tiendas');
+    // Sí puede agregar una tienda nueva: queda asignado a ella, sin conectar el número
+    const nueva = await call('POST', `/api/companies/${coId}/stores`, { name: 'Tienda de Henry', phone_number_id: '999111' });
+    assert.equal(nueva.status, 200, JSON.stringify(nueva));
+    assert.deepEqual(nueva.stores.map((s) => s.id).sort(), [store.id, nueva.store_id].sort(), 've su tienda y la nueva');
+    assert.equal(nueva.stores.find((s) => s.id === nueva.store_id).role, 'tienda');
+    assert.equal((await call('GET', `/api/stores/${nueva.store_id}/chats`)).status, 200);
     cookie = ownerCookie;
+    const ns = (await call('GET', '/api/me')).stores.find((s) => s.id === nueva.store_id);
+    assert.ok(ns && !ns.phone_number_id, 'no conectó un número');
+    assert.equal((await call('DELETE', `/api/stores/${nueva.store_id}`, { confirm: 'Tienda de Henry' })).status, 200);
     const team = await call('GET', `/api/companies/${coId}/team`);
     const henry = team.members.find((m) => m.email === 'henry@test.pe');
     assert.deepEqual(henry.store_ids, [store.id]);

@@ -804,7 +804,7 @@ function drawStoreMenu() {
     document.body.appendChild(el);
   }
   if (!S.storeMenu || !S.me) return (el.innerHTML = '');
-  const canAdd = S.me.companies.some((c) => c.role === 'dueno');
+  const canAdd = S.me.companies.some((c) => c.role === 'dueno' || c.role === 'tienda');
   el.innerHTML = `<div class="scrim" data-act="closestores"></div><div class="storepanel" role="dialog" aria-label="Tiendas">
     ${S.me.companies.map((co) => {
       const list = S.me.stores.filter((s) => s.company_id === co.id);
@@ -815,7 +815,7 @@ function drawStoreMenu() {
         ${S.unread[s.id] ? `<span class="unread">${S.unread[s.id]}</span>` : `<span class="st ${s.status === 'activo' ? 'st-on' : 'st-off'}">${s.status === 'activo' ? 'Activo' : 'Pendiente'}</span>`}
       </button>`).join('') || '<p class="note" style="margin:2px 8px 6px">Sin tiendas todavía</p>'}`;
     }).join('')}
-    ${canAdd ? '<button class="addstore" data-act="addstore">+ Agregar tienda o número</button>' : ''}
+    ${canAdd ? '<button class="addstore" data-act="addstore">+ Agregar nueva tienda</button>' : ''}
   </div>`;
 }
 
@@ -823,7 +823,7 @@ function drawStoreMenu() {
 function renderChatsView(content) {
   const st = store();
   if (!st) {
-    const isOwner = S.me.companies.some((c) => c.role === 'dueno');
+    const isOwner = S.me.companies.some((c) => c.role === 'dueno' || c.role === 'tienda');
     content.innerHTML = `<div class="empty" style="height:100%"><b>${isOwner ? 'Agrega tu primera tienda' : 'Aún no tienes tiendas asignadas'}</b>
       <span>${isOwner ? 'Cada tienda es un número de WhatsApp con sus propios chats, etiquetas y configuración.' : 'Pide al dueño que te dé acceso a una tienda.'}</span>
       ${isOwner ? '<button class="send" data-act="addstore">Agregar tienda</button>' : ''}</div>`;
@@ -1971,9 +1971,9 @@ function linkModal(title, text, link) {
 }
 
 function addStoreModal() {
-  const cos = S.me.companies.filter((c) => c.role === 'dueno');
+  const cos = S.me.companies.filter((c) => c.role === 'dueno' || c.role === 'tienda');
   const def = store()?.company_id && cos.some((c) => c.id === store().company_id) ? store().company_id : cos[0]?.id;
-  modal(`<h3>Agregar tienda</h3><p class="note" style="margin:0">Cada tienda es un número de WhatsApp. Después de crearla, pones sus datos de Meta y la conectas.</p>
+  modal(`<h3>Agregar tienda</h3><p class="note" style="margin:0">Cada tienda es un número de WhatsApp. Después de crearla se conecta su número.</p>
     <form id="nf" class="grid" style="gap:12px">
       ${cos.length > 1 ? `<div class="field"><label for="nco">Empresa</label><select id="nco" name="company">${cos.map((c) => `<option value="${c.id}" ${c.id === def ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>` : `<input type="hidden" name="company" value="${def}">`}
       <div class="field"><label for="nname">Nombre de la tienda</label><input id="nname" name="name" required placeholder="Ej: Pantalón de rayas"></div>
@@ -1997,9 +1997,10 @@ function addStoreModal() {
     S.storeMenu = false;
     S.storeId = r.store_id;
     S.view = 'config';
-    S.cfgTab = 'numero';
+    const jefeDe = cos.find((c) => String(c.id) === String(d.company))?.role === 'dueno';
+    S.cfgTab = jefeDe ? 'numero' : 'general';
     enterStore();
-    toast(d.canal === 'shopify' ? 'Tienda creada. Pon los datos de su número y luego conecta Shopify.' : 'Tienda creada. Ahora pon los datos de su número.');
+    toast(!jefeDe ? 'Tienda creada ✅ Su número de WhatsApp lo conecta el dueño de la empresa.' : d.canal === 'shopify' ? 'Tienda creada. Pon los datos de su número y luego conecta Shopify.' : 'Tienda creada. Ahora pon los datos de su número.', 6000);
   });
   $('#nname').focus();
 }
