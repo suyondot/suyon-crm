@@ -1263,6 +1263,15 @@ try {
     // El mensajito del día no sale si conversaron hace poco (no molestar)
     for (let i = 0; i < 25 && s.jobs.some((j) => /Recordatorio de su día/.test(j.label)); i++) s = await call('POST', `/api/stores/${store.id}/sim/next`);
     assert.ok(!s.messages.some((m) => /Sigo separándote/.test(m.body || '')), 'conversaron hace poco: no se manda el mensajito');
+    // Stock al día: lo que queda se descuenta con cada pedido nuevo y lo agotado sale como AGOTADO
+    await call('PATCH', `/api/stores/${store.id}/pedidos-config`, { stock: { desde: Date.now() - 1000, colores: { Negro: 1, Malva: 4 }, alias: { rosado: 'Malva' } } });
+    const sp = await call('POST', `/api/stores/${store.id}/pedidos`, { modo: 'lima', nombre: 'Stock Prueba', celular: '911222333', distrito: 'Lince', items: [{ producto: 'Pantalón formal', talla: 'M', color: 'Negro', cantidad: 1 }, { producto: 'Pantalón formal', talla: 'M', color: 'Rosado', cantidad: 1 }] });
+    await call('POST', `/api/stores/${store.id}/sim/send`, { text: 'y qué colores hay' });
+    const sy = iaCalls[iaCalls.length - 1].system;
+    assert.match(sy, /## STOCK AHORA[^\n]*\nNegro: AGOTADO · Malva: quedan 3/, sy.slice(sy.indexOf('## STOCK'), sy.indexOf('## STOCK') + 200));
+    assert.match(sy, /«rosado» = Malva/);
+    await call('PATCH', `/api/stores/${store.id}/pedidos-config`, { stock: null });
+    await call('DELETE', `/api/pedidos/${sp.pedido?.id}`);
     await call('PATCH', `/api/stores/${store.id}/bot/settings`, { bot_on: true });
   });
   await step('simulador: adelantar seguimiento, foto, y no ensucia bandeja ni números', async () => {

@@ -5,7 +5,7 @@ import { sendText, uploadMedia, sendMediaById, kindForMime, sendButtons, sendLis
 import { PROMPT_PANTALON, KNOWLEDGE_PANTALON, PROMPT_GENERICO } from './bot-template.js';
 import { iaAllowed } from './billetera.js';
 import { fechaValida, proximosDias, diaTexto, programarFecha, fechaRecordar } from './fecha.js';
-import { zonasSin, draftFromChat, insertOrder, cfgOf, cfgForChat, varsFromForm, modoFor, pedidoAbierto, preciosDeChat, lugarLima, parseColores, priceFor, storeColors, avisoCantidad, shape, itemsText, MODOS, addEvent } from './orders.js';
+import { zonasSin, draftFromChat, insertOrder, cfgOf, cfgForChat, varsFromForm, modoFor, pedidoAbierto, preciosDeChat, lugarLima, parseColores, priceFor, storeColors, avisoCantidad, shape, itemsText, MODOS, addEvent, stockAhora } from './orders.js';
 import { agenciesNear, agenciesIn, agencyOptions, matchAgency, agenciesByPoint } from './shalom.js';
 const COURIER = { shalom: 'Shalom', olva: 'Olva' };
 import { onOrderCreated } from './automations.js';
@@ -1307,6 +1307,13 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   for (let u = 1; u <= Math.min(maxU, 12); u++) {
     const t = priceFor(u, pc);
     if (t > adel) saldos.push(`${u} → total S/${t}, resto S/${Math.round((t - adel) * 100) / 100}`);
+  }
+  // Stock al día (se descuenta solo con cada venta): lo agotado no se ofrece
+  const stock = await stockAhora(env, store.id, ocfg).catch(() => null);
+  if (stock) {
+    const lista = Object.entries(stock).map(([c, n]) => `${c}: ${n === 0 ? 'AGOTADO' : `quedan ${n}`}`).join(' · ');
+    const alias = Object.entries(ocfg.stock.alias || {}).map(([k, v]) => `«${k}» = ${v}`).join(', ');
+    system += `\n\n## STOCK AHORA (manda sobre todo lo demás)\n${lista}\n- Un color AGOTADO no se ofrece ni se pone en un pedido: dile con cariño que se agotó y ofrécele otro de los que quedan.\n- Si pide más prendas de un color de las que quedan, dile cuántas quedan y que complete con otro color.\n- No digas cuántas quedan, salvo que sean 3 o menos («¡quedan las últimas!»).${alias ? `\n- Escribe siempre el nombre del color de esta lista: ${alias}.` : ''}`;
   }
   if (saldos.length) system += `\n\n## CUENTAS YA HECHAS (provincia: adelanto S/${adel}, el resto se paga al recoger)\n${saldos.join(' · ')}\nUsa estos números tal cual; no hagas la resta tú.`;
   system += `\n\n## CÓMO RESPONDER (reglas del sistema)

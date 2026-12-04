@@ -541,3 +541,34 @@ export function draftFromChat(chat, store) {
     ...(modo !== 'agencia' && /^\d{4}-\d{2}-\d{2}$/.test(v.fecha_entrega || '') && v.fecha_entrega >= localDay(now(), store.timezone || 'America/Lima') ? { entrega: v.fecha_entrega } : {}),
   };
 }
+
+// Stock libre por color ahora = lo que quedaba en stock.desde − prendas de los pedidos creados después (sin cancelados)
+export async function stockAhora(env, storeId, cfg) {
+  const st = cfg?.stock;
+  if (!st?.colores || !Object.keys(st.colores).length) return null;
+  const norm = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const nombres = Object.keys(st.colores);
+  const de = (color) => {
+    const c = norm(color);
+    const a = Object.entries(st.alias || {}).find(([k]) => norm(k) === c);
+    if (a) return nombres.find((n) => norm(n) === norm(a[1])) || null;
+    return nombres.find((n) => norm(n) === c) || null;
+  };
+  const { results } = await env.DB.prepare(
+    "SELECT items FROM orders WHERE store_id = ? AND created_at >= ? AND status NOT IN ('cancelado', 'rechazado')"
+  ).bind(storeId, st.desde || 0).all();
+  const usado = {};
+  for (const r of results) {
+    let items = [];
+    try {
+      items = JSON.parse(r.items || '[]');
+    } catch {}
+    for (const it of items) {
+      const n = de(it.color);
+      if (n) usado[n] = (usado[n] || 0) + (Number(it.cantidad) || 1);
+    }
+  }
+  const out = {};
+  for (const n of nombres) out[n] = Math.max(0, st.colores[n] - (usado[n] || 0));
+  return out;
+}

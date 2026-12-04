@@ -427,6 +427,17 @@ r.patch('/stores/:id/pedidos-config', async (c) => {
       delete cfg.precios_desde;
     } else delete cfg.precios_tramos;
   }
+  // Stock por color: { desde: timestamp, colores: { Malva: 4, … }, alias: { rosado: 'Malva' } } = lo que quedaba libre en «desde»;
+  // cada venta nueva se descuenta sola (stockAhora en bot.js). null = quitar
+  if ('stock' in b) {
+    if (b.stock && typeof b.stock === 'object' && b.stock.colores) {
+      const col = {};
+      for (const [k, v] of Object.entries(b.stock.colores)) if (String(k).trim() && Number(v) >= 0) col[clip(String(k).trim(), 40)] = Math.round(Number(v));
+      const alias = {};
+      for (const [k, v] of Object.entries(b.stock.alias || {})) if (String(k).trim() && String(v).trim()) alias[clip(String(k).trim().toLowerCase(), 40)] = clip(String(v).trim(), 40);
+      cfg.stock = { desde: Math.round(Number(b.stock.desde) || now()), colores: col, alias };
+    } else delete cfg.stock;
+  }
   if ('precios_desde' in b) {
     if (Number(b.precios_desde) > 0) cfg.precios_desde = Math.round(Number(b.precios_desde));
     else delete cfg.precios_desde;
