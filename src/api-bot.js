@@ -78,9 +78,9 @@ r.get('/stores/:id/bot', async (c) => {
     settings: { ...settings, ia_prompt: settings.ia_prompt ?? (settings.__own ? PROMPT_PANTALON : PROMPT_GENERICO), ia_knowledge: settings.ia_knowledge ?? (settings.__own ? KNOWLEDGE_PANTALON : '') },
     flows,
     assets,
-    template_assets: (st.asistente || !settings.__own
+    template_assets: (listaArchivos(st.archivos) || (st.asistente || !settings.__own
       ? assetsFor(st.rubro || 'ropa', JSON.parse(st.asistente || '{}').respuestas || {}).map((a) => [a.key, `${a.desc}${a.need === 'si' ? '' : ' (opcional)'}`])
-      : TEMPLATE_ASSETS
+      : TEMPLATE_ASSETS)
     ).map(([key, desc]) => ({ key, desc, ok: assets.some((a) => a.key === key) })),
     rubro: st.rubro || 'ropa',
     asistente: !!st.asistente,
@@ -551,6 +551,16 @@ r.post('/stores/:id/sim/next', async (c) => {
 // Pedido de Jordan (13 nov): el 912 deja los vestidos y toma el abordaje de pantalón formal del 941.
 // Sin «run»: solo muestra qué hay en cada tienda. Con «run»: borra flujos, archivos, asistente y respuestas
 // rápidas del destino y copia los de la fuente (flujos apagados). Chats y pedidos de las clientas no se tocan.
+// Lista propia de archivos de la tienda (stores.archivos = [[clave, descripción], …]); null = la de su plantilla
+function listaArchivos(raw) {
+  try {
+    const l = JSON.parse(raw || 'null');
+    return Array.isArray(l) && l.length ? l.filter((x) => Array.isArray(x) && x[0]).map(([k, d]) => [String(k), String(d || '')]) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function botResumen(env, id) {
   const db = env.DB;
   const st = await db.prepare('SELECT id, name, canal, rubro, setup, order_cfg, asistente FROM stores WHERE id = ?').bind(id).first();
@@ -652,7 +662,8 @@ r.post('/admin/copiar-bot', async (c) => {
   }
   // 5) La tienda: ropa, por mensajes, sin asistente; pedidos con los precios que se manden (o los de la fuente)
   const cfg = b.order_cfg && typeof b.order_cfg === 'object' ? b.order_cfg : antes.from.order_cfg;
-  await db.prepare("UPDATE stores SET rubro = 'ropa', canal = 'mensajes', setup = 0, asistente = NULL, order_cfg = ?, rev = rev + 1 WHERE id = ?").bind(JSON.stringify(cfg), to).run();
+  const lista = Array.isArray(b.archivos_lista) ? JSON.stringify(b.archivos_lista) : null;
+  await db.prepare("UPDATE stores SET rubro = 'ropa', canal = 'mensajes', setup = 0, asistente = NULL, order_cfg = ?, archivos = ?, rev = rev + 1 WHERE id = ?").bind(JSON.stringify(cfg), lista, to).run();
   // 6) Etiquetas de talla que pone el bot
   const tallas = ['Talla XS', 'Talla S', 'Talla M', 'Talla L', 'Talla XL'];
   await db.batch(tallas.map((n, i) => db.prepare("INSERT INTO labels (store_id, name, color, auto, sort, created_at) VALUES (?, ?, '--t-grey', 1, ?, ?) ON CONFLICT (store_id, name) DO NOTHING").bind(to, n, 100 + i, t)));

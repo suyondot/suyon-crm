@@ -799,6 +799,11 @@ export const MIGRATIONS = [
       `ALTER TABLE companies ADD COLUMN ia_key_at INTEGER`,
     ],
   },
+  {
+    id: 40,
+    name: 'lista propia de archivos del bot por tienda',
+    sql: [`ALTER TABLE stores ADD COLUMN archivos TEXT`],
+  },
 ];
 
 let ready = null;
