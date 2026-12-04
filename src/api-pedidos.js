@@ -4,7 +4,7 @@ import { now, fail, clip, localDay, tzOffset, randomToken, windowOpen } from './
 import { provinciaSiguiente, iniciarCambio, esperarCambio } from './provincia.js';
 import { storeFor, chatFor, requireUser } from './auth.js';
 import {
-  MODOS, ESTADOS, FLUJO, VENDIDO, PERDIDO, cfgOf, DEFAULT_CFG, cleanOrder, insertOrder, getOrder, shape, draftFromChat, formText, varsFromForm, storeColors, defaultEntrega, addEvent, orderText, firstStatus, pedidoAbierto,
+  MODOS, ESTADOS, FLUJO, VENDIDO, PERDIDO, cfgOf, DEFAULT_CFG, cleanOrder, insertOrder, getOrder, shape, draftFromChat, formText, varsFromForm, storeColors, defaultEntrega, addEvent, orderText, firstStatus, pedidoAbierto, stockAhora,
 } from './orders.js';
 import { convOf, CONV_DEFAULT } from './conversiones.js';
 import { loadAutos, saveAuto, submitTemplate, syncTemplates, setOrderStatus, onOrderCreated, AUTO_VARS, prevFrom } from './automations.js';
@@ -311,6 +311,7 @@ r.get('/stores/:id/pedidos-config', async (c) => {
     plantillas_ok: !!st.waba_id && st.status === 'activo',
     capi: capiInfo(st),
     conv: convInfo(c, st),
+    stock_ahora: await stockAhora(c.env, st.id, cfgOf(st)).catch(() => null),
   });
 });
 
