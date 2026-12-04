@@ -733,8 +733,14 @@ export async function onInbound(env, ctx, store, chatId, msg, { sim = false } = 
   // Volvió por un anuncio nuevo: el bot la atiende otra vez, aunque estuviera en pausa o el flujo hubiera terminado
   // (en Botcake solo se atendía a «nuevos suscriptores» y estas clientas se quedaban sin respuesta)
   if (msg.fromAd && !sim && (await volvioPorAnuncio(env, ctx, store, chat, msg, text))) return;
+  // Provincia ya agendada: el bot se calla (pregunta por su envío, su boleta, su guía…) y la atiende la asesora
+  if (!sim && (await provinciaAgendada(env, chat.id))) {
+    if (!chat.bot_paused) await env.DB.prepare('UPDATE chats SET bot_paused = 1, bot_wait = 0 WHERE id = ?').bind(chat.id).run();
+    await cancelJobs(env, chat.id);
+    return;
+  }
   if (chat.bot_paused) {
-    // Ya agendada y pregunta algo (medidas, talla, cuándo llega): la IA le responde en unos minutos si nadie del equipo lo hace
+    // Lima ya agendada y pregunta algo (medidas, talla, cuándo llega): la IA le responde en unos minutos si nadie del equipo lo hace
     if (!sim) await postventaQueue(env, store, chat, settings).catch((e) => console.error('postventa', e));
     return;
   }
@@ -1690,9 +1696,18 @@ export function esTrivial(t) {
 }
 const pvTexto = (m) => ['text', 'audio', 'button', 'interactive'].includes(m.type) && !esTrivial(m.transcript || m.body || '');
 
+// Postventa solo para Lima: en provincia el envío lo maneja la asesora (decisión de Jordan, 4 dic 2026:
+// la IA decía «sale hoy» a clientas cuyo pedido ya había salido el día anterior)
 async function pedidoAgendado(env, chatId) {
-  return env.DB.prepare(`SELECT * FROM orders WHERE chat_id = ? AND status IN (${AGENDADOS.map(() => '?').join(', ')}) AND status_at > ? ORDER BY id DESC LIMIT 1`)
+  return env.DB.prepare(`SELECT * FROM orders WHERE chat_id = ? AND modo = 'lima' AND status IN (${AGENDADOS.map(() => '?').join(', ')}) AND status_at > ? ORDER BY id DESC LIMIT 1`)
     .bind(chatId, ...AGENDADOS, now() - 10 * 864e5).first();
+}
+
+// Pedido de provincia ya agendado (validado o más adelante, aunque ya haya salido o llegado): desde ahí el bot no responde nada
+const PROV_AGENDADA = ['confirmado', 'en_ruta', 'reprogramado', 'validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar', 'recogido', 'no_recogido', 'entregado'];
+export async function provinciaAgendada(env, chatId) {
+  return env.DB.prepare(`SELECT id, number, status FROM orders WHERE chat_id = ? AND modo != 'lima' AND status IN (${PROV_AGENDADA.map(() => '?').join(', ')}) AND created_at > ? ORDER BY id DESC LIMIT 1`)
+    .bind(chatId, ...PROV_AGENDADA, now() - 45 * 864e5).first();
 }
 
 // Mensajes de la clienta que nadie respondió todavía (después del último mensaje del equipo, del bot o de la IA)
@@ -1862,6 +1877,7 @@ export async function runJob(env, j) {
   const chat = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(j.chat_id).first();
   if (!store || !chat || chat.bot_paused) return;
   const sim = !!chat.sim;
+  if (!sim && (await provinciaAgendada(env, chat.id))) return; // provincia ya agendada: sin seguimientos ni IA
   const settings = await loadSettings(env, j.store_id);
   if (!sim && (!settings.bot_on || store.status !== 'activo')) return;
   const flow = await loadFlow(env, j.flow_id);
