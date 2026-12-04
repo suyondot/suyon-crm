@@ -1,6 +1,7 @@
 // Asistente de inicio: antes de ver el panel, el dueño responde preguntas de su producto.
 // Con eso se arma su bot (en el orden del abordaje de Jordan), su IA y sus precios; al final pide
 // las fotos y videos mostrando la imagen de referencia de cada uno.
+import { iaConnectCard, bindIaConnect } from './panel.js';
 let H;
 export function initAsistente(ctx) {
   H = ctx;
@@ -35,6 +36,9 @@ function defaults(st) {
 }
 
 const STEPS = ['Qué vendes', 'Tu producto', 'Precios y envíos', 'Cómo atiende', 'Tu bot', 'Fotos y videos'];
+// Alumnos (empresas que no son de Jordan): un último paso para conectar su IA (su cuenta de Anthropic)
+const IA_STEP = 6;
+const steps = () => (A.data?.ia ? [...STEPS, 'Activa tu bot'] : STEPS);
 
 export async function renderAsistente(root, st, opts, onDone) {
   if (A.storeId !== st.id || !A.data) {
@@ -52,6 +56,8 @@ export async function renderAsistente(root, st, opts, onDone) {
     A.ans = { ...defaults(st), ...(saved || {}), rubro: A.preview ? st.rubro || 'ropa' : A.data.rubro };
     A.ans.precios = { 1: '', 2: '', 3: '', 4: '', ...(saved?.precios || {}) };
     A.step = saved ? 4 : 0;
+    // En la vista previa del admin se muestra también el paso de la IA, como lo ve un alumno
+    if (A.preview && !A.data.ia) A.data.ia = { propia: true, conectada: false, preview: true };
   }
   draw(root, st, onDone);
 }
@@ -59,7 +65,7 @@ export async function renderAsistente(root, st, opts, onDone) {
 function head(st) {
   return `<div class="asis-top"><span class="asis-logo">${H.LOGO}</span><b>Control Total</b><span class="grow"></span><span class="note">${e(st.name)}</span></div>
   ${A.preview ? '<div class="viewband" style="margin:0;border-radius:10px">👁 Vista previa: así lo ve un alumno nuevo. No se guarda nada en tu tienda.</div>' : ''}
-  <ol class="asis-steps">${STEPS.map((s, i) => `<li class="${i < A.step ? 'done' : i === A.step ? 'on' : ''}"><span>${i + 1}</span>${s}</li>`).join('')}</ol>`;
+  <ol class="asis-steps">${steps().map((s, i) => `<li class="${i < A.step ? 'done' : i === A.step ? 'on' : ''}"><span>${i + 1}</span>${s}</li>`).join('')}</ol>`;
 }
 
 function draw(root, st, onDone) {
@@ -109,18 +115,36 @@ function draw(root, st, onDone) {
       <p class="sub">Son la clave para que te compren: dan confianza y cierran la venta. Cada uno trae un ejemplo de cómo se ve. Puedes subirlos ahora o después en Bot Suyon AI → Archivos.</p>
       <div class="asis-files">${A.data.assets.map(fileCard).join('')}</div>`;
   }
-  const last = A.step === 5;
-  root.innerHTML = `<div class="asis"><div class="asis-box">${head(st)}
+  const last = A.step === steps().length - 1;
+  const iaOk = !!A.data?.ia?.conectada;
+  // Paso de la IA: la tarjeta tiene su propio formulario, por eso va fuera del formulario del asistente
+  const pre = A.step === IA_STEP
+    ? `<div class="asis-form"><h1>Último paso: activa tu bot 🤖</h1>
+        <p class="sub">Tu bot ya está armado. Para que responda solo y cierre ventas, conecta tu IA: son 4 pasos y toma 5 minutos. Si prefieres, lo haces después en Configuración → Bot Suyon AI → IA Suyon.</p>
+        <div id="as-ia">${iaConnectCard(A.data.ia, { titulo: '🔌 Conecta tu IA (4 pasos)' })}</div></div>`
+    : '';
+  root.innerHTML = `<div class="asis"><div class="asis-box">${head(st)}${pre}
     <form id="as-f" class="asis-form" novalidate>${inner}
       <div class="err" hidden></div>
       <div class="asis-nav">
         ${A.step > 0 ? '<button type="button" class="iconbtn" data-as="back">← Atrás</button>' : '<button type="button" class="link" data-as="skip">Saltar, lo hago después</button>'}
         <span class="grow"></span>
-        <button class="send" type="submit" ${A.busy ? 'disabled' : ''}>${A.step === 3 ? (A.busy ? 'Armando tu bot…' : '✨ Armar mi bot') : last ? 'Entrar a mi panel' : A.step === 4 ? 'Siguiente: fotos y videos →' : 'Siguiente →'}</button>
+        <button class="send" type="submit" ${A.busy ? 'disabled' : ''}>${A.step === 3 ? (A.busy ? 'Armando tu bot…' : '✨ Armar mi bot') : last ? (A.step === IA_STEP && !iaOk ? 'Lo hago después, entrar a mi panel' : 'Entrar a mi panel') : A.step === 4 ? 'Siguiente: fotos y videos →' : A.step === 5 ? 'Siguiente: activa tu bot →' : 'Siguiente →'}</button>
       </div>
     </form></div></div>`;
   const f = root.querySelector('#as-f');
   const err = f.querySelector('.err');
+  if (A.step === IA_STEP) {
+    const box = root.querySelector('#as-ia');
+    if (A.data.ia.preview) {
+      box.querySelectorAll('[data-ia-form]').forEach((x) => (x.onsubmit = (ev) => (ev.preventDefault(), H.toast('En la vista previa no se conecta nada.'))));
+    } else {
+      bindIaConnect(box, A.data.ia.company_id, (ia) => {
+        A.data.ia = ia;
+        draw(root, st, onDone);
+      });
+    }
+  }
   const showErr = (m) => {
     err.textContent = m;
     err.hidden = !m;
@@ -156,7 +180,9 @@ function draw(root, st, onDone) {
       A.busy = true;
       draw(root, st, onDone);
       try {
+        const ia = A.data?.ia;
         A.data = await H.api('POST', `/stores/${st.id}/asistente${A.preview ? '?preview=1' : ''}`, { ...A.ans, rubro: A.ans.rubro });
+        if (!A.data.ia && ia) A.data.ia = ia;
         A.busy = false;
         A.step = 4;
       } catch (er) {

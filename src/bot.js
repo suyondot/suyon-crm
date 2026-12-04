@@ -3,7 +3,7 @@
 import { now, clip, windowOpen, DEFAULT_TZ, localParts, tzOffset, localDay, HttpError } from './util.js';
 import { sendText, uploadMedia, sendMediaById, kindForMime, sendButtons, sendList } from './whatsapp.js';
 import { PROMPT_PANTALON, KNOWLEDGE_PANTALON, PROMPT_GENERICO } from './bot-template.js';
-import { iaAllowed } from './billetera.js';
+import { iaAllowed, anthropicKeyFor } from './billetera.js';
 import { fechaValida, proximosDias, diaTexto, programarFecha, fechaRecordar } from './fecha.js';
 import { zonasSin, draftFromChat, insertOrder, cfgOf, cfgForChat, varsFromForm, modoFor, pedidoAbierto, preciosDeChat, lugarLima, parseColores, priceFor, storeColors, avisoCantidad, shape, itemsText, MODOS, addEvent, stockAhora } from './orders.js';
 import { agenciesNear, agenciesIn, agencyOptions, matchAgency, agenciesByPoint } from './shalom.js';
@@ -930,10 +930,12 @@ async function fetchRetry(url, opts) {
 }
 
 async function callModel(env, settings, system, hist) {
-  const model = IA_MODELS[settings.ia_model] ? settings.ia_model : 'claude-haiku-5-5';
+  let model = IA_MODELS[settings.ia_model] ? settings.ia_model : 'claude-haiku-5-5';
+  // Tiendas de alumnos: siempre Anthropic con SU clave (nunca las claves ni el saldo de Jordan)
+  if (!settings.__own && IA_MODELS[model].provider !== 'anthropic') model = 'claude-haiku-5-5';
   const info = IA_MODELS[model];
-  const key = env[settings.ia_secret || (info.provider === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY')];
-  if (!key) throw Object.assign(new Error(`Falta la clave de IA. Ponla en Cloudflare como secreto «${settings.ia_secret}».`), { noKey: true });
+  const key = settings.__own ? env[settings.ia_secret || (info.provider === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY')] : await anthropicKeyFor(env, settings.store_id);
+  if (!key) throw Object.assign(new Error(settings.__own ? `Falta la clave de IA. Ponla en Cloudflare como secreto «${settings.ia_secret}».` : 'Tu IA no está conectada. Conéctala en Configuración → Bot Suyon AI → IA Suyon.'), { noKey: true });
   // Solo la última foto de la clienta va como imagen (las demás como texto)
   const lastImg = [...hist].reverse().find((h) => h.imgKey);
   const imgData = lastImg ? await imageB64(env, lastImg.imgKey) : null;
@@ -1407,7 +1409,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   // Billetera: una tienda de alumno sin saldo no llama a la IA (pasa a la asesora)
   const allow = await iaAllowed(env, store.id);
   if (!allow.ok) {
-    await alertFor(env, store, chat, { kind: 'ia', title: 'Te quedaste sin saldo de IA', body: 'La IA no respondió y el chat pasó a tu asesora. Recarga tu saldo en Configuración → Mi plan → Saldo de IA.', dedupe: true });
+    await alertFor(env, store, chat, { kind: 'ia', title: 'Conecta tu IA para que tu bot responda', body: 'La IA no respondió y el chat pasó a tu asesora. Conecta tu cuenta de Anthropic en Configuración → Bot Suyon AI → IA Suyon (son 4 pasos).', dedupe: true });
     return { ok: false };
   }
   let reply = null;
@@ -1431,7 +1433,13 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
           .bind(store.id, chat.id, flow.id, node.id, now() + 2 * MIN, now()).run();
         return { aborted: true };
       }
-      await alertFor(env, store, chat, { kind: 'ia', title: e.noKey ? 'Falta la clave de la IA' : 'La IA no pudo responder', body: e.message, dedupe: !!e.noKey });
+      const sinSaldo = /credit balance|purchase credits/i.test(e.message);
+      const malaClave = /invalid x-api-key|authentication_error/i.test(e.message);
+      await alertFor(env, store, chat, sinSaldo
+        ? { kind: 'ia', title: 'Se acabó tu saldo en Anthropic', body: 'La IA no respondió y el chat pasó a tu asesora. Recarga en console.anthropic.com → Settings → Billing (desde US$5) y tu bot vuelve a responder solo.', dedupe: true }
+        : malaClave
+          ? { kind: 'ia', title: 'Tu clave de Anthropic ya no funciona', body: 'La IA no respondió y el chat pasó a tu asesora. Crea una clave nueva en console.anthropic.com → API Keys y conéctala en Configuración → Bot Suyon AI → IA Suyon.', dedupe: true }
+          : { kind: 'ia', title: e.noKey ? 'Falta la clave de la IA' : 'La IA no pudo responder', body: e.message, dedupe: !!e.noKey });
       return { ok: false };
     }
     delete vars.__iaRetry; // respondió: se reinician los reintentos
@@ -1614,7 +1622,7 @@ export async function testIA(env, store, flow, node, text) {
   const settings = await loadSettings(env, store.id);
   const { results: arows } = await env.DB.prepare('SELECT key FROM bot_assets WHERE store_id = ?').bind(store.id).all();
   const system = buildSystem(await withPlan(env, settings), node, [], {}, arows.map((a) => a.key));
-  if (!(await iaAllowed(env, store.id)).ok) throw new HttpError(400, 'Te quedaste sin saldo de IA. Recarga en Configuración → Mi plan.');
+  if (!(await iaAllowed(env, store.id)).ok) throw new HttpError(400, 'Tu IA no está conectada. Conéctala arriba, en «Conecta tu IA».');
   const out = await callModel(env, settings, system, [{ role: 'user', text }]);
   const r = parseReply(out.text, (node.cases || []).map((c) => c.id));
   return r.valid ? r : { mensajes: [], caso: null, datos: {}, error: 'La IA no respondió en el formato pedido (en un chat real se reintenta y, si falla, pasa a asesora).' };

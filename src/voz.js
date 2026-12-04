@@ -1,7 +1,7 @@
 // Notas de voz → texto (OpenAI). La asesora lee el texto debajo del audio y el bot / la IA lo entienden.
 import { now, clip, localDay } from './util.js';
 import { addSpend } from './saldo.js';
-import { iaAllowed } from './billetera.js';
+import { isOwnStore } from './billetera.js';
 
 export const VOZ_MODEL = 'gpt-4o-mini-transcribe';
 export const VOZ_PRICE_MIN = 0.003; // US$ por minuto (aprox.)
@@ -11,7 +11,8 @@ export const VOZ_SECRET = 'OPENAI_API_KEY';
 export async function transcribe(env, store, msgId, { notify } = {}) {
   const key = env[VOZ_SECRET];
   if (!key) return null;
-  if (!(await iaAllowed(env, store.id)).ok) return null; // sin saldo de IA: el audio queda sin texto
+  // Usa la clave de OpenAI de Jordan: solo para sus tiendas (los alumnos no la usan)
+  if (!(await isOwnStore(env, store.id).catch(() => false))) return null;
   const m = await env.DB.prepare('SELECT id, chat_id, media_key, media_mime, media_size FROM messages WHERE id = ?').bind(msgId).first();
   if (!m?.media_key) return null;
   try {

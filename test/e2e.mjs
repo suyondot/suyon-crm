@@ -18,6 +18,7 @@ const WABA_ID = '999888777666';
 /* ---------- Meta falso ---------- */
 const calls = [];
 const iaCalls = [];
+const iaKeys = []; // clave con la que llegó cada respuesta de la IA (alumnos: la suya)
 let seq = 0;
 const IMG = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==', 'base64');
 const meta = http.createServer(async (req, res) => {
@@ -38,8 +39,16 @@ const meta = http.createServer(async (req, res) => {
       const fixed = /cambia palabra/.test(raw) ? 'Otra cosa distinta' : raw.charAt(0).toUpperCase() + raw.slice(1).replace(/\besta listo\b/, 'está listo').replace(/\bque color\b/, '¿qué color') + (/que color/.test(raw) ? '?' : '');
       return json(200, { content: [{ type: 'text', text: fixed }], usage: { input_tokens: 80, output_tokens: 20 } });
     }
+    // Clave de un alumno sin saldo en Anthropic
+    if (String(req.headers['x-api-key']).startsWith('sk-ant-sinsaldo')) return json(400, { error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.' } });
+    // Prueba de la clave al conectarla (1 token)
+    if (body.max_tokens === 1 && body.messages?.[0]?.content === 'Hola') {
+      if (req.headers['x-api-key'] === 'ia-test-key' || String(req.headers['x-api-key']).startsWith('sk-ant-alumna')) return json(200, { content: [{ type: 'text', text: 'Hola' }], usage: { input_tokens: 8, output_tokens: 1 } });
+      return json(401, { error: { type: 'authentication_error', message: 'invalid x-api-key' } });
+    }
     iaCalls.push(body);
-    if (req.headers['x-api-key'] !== 'ia-test-key') return json(401, { error: { message: 'bad key' } });
+    if (req.headers['x-api-key'] !== 'ia-test-key' && !String(req.headers['x-api-key']).startsWith('sk-ant-alumna')) return json(401, { error: { message: 'bad key' } });
+    iaKeys.push(req.headers['x-api-key']);
     const last = body.messages[body.messages.length - 1];
     const txt = typeof last.content === 'string' ? last.content : last.content.map((x) => x.text || '').join(' ');
     // Como la IA real: no acepta que la conversación termine en un mensaje suyo
@@ -2160,23 +2169,44 @@ try {
     bot = await as('GET', `/api/stores/${s1.store_id}/bot`);
     assert.equal(bot.flows.length, 1);
     assert.doesNotMatch(bot.settings.ia_prompt, /FORMULARIO SHALOM/);
-    // billetera de IA: regalo de la prueba, consumo, recarga y sin saldo → la IA no responde
+    // IA del alumno: sin su clave de Anthropic la IA no responde (nunca usa la clave ni el saldo de Jordan)
     me = await as('GET', '/api/me');
-    assert.ok(me.companies[0].ia_saldo > 0 && me.companies[0].ia_saldo <= 5, String(me.companies[0].ia_saldo));
+    assert.equal(me.companies[0].ia_conectada, false);
+    assert.equal(me.companies[0].ia_saldo, undefined, 'ya no hay billetera');
+    assert.equal((await call('GET', '/api/me')).companies[0].ia_conectada, null, 'las empresas de Jordan usan la IA del sistema');
     let pl = await as('GET', `/api/companies/${co.id}/plan`);
-    assert.equal(pl.ia.usa, true);
-    assert.equal(pl.ia.recargas.at(-1).method, 'regalo');
-    const bw = await call('GET', '/api/admin/billetera');
-    assert.ok(bw.empresas.some((x) => x.id === co.id));
-    assert.equal((await call('GET', '/api/me')).companies[0].ia_saldo, null, 'las empresas de Jordan no usan billetera');
-    await call('POST', `/api/admin/empresas/${co.id}`, { action: 'recarga', amount: -100, method: 'ajuste' });
+    assert.equal(pl.ia.propia, true);
+    assert.equal(pl.ia.conectada, false);
+    assert.equal((await as('GET', `/api/stores/${s1.store_id}/asistente`)).ia.conectada, false, 'el asistente pide conectar la IA');
+    assert.equal((await as('GET', `/api/stores/${s1.store_id}/bot`)).ia_propia.conectada, false);
+    const keysAntes = iaKeys.length;
     sm = await as('POST', `/api/stores/${s1.store_id}/sim/send`, { text: 'quiero 2' });
-    assert.ok(!sm.messages.slice(-3).some((m) => m.sender === 'ia' && m.direction === 'out'), 'sin saldo no responde la IA');
-    assert.ok(sm.messages.some((m) => m.sender === 'sys' && /saldo de IA/.test(m.body || '')), JSON.stringify(sm.messages.slice(-3)));
-    await call('POST', `/api/admin/empresas/${co.id}`, { action: 'recarga', amount: 120, method: 'yape' });
-    pl = await as('GET', `/api/companies/${co.id}/plan`);
-    assert.ok(pl.ia.saldo > 0);
-    assert.equal((await call('PATCH', '/api/admin/billetera', { margen: 40 })).wallet.margen, 40);
+    assert.ok(!sm.messages.slice(-3).some((m) => m.sender === 'ia' && m.direction === 'out'), 'sin su IA no responde la IA');
+    assert.ok(sm.messages.some((m) => m.sender === 'sys' && /Conecta tu IA/.test(m.body || '')), JSON.stringify(sm.messages.slice(-3)));
+    assert.equal(iaKeys.length, keysAntes, 'no se usó la clave de Jordan');
+    // conectar: formato, clave mala, sin saldo y buena
+    assert.equal((await as('PUT', `/api/companies/${co.id}/ia`, { key: 'hola' })).status, 400);
+    const mala = await as('PUT', `/api/companies/${co.id}/ia`, { key: 'sk-ant-mala-1234567890abcdefghij' });
+    assert.equal(mala.status, 400);
+    assert.match(mala.error, /no funciona/);
+    const sinSaldo = await as('PUT', `/api/companies/${co.id}/ia`, { key: 'sk-ant-sinsaldo-1234567890abcdef' });
+    assert.equal(sinSaldo.status, 400);
+    assert.match(sinSaldo.error, /no tiene saldo/);
+    const ok = await as('PUT', `/api/companies/${co.id}/ia`, { key: 'sk-ant-alumna-1234567890abcdefghijk' });
+    assert.equal(ok.ia.conectada, true);
+    assert.match(ok.ia.hint, /^sk-ant-alu…hijk$/);
+    assert.equal((await as('GET', '/api/me')).companies[0].ia_conectada, true);
+    assert.equal((await call('GET', `/api/companies/${co.id}/ia`)).status, 404, 'Jordan no ve la clave del alumno');
+    const gastoJordan = async () => (await call('GET', '/api/admin/ia-saldo')).proveedores.find((x) => x.id === 'anthropic').ultimos_30;
+    const spend0 = await gastoJordan();
+    sm = await as('POST', `/api/stores/${s1.store_id}/sim/reset`, { flow_id: A.flow_id });
+    sm = await as('POST', `/api/stores/${s1.store_id}/sim/send`, { text: 'hola' });
+    sm = await as('POST', `/api/stores/${s1.store_id}/sim/send`, { text: 'quiero 2' });
+    assert.ok(iaKeys.slice(keysAntes).length && iaKeys.slice(keysAntes).every((k) => k.startsWith('sk-ant-alumna')), 'la IA del alumno usa SU clave: ' + iaKeys.slice(keysAntes));
+    assert.equal(await gastoJordan(), spend0, 'lo del alumno no cuenta en el saldo de Jordan');
+    // desconectar
+    assert.equal((await as('DELETE', `/api/companies/${co.id}/ia`)).ia.conectada, false);
+    await as('PUT', `/api/companies/${co.id}/ia`, { key: 'sk-ant-alumna-1234567890abcdefghijk' });
     assert.equal((await fetch(BASE + '/api/correo/clave', { method: 'POST', headers: { 'x-crm': '1', 'content-type': 'application/json' }, body: '{"email":"ana@alumna.pe"}' })).status, 400, 'sin correo configurado');
     assert.equal((await as('POST', `/api/stores/${s1.store_id}/asistente/listo`)).ok, true);
     me = await as('GET', '/api/me');

@@ -2,6 +2,7 @@
 // La IA usa las claves del sistema; lo que cuesta cada respuesta (precio del proveedor + 18 % de impuesto)
 // se pasa a soles con el tipo de cambio y se le suma el margen de Jordan. Sin saldo, la IA no responde.
 import { now } from './util.js';
+import { sealText, openText } from './secret.js';
 
 const KEY = 'billetera';
 export const DEFAULT_WALLET = { margen: 30, tc: 3.8, regalo: 5, aviso: 3, minimo: 10 };
@@ -37,26 +38,84 @@ export async function saveWallet(env, b = {}) {
 export const toSoles = (usd, w) => Math.round(usd * 1.18 * w.tc * (1 + w.margen / 100) * 10000) / 10000;
 
 async function companyOf(env, storeId) {
-  return env.DB.prepare('SELECT co.id, co.plan_status, co.ia_saldo FROM stores s JOIN companies co ON co.id = s.company_id WHERE s.id = ?').bind(storeId).first().catch(() => null);
+  return env.DB.prepare('SELECT co.id, co.plan_status, co.ia_saldo, co.ia_key_enc FROM stores s JOIN companies co ON co.id = s.company_id WHERE s.id = ?').bind(storeId).first().catch(() => null);
 }
 
-const own = (co) => !co || !co.plan_status || co.plan_status === 'free'; // las empresas de Jordan no usan billetera
+const own = (co) => !co || !co.plan_status || co.plan_status === 'free'; // las empresas de Jordan usan las claves del sistema
 
-// ¿Puede esta tienda usar la IA ahora? (las de Jordan siempre)
+// ¿Es una tienda de Jordan? (empresa sin cobro). Las de alumnos NUNCA usan las claves ni el saldo de Jordan.
+export async function isOwnStore(env, storeId) {
+  return own(await companyOf(env, storeId));
+}
+
+// ¿Puede esta tienda usar la IA ahora? Las de Jordan siempre; las de alumnos solo con su propia clave de Anthropic
+// (desde el 4 dic 2026 cada alumno conecta su cuenta de Anthropic y paga su IA allá: ya no hay billetera).
 export async function iaAllowed(env, storeId) {
   const co = await companyOf(env, storeId);
   if (own(co)) return { ok: true, own: true };
-  return { ok: (Number(co.ia_saldo) || 0) > 0, own: false, saldo: Number(co.ia_saldo) || 0, company_id: co.id };
+  return { ok: !!co.ia_key_enc, own: false, propia: true, company_id: co.id };
 }
 
-// Descuenta lo gastado del saldo de la empresa de esa tienda
-export async function chargeIA(env, storeId, usd) {
-  if (!storeId || !(usd > 0)) return;
+// Clave de Anthropic para esta tienda: la del sistema (tiendas de Jordan) o la del alumno (cifrada en la base).
+// Nunca devuelve la del sistema para un alumno.
+const keyCache = new Map();
+export async function anthropicKeyFor(env, storeId) {
   const co = await companyOf(env, storeId);
-  if (own(co)) return;
-  const w = await loadWallet(env);
-  const s = toSoles(usd, w);
-  await env.DB.prepare('UPDATE companies SET ia_saldo = ia_saldo - ?, ia_gastado = ia_gastado + ? WHERE id = ?').bind(s, s, co.id).run().catch(() => {});
+  if (own(co)) return env.ANTHROPIC_API_KEY || null;
+  if (!co.ia_key_enc) return null;
+  if (!keyCache.has(co.ia_key_enc)) keyCache.set(co.ia_key_enc, await openText(env, co.ia_key_enc).catch(() => null));
+  return keyCache.get(co.ia_key_enc);
+}
+
+// La IA de los alumnos se paga en su propia cuenta de Anthropic: aquí ya no se descuenta nada.
+export async function chargeIA() {}
+
+// Prueba una clave de Anthropic con una respuesta de 1 token. Devuelve null si sirve o el motivo en español.
+export async function testAnthropicKey(env, key) {
+  let res;
+  let data = null;
+  try {
+    res = await fetch((env.ANTHROPIC_API || 'https://api.anthropic.com') + '/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 1, messages: [{ role: 'user', content: 'Hola' }] }),
+    });
+    data = await res.json().catch(() => null);
+  } catch {
+    return 'No pudimos comunicarnos con Anthropic. Prueba de nuevo en un minuto.';
+  }
+  if (res.ok) return null;
+  const msg = String(data?.error?.message || '');
+  if (res.status === 401 || /invalid x-api-key|authentication/i.test(msg)) return 'Esa clave no funciona. Revisa que la copiaste completa (empieza con sk-ant-) o crea una nueva.';
+  if (/credit balance|billing|purchase credits/i.test(msg)) return 'Tu clave está bien, pero tu cuenta de Anthropic no tiene saldo. Recarga desde US$5 en console.anthropic.com → Settings → Billing y vuelve a tocar «Conectar».';
+  if (res.status === 403) return 'Anthropic no deja usar esa clave (permiso denegado). Revisa tu cuenta en console.anthropic.com.';
+  if (res.status === 429 || res.status >= 500) return null; // saturada: la clave igual es válida
+  return `Anthropic respondió: ${msg || res.status}`;
+}
+
+export async function saveCompanyKey(env, companyId, key) {
+  const k = String(key || '').trim();
+  if (!/^sk-ant-[A-Za-z0-9_\-]{20,}$/.test(k)) throw Object.assign(new Error('Pega la clave completa de Anthropic: empieza con «sk-ant-».'), { status: 400 });
+  const bad = await testAnthropicKey(env, k);
+  if (bad) throw Object.assign(new Error(bad), { status: 400 });
+  const hint = `${k.slice(0, 10)}…${k.slice(-4)}`;
+  await env.DB.prepare('UPDATE companies SET ia_key_enc = ?, ia_key_hint = ?, ia_key_at = ? WHERE id = ?').bind(await sealText(env, k), hint, now(), companyId).run();
+  return { conectada: true, hint, at: now() };
+}
+
+export async function removeCompanyKey(env, companyId) {
+  await env.DB.prepare('UPDATE companies SET ia_key_enc = NULL, ia_key_hint = NULL, ia_key_at = NULL WHERE id = ?').bind(companyId).run();
+}
+
+// Estado de la IA del alumno (lo que ven el asistente, IA Suyon y Mi plan)
+export async function iaInfoOf(env, companyId) {
+  const co = await env.DB.prepare('SELECT id, plan_status, ia_key_hint, ia_key_at, ia_key_enc FROM companies WHERE id = ?').bind(companyId).first();
+  if (own(co)) return null;
+  const since = new Date(now() - 30 * 864e5).toISOString().slice(0, 10);
+  const u = await env.DB.prepare(
+    `SELECT COALESCE(SUM(u.cost), 0) AS usd, COALESCE(SUM(u.calls), 0) AS calls FROM ia_usage u JOIN stores s ON s.id = u.store_id WHERE s.company_id = ? AND u.day >= ?`
+  ).bind(co.id, since).first();
+  return { propia: true, company_id: co.id, conectada: !!co.ia_key_enc, hint: co.ia_key_hint || null, at: co.ia_key_at || null, usd_30: Math.round((Number(u?.usd) || 0) * 1.18 * 1000) / 1000, respuestas_30: Number(u?.calls) || 0 };
 }
 
 export async function addRecarga(env, companyId, { amount, method, note, userId }) {

@@ -1,5 +1,6 @@
 // API de Bot Suyon AI (Configuración → Herramientas) y de Avisos
 import { Hono } from 'hono';
+import { iaInfoOf } from './billetera.js';
 import { now, fail, clip, windowOpen, localDay } from './util.js';
 import { storeFor, chatFor, requireUser } from './auth.js';
 import { mediaKey } from './webhook.js';
@@ -89,6 +90,7 @@ r.get('/stores/:id/bot', async (c) => {
     models: Object.entries(IA_MODELS).map(([id, m]) => ({ id, ...m })),
     prompt_vars: PROMPT_VARS,
     entrega_ahora: entregaDia(now(), settings.timezone, settings),
+    ia_propia: settings.__own ? null : await iaInfoOf(c.env, st.company_id).catch(() => null),
   });
 });
 

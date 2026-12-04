@@ -1,4 +1,5 @@
 // Bot Suyon AI (Configuración → Bot Suyon AI) y Avisos
+import { iaConnectCard, bindIaConnect } from './panel.js';
 let C; // ayudantes de app.js: api, esc, toast, $, $$, S, store, goChat, fmtPhone, listTime
 export function initBot(ctx) {
   C = ctx;
@@ -964,16 +965,18 @@ function drawIA() {
   const keyOk = B.data.secrets[s.ia_secret];
   const u = B.data.usage.find((x) => x.day === B.data.today);
   const box = C.$('#bsub');
-  box.innerHTML = `<form id="biaf" class="grid" style="gap:14px">
+  const propia = B.data.ia_propia; // alumno: su propia cuenta de Anthropic (no usa las claves del sistema)
+  const models = propia ? B.data.models.filter((m) => m.provider === 'anthropic') : B.data.models;
+  box.innerHTML = `${propia ? `<div id="bia-conn" style="margin-bottom:14px">${iaConnectCard(propia)}</div>` : ''}<form id="biaf" class="grid" style="gap:14px">
     <div class="card"><h3>Modelo y gasto</h3><div class="fields3">
-      <div class="field"><label for="bm">Modelo</label><select id="bm" name="ia_model">${B.data.models.map((m) => `<option value="${m.id}" ${m.id === s.ia_model ? 'selected' : ''}>${e(m.name)} · US$${m.in} / ${m.out} por millón</option>`).join('')}</select></div>
+      <div class="field"><label for="bm">Modelo</label><select id="bm" name="ia_model">${models.map((m) => `<option value="${m.id}" ${m.id === s.ia_model ? 'selected' : ''}>${e(m.name)} · US$${m.in} / ${m.out} por millón</option>`).join('')}</select></div>
       <div class="field"><label for="bcap">Tope de gasto por día (US$)</label><input id="bcap" name="ia_daily_cap" type="number" step="0.5" min="0" value="${s.ia_daily_cap}"></div>
       <div class="field"><label>Hoy</label><div class="mono" style="padding:8px 0">${u ? `US$${u.cost.toFixed(3)} · ${u.calls} respuestas` : 'US$0 · 0 respuestas'}</div></div></div>
-      <div class="${keyOk ? 'okbox' : 'warnbox'}">${keyOk ? `✓ Clave de IA lista (secreto «${e(s.ia_secret)}»).` : `<b>Falta la clave de ${e(model.provider === 'openai' ? 'OpenAI' : 'Anthropic')}.</b> Sin clave, cuando toque la IA la clienta pasa a la asesora.
+      ${propia ? '<p class="note" style="margin:0">El tope cuida tu saldo de Anthropic: si tu bot gasta eso en un día, los chats pasan a tu asesora hasta mañana.</p>' : `<div class="${keyOk ? 'okbox' : 'warnbox'}">${keyOk ? `✓ Clave de IA lista (secreto «${e(s.ia_secret)}»).` : `<b>Falta la clave de ${e(model.provider === 'openai' ? 'OpenAI' : 'Anthropic')}.</b> Sin clave, cuando toque la IA la clienta pasa a la asesora.
         <ol><li>Saca una clave en ${model.provider === 'openai' ? 'platform.openai.com → API keys' : 'console.anthropic.com → API Keys'} (con tu tarjeta y un tope de gasto).</li>
         <li>En Cloudflare: Workers → suyon-crm → Configuración → Variables y secretos → Agregar.</li>
         <li>Tipo «Secreto», nombre <b class="mono">${e(s.ia_secret)}</b>, pega la clave y guarda. No la pegues en este chat ni aquí.</li></ol>`}</div>
-      <div class="field"><label for="bsec">Nombre del secreto en Cloudflare</label><input id="bsec" name="ia_secret" value="${e(s.ia_secret)}" class="mono"></div></div>
+      <div class="field"><label for="bsec">Nombre del secreto en Cloudflare</label><input id="bsec" name="ia_secret" value="${e(s.ia_secret)}" class="mono"></div>`}</div>
     <div class="card"><h3>Datos de pago</h3><p class="sub">El prompt los usa en {yape}, {titular}, {bcp} y {cci}. Se guardan solo en la base de datos de esta tienda.</p><div class="fields3">
       <div class="field"><label for="py">Yape / Plin</label><input id="py" name="pay_yape" value="${e(s.pay_yape || '')}"></div>
       <div class="field"><label for="pt">A nombre de</label><input id="pt" name="pay_titular" value="${e(s.pay_titular || '')}"></div>
@@ -992,13 +995,13 @@ function drawIA() {
       <div class="field"><label for="bft">Mensaje fijo (si lo apagas, o si ya dio todo)</label><input id="bft" name="ia_follow_text" value="${e(s.ia_follow_text || '')}"></div>
       <label class="bswitch" style="margin:10px 0 4px"><input type="checkbox" name="postventa_on" ${Number(s.postventa_on) !== 0 ? 'checked' : ''}><span>Responder dudas después de agendar: si la clienta ya agendada pregunta algo (medidas, talla, cuándo llega) y nadie le contesta en 2 minutos, la IA le responde y le recuerda su pedido. No cambia nada del pedido: si quiere cambiar algo, te avisa.</span></label>
       <p class="note" style="margin:6px 0 0">La IA manda cada mensaje por separado, como en tu prompt («3 mensajes separados»). Ve las fotos de la clienta y, si está encendido abajo, entiende sus notas de voz.</p></div>
-    <div class="card"><h3>Notas de voz a texto</h3>
+    ${propia ? '' : `    <div class="card"><h3>Notas de voz a texto</h3>
       <label class="bswitch"><input type="checkbox" name="voz_on" ${s.voz_on ? 'checked' : ''}><span>Pasar las notas de voz a texto</span></label>
       <p class="sub" style="margin:8px 0">Cuando la clienta manda un audio, se pasa a texto: tu asesora lo lee debajo del audio y el bot y la IA entienden la talla, el color o el distrito que dijo. Cuesta más o menos US$0.003 por minuto de audio y se suma al gasto de hoy.</p>
       <div class="${B.data.secrets.OPENAI_API_KEY ? 'okbox' : 'warnbox'}">${B.data.secrets.OPENAI_API_KEY ? '✓ Clave de OpenAI lista (secreto «OPENAI_API_KEY»).' : `<b>Falta la clave de OpenAI.</b> Sin ella los audios llegan igual, pero sin texto.
         <ol><li>Saca una clave en platform.openai.com → API keys (con tu tarjeta y un tope de gasto).</li>
         <li>En Cloudflare: Workers → suyon-crm → Configuración → Variables y secretos → Agregar.</li>
-        <li>Tipo «Secreto», nombre <b class="mono">OPENAI_API_KEY</b>, pega la clave y guarda. No la pegues en este chat ni aquí.</li></ol>`}</div></div>
+        <li>Tipo «Secreto», nombre <b class="mono">OPENAI_API_KEY</b>, pega la clave y guarda. No la pegues en este chat ni aquí.</li></ol>`}</div></div>`}
     <div class="card"><div class="brow"><h3 style="flex:1">${C.S.me?.user?.is_admin && !B.data.asistente ? 'Prompt (copiado de tu Botcake)' : 'Prompt de tu IA'}</h3><span class="note mono" id="bpc">${(s.ia_prompt || '').length.toLocaleString('en-US')} caracteres</span>${B.data.asistente ? '<button type="button" class="iconbtn" data-bact="reprompt" title="Vuelve a armar el prompt con tus respuestas del asistente y las mejoras más nuevas (no toca tu flujo)">↻ Actualizar con la versión nueva</button>' : '<button type="button" class="iconbtn" data-bact="resetprompt">Restaurar el de Botcake</button>'}</div>
       <p class="sub">Para otro producto, copia este y cambia solo lo del producto (precios, tallas, colores, stock, archivos). Escribe <b class="mono">{</b> para insertar un dato que se llena solo (fecha, hora, día de entrega, etiquetas, talla…).</p>
       <div class="bvars">${(B.data.prompt_vars || []).map(([k, d]) => `<button type="button" data-pvar="${k}" title="${e(d)}">{${k}}</button>`).join('')}</div>
@@ -1008,6 +1011,15 @@ function drawIA() {
     ${B.data.usage.length ? `<div class="card"><h3>Gasto de los últimos días</h3><table class="btable"><thead><tr><th>Día</th><th>Respuestas</th><th>Tokens entrada</th><th>Tokens salida</th><th>US$</th></tr></thead><tbody>${B.data.usage.map((x) => `<tr><td>${x.day}</td><td>${fmt(x.calls)}</td><td>${fmt(x.in_tokens)}</td><td>${fmt(x.out_tokens)}</td><td>${x.cost.toFixed(3)}</td></tr>`).join('')}</tbody></table></div>` : ''}
   </form>`;
   const f = C.$('#biaf');
+  if (propia) {
+    const cb = C.$('#bia-conn');
+    const redraw = (ia) => {
+      B.data.ia_propia = ia;
+      cb.innerHTML = iaConnectCard(ia);
+      bindIaConnect(cb, propia.company_id, redraw);
+    };
+    bindIaConnect(cb, propia.company_id, redraw);
+  }
   wirePromptVars();
   f.onsubmit = async (ev) => {
     ev.preventDefault();

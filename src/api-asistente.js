@@ -7,6 +7,7 @@ import { kindForMime } from './whatsapp.js';
 import { saveSettings, validateGraph } from './api-bot.js';
 import { cleanAsistente, promptAsistente, knowledgeAsistente, flowAsistente, assetsFor, parseTallas, REF_KEYS, REF_FROM_STORE } from './bot-template.js';
 import { cfgOf } from './orders.js';
+import { iaInfoOf } from './billetera.js';
 
 const r = new Hono();
 const body = async (c) => {
@@ -54,7 +55,9 @@ async function payload(env, st) {
     const ref = refs[a.ref];
     return { ...a, ok: !!got, asset_id: got?.id || null, asset_mime: got?.mime || null, ref_mime: ref?.mime || null };
   });
-  return { rubro, canal: st.canal || 'mensajes', setup: st.setup || 0, respuestas: ans.respuestas || null, flow_id: ans.flow_id || null, assets };
+  // Alumnos: el último paso les pide conectar su IA (su propia cuenta de Anthropic)
+  const ia = await iaInfoOf(env, st.company_id).catch(() => null);
+  return { rubro, canal: st.canal || 'mensajes', setup: st.setup || 0, respuestas: ans.respuestas || null, flow_id: ans.flow_id || null, assets, ia };
 }
 
 r.get('/stores/:id/asistente', async (c) => {

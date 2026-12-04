@@ -1,5 +1,6 @@
 // API de Envíos (provincia: Shalom / Olva)
 import { Hono } from 'hono';
+import { anthropicKeyFor } from './billetera.js';
 import { now, fail, localDay } from './util.js';
 import { storeFor, requireUser } from './auth.js';
 import { getOrder, addEvent, shape } from './orders.js';
@@ -28,7 +29,7 @@ r.get('/stores/:id/envios', async (c) => {
     cfg: { ...e, adelanto: Number(JSON.parse(st.order_cfg || '{}').adelanto ?? 30) },
     hoy: localDay(now(), st.timezone || 'America/Lima'),
     shalom: !!c.env.SHALOM_API_KEY,
-    ia: !!c.env.ANTHROPIC_API_KEY,
+    ia: !!(await anthropicKeyFor(c.env, st.id).catch(() => null)),
   });
 });
 

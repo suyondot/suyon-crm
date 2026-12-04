@@ -663,7 +663,7 @@ function render() {
       <span class="grow"></span>
       ${S.me.user.is_admin && st ? `<button class="viewpill ${S.preview ? 'on' : ''}" data-act="vercomo" title="Ver la app como la ve un alumno, sin cambiar tu tienda">👁 ${S.preview ? `${S.preview.canal === 'shopify' ? 'Shopify' : 'Mensajes'} · ${S.preview.rubro === 'simple' ? 'Sin variantes' : 'Ropa'}` : 'Ver como'}</button>` : ''}
       ${S.me.user.is_admin && S.me.ia_saldo ? saldoPill(S.me.ia_saldo) : ''}
-      ${co?.role === 'dueno' && co.ia_saldo != null ? `<button class="iapill ${co.ia_saldo <= 3 ? 'low' : ''}" data-nav="config" data-tab="miplan" title="Saldo de IA">🤖 IA S/ ${Number(co.ia_saldo).toFixed(2)}</button>` : ''}
+      ${co?.role === 'dueno' && co.ia_conectada === false ? '<button class="iapill low" data-nav="config" data-tab="miplan" title="Tu bot necesita la IA para responder">🔌 Conecta tu IA</button>' : ''}
       ${co?.role === 'dueno' && co.plan && ['trial', 'grace'].includes(co.plan.state) ? `<button class="planpill ${co.plan.state === 'grace' || co.plan.days_left <= 3 ? 'warn' : ''}" data-nav="config" data-tab="miplan">${co.plan.state === 'trial' ? `Prueba gratis · ${co.plan.days_left} ${co.plan.days_left === 1 ? 'día' : 'días'}` : 'Tu plan venció · renovar'}</button>` : ''}
     </header>
     ${S.preview && S.me.user.is_admin ? `<div class="viewband">👁 Vista previa: <b>${S.preview.canal === 'shopify' ? 'vende por Shopify' : 'vende por mensajes'} · ${S.preview.rubro === 'simple' ? 'producto sin variantes' : 'ropa'}</b>. Tu tienda real no cambia.<span class="grow"></span><button data-act="vercomo-asis">Ver el asistente de inicio</button><button data-act="vercomo-off">Salir</button></div>` : ''}
@@ -3074,7 +3074,12 @@ initClientes({
 initReportes({ api, esc, $, S, store, goChat, owner });
 initPedidos({ api, esc, toast, $, $$, S, store, owner, goChat, fmtPhone, listTime, canChats, kpiBar });
 initEnvios({ api, esc, toast, $, $$, S, store, owner, goChat, fmtPhone, canChats });
-initPanel({ api, esc, toast });
+initPanel({ api, esc, toast, onIa(companyId, ia) {
+  // Conectó o quitó su IA: se actualiza la píldora de arriba sin recargar
+  const co = S.me?.companies?.find((x) => x.id === companyId);
+  if (co) co.ia_conectada = !!ia?.conectada;
+  if (ia?.conectada) document.querySelector('.iapill.low')?.remove();
+} });
 setInterval(() => S.view === 'chats' && !document.hidden && loadWabar(), 60e3);
 setInterval(() => !document.hidden && kpiBar($('#kpibar'), { api, esc, S }), 60e3);
 initPagos({ api, esc, toast, $, $$, S, store, owner, goChat, fmtPhone, canChats, modal, closeModal, setPagosCount(n) {

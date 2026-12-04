@@ -3,7 +3,7 @@
 // Si la IA tarda, falla o cambia alguna palabra, se manda tal cual lo escribió la asesora.
 import { now, localDay } from './util.js';
 import { addSpend } from './saldo.js';
-import { iaAllowed } from './billetera.js';
+import { iaAllowed, anthropicKeyFor } from './billetera.js';
 
 const MODEL = 'claude-haiku-5-5';
 const PROMPT = `Corrige la ortografía de este mensaje de WhatsApp en español peruano que una vendedora le escribe a una clienta.
@@ -15,8 +15,9 @@ Responde SOLO con el mensaje corregido, sin comillas ni explicaciones.`;
 export const skeleton = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9\p{Extended_Pictographic}]+/gu, ' ').trim();
 
 export async function fixSpelling(env, store, text) {
-  const key = env.ANTHROPIC_API_KEY;
-  if (!key || !text || text.length < 3 || text.length > 1500) return text;
+  if (!text || text.length < 3 || text.length > 1500) return text;
+  const key = await anthropicKeyFor(env, store.id).catch(() => null); // alumnos: su propia clave
+  if (!key) return text;
   if (/https?:\/\/|www\.|@\w|\{|\}/i.test(text)) return text; // enlaces, correos o variables: no se tocan
   if (!/[a-záéíóúñ]{2}/i.test(text)) return text; // solo emojis o números
   if (!(await iaAllowed(env, store.id)).ok) return text; // sin saldo de IA: va tal cual

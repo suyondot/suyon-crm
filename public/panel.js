@@ -44,21 +44,82 @@ function stateText(p) {
   return `Tu plan venció el ${day(p.until)}. Tus chats y pedidos siguen guardados: renueva para seguir.`;
 }
 
-// Saldo de IA del alumno (billetera)
-function iaBox(ia) {
-  const sol = (n) => `S/ ${Number(n || 0).toFixed(2)}`;
-  const n = String(ia.contact || '').replace(/\D/g, '');
-  const wa = n ? `https://wa.me/${n}?text=${encodeURIComponent(`Hola, quiero recargar S/ ${ia.minimo} de saldo de IA en Control Total. Te mando la captura del pago.`)}` : null;
-  return `<div class="card iacard ${ia.bajo ? 'low' : ''}"><h3>🤖 Saldo de IA</h3>
-    <div class="iarow"><div><span class="note">Te queda</span><b class="iabig">${sol(ia.saldo)}</b></div>
-      <div><span class="note">Gastado en 30 días</span><b>${sol(ia.gastado_30)}</b><small class="note">${ia.respuestas_30} respuestas de la IA</small></div>
-      <div><span class="note">Te alcanza para</span><b>${ia.dias == null ? '—' : `${ia.dias} ${ia.dias === 1 ? 'día' : 'días'}`}</b></div></div>
-    ${ia.saldo <= 0 ? '<div class="err" style="margin:10px 0 0">Sin saldo: tu IA no está respondiendo y los chats pasan a tu asesora. Recarga para que vuelva a atender sola.</div>' : ia.bajo ? '<div class="warnbox" style="margin:10px 0 0">Te queda poco saldo. Recarga para que tu IA no se detenga.</div>' : ''}
-    <p class="sub" style="margin:10px 0 6px">Con tu saldo pagas lo que gasta la IA: las respuestas a tus clientas, pasar notas de voz a texto, corregir la ortografía de tu equipo y leer fotos de guías. Recarga desde ${sol(ia.minimo)}.</p>
-    ${ia.pay_info ? `<p style="white-space:pre-line;margin:0 0 8px">${e(ia.pay_info)}</p>` : ''}
-    ${wa ? `<a class="send" href="${e(wa)}" target="_blank" rel="noopener" style="display:inline-flex">Recargar saldo de IA</a>` : ''}
-    ${ia.recargas?.length ? `<details style="margin-top:10px"><summary class="note" style="cursor:pointer">Recargas</summary><table class="ptable"><tbody>${ia.recargas.map((x) => `<tr><td>${day(x.created_at)}</td><td>${e(x.method === 'regalo' ? 'Regalo de la prueba' : x.method || '')}</td><td class="r mono">${sol(x.amount)}</td></tr>`).join('')}</tbody></table></details>` : ''}
+// IA del alumno: conecta su propia cuenta de Anthropic (paga su IA allá; nunca usa el saldo de Jordan).
+// La misma tarjeta sale en el asistente de inicio, en Bot Suyon AI → IA Suyon y en Mi plan.
+export function iaConnectCard(ia, { titulo = '🔌 Conecta tu IA' } = {}) {
+  if (!ia) return '';
+  const usd = (n) => `US$${Number(n || 0).toFixed(2)}`;
+  if (ia.conectada) {
+    return `<div class="card iacard" data-ia-card><h3>🤖 Tu IA está conectada ✅</h3>
+      <p class="sub" style="margin:0 0 8px">Tu bot responde con Claude, de Anthropic, usando tu propia cuenta. Lo que gasta se descuenta de tu saldo en Anthropic, no de Control Total.</p>
+      <div class="iarow"><div><span class="note">Clave</span><b class="mono" style="font-size:14px">${e(ia.hint || '')}</b></div>
+        <div><span class="note">Gastado en 30 días (aprox.)</span><b>${usd(ia.usd_30)}</b><small class="note">${ia.respuestas_30} respuestas de la IA</small></div></div>
+      <p class="note" style="margin:10px 0 6px">Tu saldo real lo ves en <a href="https://console.anthropic.com/settings/billing" target="_blank" rel="noopener">console.anthropic.com → Billing</a>. Si se acaba, tu bot pasa los chats a tu asesora y te avisamos en Avisos.</p>
+      <details><summary class="note" style="cursor:pointer">Cambiar o quitar la clave</summary>
+        <form data-ia-form class="iaform" style="margin-top:8px"><input name="key" type="password" autocomplete="off" spellcheck="false" placeholder="Pega tu clave nueva (sk-ant-…)" class="mono"><button class="send" type="submit">Cambiar clave</button></form>
+        <button type="button" class="link" data-ia-off style="color:var(--bad);margin-top:6px">Desconectar mi IA</button>
+      </details>
+      <div class="err" data-ia-err hidden></div></div>`;
+  }
+  return `<div class="card iacard low" data-ia-card><h3>${e(titulo)}</h3>
+    <p class="sub" style="margin:0 0 10px">Para que tu bot responda solo y cierre ventas necesita la IA <b>Claude</b>, de <b>Anthropic</b>. La pagas con tu propia cuenta: tú recargas tu saldo allá y <b>solo se gasta cuando tu bot responde</b> a tus clientas. Control Total no te cobra nada por la IA.</p>
+    <ol class="iasteps">
+      <li><b>Crea tu cuenta</b> en <a href="https://console.anthropic.com" target="_blank" rel="noopener">console.anthropic.com</a> (con tu correo; es gratis).</li>
+      <li><b>Recarga tu saldo:</b> entra a <a href="https://console.anthropic.com/settings/billing" target="_blank" rel="noopener">Settings → Billing</a>, agrega tu tarjeta y compra <b>US$5</b> de crédito para empezar (Anthropic suma el 18 % de IGV: pagas US$5.90). Te recomendamos dejar apagada la recarga automática.</li>
+      <li><b>Crea tu clave:</b> entra a <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">Settings → API Keys</a>, toca <b>«Create Key»</b>, ponle de nombre «Control Total» y copia la clave (empieza con <span class="mono">sk-ant-</span>). Solo se ve una vez.</li>
+      <li><b>Pégala aquí</b> y toca «Conectar». Probamos que funcione y la guardamos cifrada: nadie más la ve.</li>
+    </ol>
+    <form data-ia-form class="iaform"><input name="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-api03-…" class="mono"><button class="send" type="submit">Conectar</button></form>
+    <div class="err" data-ia-err hidden></div>
+    <p class="note" style="margin:10px 0 0">💡 ¿Cuánto gasta? Cada respuesta de tu bot cuesta más o menos medio centavo de dólar: con US$5 tu bot responde unas 1,000 veces o más (depende de lo largo que sea tu prompt). Sin IA conectada, tu bot igual manda tus mensajes fijos (precios, fotos, seguimientos), pero cuando la clienta pregunta algo el chat pasa a tu asesora.</p>
   </div>`;
+}
+
+// Activa los botones de la tarjeta. onChange(ia) se llama cuando se conecta o desconecta.
+export function bindIaConnect(root, companyId, onChange) {
+  const card = root.querySelector('[data-ia-card]');
+  if (!card) return;
+  const err = card.querySelector('[data-ia-err]');
+  const show = (m) => {
+    err.textContent = m || '';
+    err.hidden = !m;
+  };
+  const f = card.querySelector('[data-ia-form]');
+  if (f) {
+    f.onsubmit = async (ev) => {
+      ev.preventDefault();
+      show('');
+      const key = f.key.value.trim();
+      if (!key) return show('Pega tu clave de Anthropic.');
+      const btn = f.querySelector('button');
+      btn.disabled = true;
+      btn.textContent = 'Probando…';
+      try {
+        const r = await H.api('PUT', `/companies/${companyId}/ia`, { key });
+        f.key.value = '';
+        H.toast('✅ Tu IA quedó conectada');
+        H.onIa?.(companyId, r.ia);
+        onChange?.(r.ia);
+      } catch (er) {
+        show(er.message);
+        btn.disabled = false;
+        btn.textContent = 'Conectar';
+      }
+    };
+  }
+  const off = card.querySelector('[data-ia-off]');
+  if (off) {
+    off.onclick = async () => {
+      if (!confirm('¿Desconectar tu IA? Tu bot dejará de responder preguntas y los chats pasarán a tu asesora.')) return;
+      try {
+        const r = await H.api('DELETE', `/companies/${companyId}/ia`);
+        H.onIa?.(companyId, r.ia);
+        onChange?.(r.ia);
+      } catch (er) {
+        show(er.message);
+      }
+    };
+  }
 }
 
 // Configuración → Mi plan (dueño)
@@ -75,11 +136,16 @@ export async function renderMiPlan(body, companyId) {
   body.innerHTML = `<div class="ph"><div><h2>Mi plan</h2><p>${stateText(p)}</p></div><span class="grow"></span>${pill(p.state)}</div>
     <div class="grid" style="gap:14px">
       <div class="card"><h3>Lo que pagas al mes</h3><p class="sub">Tienes ${p.usage.numbers} ${p.usage.numbers === 1 ? 'número' : 'números'} de WhatsApp y ${p.usage.users} ${p.usage.users === 1 ? 'trabajadora' : 'trabajadoras'} (sin contar al dueño).</p>${priceBox(p)}
-        <p class="note" style="margin:8px 0 0">Los mensajes que cobra Meta se pagan aparte, con tu tarjeta en tu cuenta de Meta. La IA se paga con tu saldo de IA.</p></div>
-      ${r.ia?.usa ? iaBox(r.ia) : ''}
+        <p class="note" style="margin:8px 0 0">Los mensajes que cobra Meta se pagan aparte, con tu tarjeta en tu cuenta de Meta.${r.ia ? ' La IA se paga aparte en tu cuenta de Anthropic.' : ''}</p></div>
+      <div id="mp-ia">${iaConnectCard(r.ia)}</div>
       ${p.state !== 'free' ? `<div class="card">${payBox(p)}</div>` : ''}
       ${r.pagos.length ? `<div class="card"><h3>Pagos</h3><table class="ptable"><thead><tr><th>Fecha</th><th>Meses</th><th>Medio</th><th class="r">Monto</th><th>Cubre hasta</th></tr></thead><tbody>${r.pagos.map((x) => `<tr><td>${day(x.created_at)}</td><td>${x.months}</td><td>${e(x.method || '')}</td><td class="r mono">${money(x.amount, x.currency)}</td><td>${day(x.paid_to)}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    </div>`;
+    </div>`;  const iaBox = body.querySelector('#mp-ia');
+  const redraw = (ia) => {
+    iaBox.innerHTML = iaConnectCard(ia);
+    bindIaConnect(iaBox, companyId, redraw);
+  };
+  bindIaConnect(iaBox, companyId, redraw);
 }
 
 // Pantalla cuando la prueba o el plan terminó

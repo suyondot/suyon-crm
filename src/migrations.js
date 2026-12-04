@@ -790,6 +790,15 @@ export const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS olva_agencies_search ON olva_agencies (search)`,
     ],
   },
+  {
+    id: 39,
+    name: 'clave propia de Anthropic por empresa (alumnos pagan su IA)',
+    sql: [
+      `ALTER TABLE companies ADD COLUMN ia_key_enc TEXT`,
+      `ALTER TABLE companies ADD COLUMN ia_key_hint TEXT`,
+      `ALTER TABLE companies ADD COLUMN ia_key_at INTEGER`,
+    ],
+  },
 ];
 
 let ready = null;

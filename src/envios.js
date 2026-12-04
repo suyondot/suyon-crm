@@ -1,7 +1,7 @@
 // Envíos a provincia (Shalom / Olva): registro desde formularios, cruce con la guía, «ya recogió», ajustes e importación
 import { now, fail, clip, localDay } from './util.js';
 import { addSpend } from './saldo.js';
-import { iaAllowed } from './billetera.js';
+import { iaAllowed, anthropicKeyFor } from './billetera.js';
 import { cfgOf, normPhone, priceFor, insertOrder, getOrder, addEvent, shape } from './orders.js';
 import { setOrderStatus } from './automations.js';
 import { strip } from './catalogo.js';
@@ -333,9 +333,9 @@ Olva: orden = el número tipo 02865940-26; codigo = ""; dni = ""; nombre = el no
 Si un dato no se lee, pon "". No inventes nada.`;
 
 export async function readGuides(env, store, files) {
-  const key = env.ANTHROPIC_API_KEY;
-  if (!key) fail(400, 'Falta la clave de la IA (secreto ANTHROPIC_API_KEY) para leer fotos. Mientras tanto, cruza con el código y el DNI.');
-  if (!(await iaAllowed(env, store.id)).ok) fail(400, 'Te quedaste sin saldo de IA para leer fotos. Recarga en Configuración → Mi plan, o cruza con el código y el DNI.');
+  if (!(await iaAllowed(env, store.id)).ok) fail(400, 'Para leer fotos conecta tu IA en Configuración → Bot Suyon AI → IA Suyon. Mientras tanto, cruza con el código y el DNI.');
+  const key = await anthropicKeyFor(env, store.id);
+  if (!key) fail(400, 'Falta la clave de la IA para leer fotos. Mientras tanto, cruza con el código y el DNI.');
   const imgs = [];
   for (const f of files.slice(0, 10)) {
     if (!/^image\/(jpeg|png|webp|gif)$/.test(f.type)) fail(400, 'Las fotos deben ser JPG, PNG o WebP.');

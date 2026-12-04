@@ -6,7 +6,7 @@ import { loadPlan, savePlan, billingOf, statusOf, addPayment, usageOf, priceOf, 
 import { loadLanding, setVideo, removeVideo, addTestimonio, removeTestimonio } from './landing-data.js';
 import { loadShalom, saveShalom, shalomGet, syncAgencies, findAgencies, agencyStats, track, baseOf, syncOlva, olvaStats } from './shalom.js';
 import { loadSaldo, setSaldo } from './saldo.js';
-import { loadWallet, saveWallet, addRecarga, walletOf } from './billetera.js';
+import { loadWallet, saveWallet, addRecarga, iaInfoOf, saveCompanyKey, removeCompanyKey } from './billetera.js';
 import { mailReady, sendCode } from './correo.js';
 import { loadAgenda, saveAgenda, freeSlots, bookDemo, dayLabel, timeLabel, gcalLink, DEMO_STATUS } from './agenda.js';
 
@@ -57,9 +57,7 @@ r.post('/registro', async (c) => {
   const co = await db.prepare("INSERT INTO companies (name, created_at, plan_status, trial_ends_at, owner_user_id, contact_phone, created_via) VALUES (?, ?, 'trial', ?, ?, ?, 'registro')")
     .bind(company, t, t + p.trial_days * DAY, userId, phone).run();
   await db.prepare("INSERT INTO memberships (user_id, company_id, role, all_stores, created_at) VALUES (?, ?, 'dueno', 1, ?)").bind(userId, co.meta.last_row_id, t).run();
-  // Saldo de IA de regalo para la prueba (lo fija Jordan en Panel → Billetera IA)
-  const w = await loadWallet(c.env);
-  if (w.regalo > 0) await addRecarga(c.env, co.meta.last_row_id, { amount: w.regalo, method: 'regalo', note: 'Saldo de regalo de la prueba' });
+  // La IA la paga cada alumno con su propia cuenta de Anthropic (la conecta en el asistente o en IA Suyon): sin saldo de regalo
   // Su primera tienda nace con lo que eligió: cómo vende y qué vende. Al entrar le sale el asistente.
   await insertStore(db, co.meta.last_row_id, {
     name: company,
@@ -82,7 +80,33 @@ r.get('/companies/:id/plan', async (c) => {
   const row = await c.env.DB.prepare('SELECT * FROM companies WHERE id = ?').bind(co.id).first();
   const { results: pagos } = await c.env.DB.prepare('SELECT amount, currency, months, method, paid_from, paid_to, created_at FROM payments WHERE company_id = ? ORDER BY id DESC LIMIT 12').bind(co.id).all();
   const p = await loadPlan(c.env);
-  return c.json({ plan: await billingOf(c.env, row), pagos, ia: { ...(await walletOf(c.env, co.id)), pay_info: p.pay_info || null, contact: p.contact || null } });
+  return c.json({ plan: await billingOf(c.env, row), pagos, ia: await iaInfoOf(c.env, co.id), contact: p.contact || null });
+});
+
+/* ---------- IA del alumno: su propia cuenta de Anthropic ---------- */
+r.get('/companies/:id/ia', async (c) => {
+  const co = await companyFor(c, c.req.param('id'), 'config', { allowBlocked: true });
+  return c.json({ ia: await iaInfoOf(c.env, co.id) });
+});
+
+r.put('/companies/:id/ia', async (c) => {
+  const co = await companyFor(c, c.req.param('id'), 'config', { allowBlocked: true });
+  const row = await c.env.DB.prepare('SELECT plan_status FROM companies WHERE id = ?').bind(co.id).first();
+  if (!row?.plan_status || row.plan_status === 'free') fail(400, 'Las tiendas de esta empresa ya usan la IA del sistema.');
+  const b = await c.req.json().catch(() => ({}));
+  try {
+    await saveCompanyKey(c.env, co.id, b.key);
+  } catch (e) {
+    fail(e.status || 400, e.message);
+  }
+  await c.env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE company_id = ?').bind(co.id).run();
+  return c.json({ ia: await iaInfoOf(c.env, co.id) });
+});
+
+r.delete('/companies/:id/ia', async (c) => {
+  const co = await companyFor(c, c.req.param('id'), 'config', { allowBlocked: true });
+  await removeCompanyKey(c.env, co.id);
+  return c.json({ ia: await iaInfoOf(c.env, co.id) });
 });
 
 /* ---------- Panel Suyon → Billetera IA ---------- */
