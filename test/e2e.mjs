@@ -2960,6 +2960,13 @@ try {
     assert.deepEqual(cpb.archivos, ver.from.assets.map((a) => a.key));
     assert.ok(cpb.despues.labels.some((l) => l.name === 'Talla M'));
     assert.equal((await call('POST', '/api/admin/copiar-bot', { from: st.id, to: st.id })).status, 400);
+    // con prompt propio, flujo adaptado, solo algunos archivos y prendido
+    const cp2 = await call('POST', '/api/admin/copiar-bot', { from: st.id, to: ns.store_id, run: true, ajustes: { ia_prompt: 'Vendes el Jumper Jean' }, keep: ['pay_yape'], graphs: [{ name: 'Ventas Jumper Jean' }], archivos: [], activar: true });
+    assert.equal(cp2.despues.ajustes.prompt_len, 'Vendes el Jumper Jean'.length);
+    assert.equal(cp2.despues.flows[0].name, 'Ventas Jumper Jean');
+    assert.equal(cp2.despues.flows[0].active, 1);
+    assert.equal(cp2.despues.ajustes.bot_on, 1);
+    assert.equal(cp2.archivos.length, 0);
     await call('DELETE', `/api/stores/${ns.store_id}`).catch(() => {});
   });
   await step('páginas para Meta', async () => {

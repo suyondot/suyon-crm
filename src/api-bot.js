@@ -595,21 +595,32 @@ r.post('/admin/copiar-bot', async (c) => {
   // 2) Ajustes de la IA (prompt, conocimiento, pagos, entregas); se respeta si el bot del destino estaba prendido
   const src = await db.prepare('SELECT * FROM bot_settings WHERE store_id = ?').bind(from).first();
   if (src) {
-    const cols = Object.keys(src).filter((k) => !['store_id', 'bot_on', 'audience', 'test_numbers'].includes(k));
+    // keep: columnas que se quedan como están en el destino (ej. sus datos de pago); ajustes: valores nuevos (prompt, conocimiento)
+    const keep = new Set(['store_id', 'bot_on', 'audience', 'test_numbers', ...(Array.isArray(b.keep) ? b.keep.map(String) : [])]);
+    const over = b.ajustes && typeof b.ajustes === 'object' ? b.ajustes : {};
+    const cols = Object.keys(src).filter((k) => !keep.has(k));
+    const val = (k) => (k === 'updated_at' ? t : k in over ? over[k] : src[k]);
     const has = await db.prepare('SELECT store_id FROM bot_settings WHERE store_id = ?').bind(to).first();
-    if (has) await db.prepare(`UPDATE bot_settings SET ${cols.map((k) => `${k} = ?`).join(', ')} WHERE store_id = ?`).bind(...cols.map((k) => (k === 'updated_at' ? t : src[k])), to).run();
-    else await db.prepare(`INSERT INTO bot_settings (store_id, ${cols.join(', ')}) VALUES (?, ${inList(cols.length)})`).bind(to, ...cols.map((k) => (k === 'updated_at' ? t : src[k]))).run();
+    if (has) await db.prepare(`UPDATE bot_settings SET ${cols.map((k) => `${k} = ?`).join(', ')} WHERE store_id = ?`).bind(...cols.map(val), to).run();
+    else await db.prepare(`INSERT INTO bot_settings (store_id, ${cols.join(', ')}) VALUES (?, ${inList(cols.length)})`).bind(to, ...cols.map(val)).run();
   }
   // 3) Flujos (apagados) y archivos (copia propia en R2)
   const { results: flows } = await db.prepare('SELECT name, graph FROM bot_flows WHERE store_id = ? ORDER BY id').bind(from).all();
   const nuevos = [];
-  for (const f of flows) {
-    const res = await db.prepare('INSERT INTO bot_flows (store_id, name, active, graph, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)').bind(to, f.name, f.graph, t, t).run();
+  // graphs: flujos ya adaptados (mismo orden que los de la fuente) con { name?, graph }
+  const graphs = Array.isArray(b.graphs) ? b.graphs : [];
+  for (const [i, f] of flows.entries()) {
+    const g = graphs[i] || {};
+    const graph = g.graph ? (typeof g.graph === 'string' ? g.graph : JSON.stringify(g.graph)) : f.graph;
+    const res = await db.prepare('INSERT INTO bot_flows (store_id, name, active, graph, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)').bind(to, String(g.name || f.name), graph, t, t).run();
+    f.name = String(g.name || f.name);
     nuevos.push({ id: res.meta.last_row_id, name: f.name });
   }
   const { results: assets } = await db.prepare('SELECT * FROM bot_assets WHERE store_id = ? ORDER BY key').bind(from).all();
   const copiados = [];
+  const soloArchivos = Array.isArray(b.archivos) ? new Set(b.archivos.map(String)) : null;
   for (const a of assets) {
+    if (soloArchivos && !soloArchivos.has(a.key)) continue;
     const obj = await c.env.MEDIA.get(a.r2_key);
     if (!obj) continue;
     const r2 = `s${to}/bot/${a.key}-${t}`;
@@ -621,8 +632,11 @@ r.post('/admin/copiar-bot', async (c) => {
   let rapidas = 0;
   if (b.rapidas) {
     const { results } = await db.prepare('SELECT * FROM quick_replies WHERE store_id = ? ORDER BY sort, id').bind(from).all();
+    const remp = Array.isArray(b.reemplazos) ? b.reemplazos.filter((x) => Array.isArray(x) && x.length === 2) : [];
     for (const x of results) {
-      const ins = await db.prepare('INSERT INTO quick_replies (store_id, atajo, texto, sort, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').bind(to, x.atajo, x.texto, x.sort, t, t).run();
+      let texto = x.texto || '';
+      for (const [a, z] of remp) texto = texto.split(String(a)).join(String(z));
+      const ins = await db.prepare('INSERT INTO quick_replies (store_id, atajo, texto, sort, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').bind(to, x.atajo, texto, x.sort, t, t).run();
       const id = ins.meta.last_row_id;
       const media = [];
       for (const m of JSON.parse(x.media || '[]')) {
@@ -642,6 +656,13 @@ r.post('/admin/copiar-bot', async (c) => {
   // 6) Etiquetas de talla que pone el bot
   const tallas = ['Talla XS', 'Talla S', 'Talla M', 'Talla L', 'Talla XL'];
   await db.batch(tallas.map((n, i) => db.prepare("INSERT INTO labels (store_id, name, color, auto, sort, created_at) VALUES (?, ?, '--t-grey', 1, ?, ?) ON CONFLICT (store_id, name) DO NOTHING").bind(to, n, 100 + i, t)));
+  // activar: prende el bot para todas y el primer flujo copiado
+  if (b.activar && nuevos.length) {
+    await db.batch([
+      db.prepare("UPDATE bot_settings SET bot_on = 1, audience = 'todas', updated_at = ? WHERE store_id = ?").bind(t, to),
+      db.prepare('UPDATE bot_flows SET active = 1 WHERE id = ?').bind(nuevos[0].id),
+    ]);
+  }
   return c.json({ ok: true, flujos: nuevos, archivos: copiados, rapidas, despues: await botResumen(c.env, to) });
 });
 
