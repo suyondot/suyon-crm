@@ -924,71 +924,42 @@ try {
     assert.equal(f.stats.talla.replied, 1);
     assert.ok(f.stats.reconocer.entered >= 1);
   });
-  await step('postventa: ya agendada y con el bot en pausa, la IA responde sus dudas y recuerda su pedido', async () => {
+  await step('ya agendada (Lima o provincia): el bot no responde nada, la atiende el equipo', async () => {
     const c = await chatOf('51911111111');
-    const esPv = (m) => m.sender === 'ia' && /95 cm|ya está separado|Ya le aviso a tu asesora/.test(m.body || '');
     assert.equal(c.bot_paused, 1);
     const ped = (await call('GET', `/api/chats/${c.id}/pedidos`)).pedidos[0];
     assert.ok(ped, 'la IA dejó el pedido');
-    // Todavía «Yape por validar»: no está agendado, la IA no se mete
-    await inbound('51911111111', 'wamid.POSV0', '¿Cuánto mide de largo?');
-    await wait(800);
-    await call('POST', '/__test/jobs?shift=' + 3 * 60e3);
-    assert.ok(!(await msgsOf(c.id)).some(esPv), 'sin agendar no responde');
-    // La asesora la agenda (✅ = Validado); «ok gracias» no despierta a la IA
+    const outBot = async () => (await msgsOf(c.id)).filter((m) => m.direction === 'out' && ['ia', 'bot'].includes(m.sender)).length;
+    // Provincia agendada (✅ = Validado)
     await call('PATCH', `/api/pedidos/${ped.id}`, { status: 'validado' });
     await call('POST', `/api/chats/${c.id}/messages`, { text: 'AGENDADO ✅ Sale hoy por Shalom' });
-    await inbound('51911111111', 'wamid.POSV1', 'ok gracias 🙏');
-    await wait(800);
-    await call('POST', '/__test/jobs?shift=' + 3 * 60e3);
-    assert.ok(!(await msgsOf(c.id)).some(esPv), '«ok gracias» no se responde');
-    // Provincia ya agendada: el bot NO responde nada (ni postventa), la atiende la asesora
-    const outBot = async () => (await msgsOf(c.id)).filter((m) => m.direction === 'out' && ['ia', 'bot'].includes(m.sender)).length;
-    const antes = await outBot();
-    await inbound('51911111111', 'wamid.POSV1b', '¿Ya enviaron mi pedido? ¿Y la boleta?');
+    let antes = await outBot();
+    await inbound('51911111111', 'wamid.POSV1', '¿Ya enviaron mi pedido? ¿Y la boleta?');
     await wait(800);
     await call('POST', '/__test/jobs?shift=' + 3 * 60e3);
     assert.equal(await outBot(), antes, 'provincia agendada: el bot no responde');
-    assert.ok(!(await msgsOf(c.id)).some(esPv), 'sin postventa en provincia');
     assert.equal((await chatOf('51911111111')).bot_paused, 1, 'el bot queda en pausa');
-    // Lima agendada: pregunta una medida y a los 2 min responde la IA con su pedido y cuándo llega
+    // Lima agendada: tampoco responde (antes respondía la postventa)
     await call('PATCH', `/api/pedidos/${ped.id}`, { modo: 'lima', distrito: 'Comas', direccion: 'Av. Lima 123' });
     await call('PATCH', `/api/pedidos/${ped.id}`, { status: 'confirmado' });
-    await inbound('51911111111', 'wamid.POSV2', 'Amiga y cuánto mide de largo?');
+    antes = await outBot();
+    await inbound('51911111111', 'wamid.POSV2', 'Amiga y cuánto mide de largo? A qué hora llega?');
     await wait(800);
     await call('POST', '/__test/jobs?shift=' + 3 * 60e3);
-    let pv = (await msgsOf(c.id)).filter(esPv);
-    assert.equal(pv.length, 2, 'responde la duda');
-    assert.match(pv[0].body, /95 cm/);
-    assert.match(globalThis.__pvSystem, /PEDIDO #\d+[\s\S]*ENTREGA \(calculado por el sistema\): Su pedido (llega|está agendado)/);
-    assert.equal((await chatOf('51911111111')).bot_paused, 1, 'el bot sigue en pausa');
-    // Si la asesora contesta antes de los 2 min, la IA no se mete
-    await inbound('51911111111', 'wamid.POSV3', '¿Y es de tela gruesa?');
-    await wait(800);
-    await call('POST', `/api/chats/${c.id}/messages`, { text: 'Es suplex, fresquita 😊' });
-    await call('POST', '/__test/jobs?shift=' + 3 * 60e3);
-    assert.equal((await msgsOf(c.id)).filter(esPv).length, 2, 'ya le respondió la asesora');
-    // Quiere cambiar algo: no cambia nada, avisa a la asesora
-    await inbound('51911111111', 'wamid.POSV4', 'Quiero cambiar la talla a M por favor');
+    assert.equal(await outBot(), antes, 'Lima agendada: el bot no responde');
+    // Aunque le den «Seguir» al bot, con el pedido agendado vuelve a quedarse callado
+    await call('POST', `/api/chats/${c.id}/bot`, { action: 'resume' });
+    antes = await outBot();
+    await inbound('51911111111', 'wamid.POSV3', '¿Me confirmas la hora?');
     await wait(800);
     await call('POST', '/__test/jobs?shift=' + 3 * 60e3);
-    pv = (await msgsOf(c.id)).filter(esPv);
-    assert.match(pv[pv.length - 1].body, /asesora/);
-    const av = await call('GET', `/api/stores/${store.id}/avisos`);
-    assert.ok(av.events.some((e) => /quiere cambiar algo/.test(e.title)), 'aviso a la asesora');
-    // Se puede apagar
-    await call('PATCH', `/api/stores/${store.id}/bot/settings`, { postventa_on: false });
-    await inbound('51911111111', 'wamid.POSV5', '¿A qué hora llega?');
-    await wait(800);
-    await call('POST', '/__test/jobs?shift=' + 3 * 60e3);
-    assert.equal((await msgsOf(c.id)).filter(esPv).length, pv.length, 'apagado no responde');
-    await call('PATCH', `/api/stores/${store.id}/bot/settings`, { postventa_on: true });
+    assert.equal(await outBot(), antes, 'con «Seguir» tampoco responde');
+    assert.equal((await chatOf('51911111111')).bot_paused, 1);
     await call('PATCH', `/api/pedidos/${ped.id}`, { modo: 'agencia' });
     await call('PATCH', `/api/pedidos/${ped.id}`, { status: 'por_pagar' }); // como estaba (lo revisa otra prueba)
     const { esTrivial } = await import('../src/bot.js');
     assert.equal(esTrivial('Ok muchas gracias 🙏'), true);
     assert.equal(esTrivial('ya, gracias, que medida es?'), false);
-    assert.equal(esTrivial('Por favor talla S'), false);
   });
   await step('seguimiento: si no responde sale el mensaje de 15 min; falta el audio y avisa', async () => {
     await call('PATCH', `/api/stores/${store.id}/bot/settings`, { test_numbers: '911111111, 911111112' });

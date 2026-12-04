@@ -122,6 +122,11 @@ export async function fechaRecordar(env, j) {
   }
   // Víspera: si el equipo le escribió hace poco, ya la están atendiendo
   if (reciente && ['ase', 'cel'].includes(last.sender)) return;
+  // Ya agendada: el bot no le escribe (lo coordina el equipo); solo se avisa al equipo
+  if (o && !['nuevo', 'por_pagar'].includes(o.status)) {
+    if (!sim) await notify(env, store.id, { kind: 'aviso', chatId: chat.id, title: `${chat.name || chat.profile_name || '+' + chat.wa_id}: entrega mañana ${diaCorto(fecha)}`, body: `Pedido #${o.number}. Confírmale la entrega tú (el bot ya no le escribe porque está agendada).` });
+    return;
+  }
   const horario = String(settings.entrega_horario || 'entre 2 y 8 p.m.').replace(/\.+$/, '');
   const text = o
     ? lima
