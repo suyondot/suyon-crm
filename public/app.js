@@ -2411,9 +2411,10 @@ function startSignup(st, coex) {
     config_id: es.config_id,
     response_type: 'code',
     override_default_response_type: true,
-    // Registro insertado v4: «extras» va casi vacío (las claves viejas de v2/v3 hacen que Meta salte los pasos);
-    // la coexistencia la detecta Meta sola si el número ya usa WhatsApp Business en el celular
-    extras: { setup: {} },
+    // Registro insertado v4: así lo pide el código que genera Meta para esta app (Administrador de registro insertado).
+    // Sin «version», Meta solo hacía «Continuar como…» y cerraba sin pedir portafolio ni número (4 dic 2026).
+    // La coexistencia la detecta Meta sola si el número ya usa WhatsApp Business en el celular
+    extras: { version: 'v4' },
   });
 }
 
