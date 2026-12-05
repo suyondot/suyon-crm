@@ -46,6 +46,13 @@ function stateText(p) {
 
 // IA del alumno: conecta su propia cuenta de Anthropic (paga su IA allá; nunca usa el saldo de Jordan).
 // La misma tarjeta sale en el asistente de inicio, en Bot Suyon AI → IA Suyon y en Mi plan.
+// Una clave para todas las tiendas de la empresa, pero el gasto se ve tienda por tienda
+function porTienda(list, usd) {
+  if (!list || !list.length) return '';
+  return `<div class="iatiendas"><span class="note">Gasto por tienda (30 días) · todas usan esta misma clave</span>
+    ${list.map((t) => `<div class="iatrow"><span>${e(t.name)}</span><b>${usd(t.usd_30)}</b><small class="note">${t.respuestas_30} resp.</small></div>`).join('')}</div>`;
+}
+
 export function iaConnectCard(ia, { titulo = '🔌 Conecta tu IA' } = {}) {
   if (!ia) return '';
   const usd = (n) => `US$${Number(n || 0).toFixed(2)}`;
@@ -54,6 +61,7 @@ export function iaConnectCard(ia, { titulo = '🔌 Conecta tu IA' } = {}) {
       <p class="sub" style="margin:0 0 8px">Tu bot responde con Claude, de Anthropic, usando tu propia cuenta. Lo que gasta se descuenta de tu saldo en Anthropic, no de Control Total.</p>
       <div class="iarow"><div><span class="note">Clave</span><b class="mono" style="font-size:14px">${e(ia.hint || '')}</b></div>
         <div><span class="note">Gastado en 30 días (aprox.)</span><b>${usd(ia.usd_30)}</b><small class="note">${ia.respuestas_30} respuestas de la IA</small></div></div>
+      ${porTienda(ia.tiendas, usd)}
       <p class="note" style="margin:10px 0 6px">Tu saldo real lo ves en <a href="https://console.anthropic.com/settings/billing" target="_blank" rel="noopener">console.anthropic.com → Billing</a>. Si se acaba, tu bot pasa los chats a tu asesora y te avisamos en Avisos.</p>
       <details><summary class="note" style="cursor:pointer">Cambiar o quitar la clave</summary>
         <form data-ia-form class="iaform" style="margin-top:8px"><input name="key" type="password" autocomplete="off" spellcheck="false" placeholder="Pega tu clave nueva (sk-ant-…)" class="mono"><button class="send" type="submit">Cambiar clave</button></form>

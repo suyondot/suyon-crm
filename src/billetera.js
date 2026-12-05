@@ -115,7 +115,19 @@ export async function iaInfoOf(env, companyId) {
   const u = await env.DB.prepare(
     `SELECT COALESCE(SUM(u.cost), 0) AS usd, COALESCE(SUM(u.calls), 0) AS calls FROM ia_usage u JOIN stores s ON s.id = u.store_id WHERE s.company_id = ? AND u.day >= ?`
   ).bind(co.id, since).first();
-  return { propia: true, company_id: co.id, conectada: !!co.ia_key_enc, hint: co.ia_key_hint || null, at: co.ia_key_at || null, usd_30: Math.round((Number(u?.usd) || 0) * 1.18 * 1000) / 1000, respuestas_30: Number(u?.calls) || 0 };
+  // Una sola clave para todas sus tiendas, pero el gasto se ve por cada tienda
+  const tiendas = await gastoPorTienda(env, 'WHERE s.company_id = ?', [co.id], since);
+  return { propia: true, company_id: co.id, conectada: !!co.ia_key_enc, hint: co.ia_key_hint || null, at: co.ia_key_at || null, usd_30: Math.round((Number(u?.usd) || 0) * 1.18 * 1000) / 1000, respuestas_30: Number(u?.calls) || 0, tiendas };
+}
+
+// Gasto de IA de los últimos 30 días por tienda (US$ con el 18 % de IGV que cobra Anthropic)
+export async function gastoPorTienda(env, where, binds, since) {
+  const { results } = await env.DB.prepare(
+    `SELECT s.id, s.name, s.company_id, b.ia_secret, COALESCE(SUM(u.cost), 0) AS usd, COALESCE(SUM(u.calls), 0) AS calls
+     FROM stores s LEFT JOIN ia_usage u ON u.store_id = s.id AND u.day >= ? LEFT JOIN bot_settings b ON b.store_id = s.id
+     ${where} GROUP BY s.id ORDER BY usd DESC, s.id`
+  ).bind(since, ...binds).all();
+  return results.map((r) => ({ id: r.id, name: r.name, company_id: r.company_id, ia_secret: r.ia_secret || null, usd_30: Math.round((Number(r.usd) || 0) * 1.18 * 1000) / 1000, respuestas_30: Number(r.calls) || 0 }));
 }
 
 export async function addRecarga(env, companyId, { amount, method, note, userId }) {

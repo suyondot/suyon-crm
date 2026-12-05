@@ -490,6 +490,12 @@ api.post('/companies/:id/stores', async (c) => {
   if (co.role !== 'dueno') {
     const u = await requireUser(c);
     await db.prepare('INSERT OR IGNORE INTO member_stores (user_id, store_id) VALUES (?, ?)').bind(u.id, storeId).run();
+    // Si su otra tienda usa su propia IA (su clave, no la del dueño), la tienda nueva usa la misma
+    const prev = await db.prepare(
+      `SELECT b.ia_secret, b.ia_model FROM member_stores ms JOIN stores s ON s.id = ms.store_id JOIN bot_settings b ON b.store_id = s.id
+       WHERE ms.user_id = ? AND s.company_id = ? AND s.id != ? AND b.ia_secret IS NOT NULL AND b.ia_secret NOT IN ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY') ORDER BY s.id LIMIT 1`
+    ).bind(u.id, co.id, storeId).first();
+    if (prev) await db.prepare('INSERT OR IGNORE INTO bot_settings (store_id, ia_secret, ia_model, updated_at) VALUES (?, ?, ?, ?)').bind(storeId, prev.ia_secret, prev.ia_model, Date.now()).run();
   }
   c.set('access', undefined);
   return c.json({ ...(await mePayload(c)), store_id: storeId });

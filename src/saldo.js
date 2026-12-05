@@ -2,7 +2,7 @@
 // Ni Anthropic ni OpenAI dan el saldo por API: el dueño escribe el saldo que ve en su consola
 // y desde ahí se resta lo que el sistema va gastando (mismo precio que cobra el proveedor, sin el 18 %).
 import { now, localDay } from './util.js';
-import { isOwnStore } from './billetera.js';
+import { isOwnStore, gastoPorTienda } from './billetera.js';
 
 const KEY = 'ia_saldo';
 export const PROVIDERS = { anthropic: 'Claude', openai: 'OpenAI' };
@@ -50,6 +50,13 @@ export async function loadSaldo(env) {
       dias: saldo != null && per30 > 0 ? Math.max(0, Math.floor(saldo / (per30 / 30))) : null,
       bajo: saldo != null && saldo < out.alerta,
     });
+  }
+  // Tus tiendas (empresas sin cobro): cuánto gastó cada una en 30 días y si usa tu clave o una propia
+  try {
+    const t = await gastoPorTienda(env, "JOIN companies co ON co.id = s.company_id WHERE co.plan_status IS NULL OR co.plan_status = 'free'", [], day30);
+    out.tiendas = t.map((x) => ({ ...x, propia: !!x.ia_secret && !['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'].includes(x.ia_secret) }));
+  } catch {
+    out.tiendas = [];
   }
   return out;
 }

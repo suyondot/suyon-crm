@@ -673,6 +673,8 @@ try {
     const coId = me.companies[0].id;
     assert.equal(me.roles.tienda, 'Dueño de tienda');
     assert.equal((await call('POST', `/api/companies/${coId}/invites`, { email: 'henry@test.pe', role: 'tienda', all_stores: true })).status, 400, 'sin «Todas las tiendas»');
+    const bot0 = (await call('GET', `/api/stores/${store.id}/bot`)).settings;
+    assert.equal((await call('PATCH', `/api/stores/${store.id}/bot/settings`, { ia_secret: 'ANTHROPIC_API_KEY_HENRY' })).status, 200);
     const r = await call('POST', `/api/companies/${coId}/invites`, { email: 'henry@test.pe', role: 'tienda', all_stores: true, store_ids: [store.id] });
     assert.equal(r.status, 200, JSON.stringify(r));
     cookie = '';
@@ -705,6 +707,7 @@ try {
     assert.deepEqual(nueva.stores.map((s) => s.id).sort(), [store.id, nueva.store_id].sort(), 've su tienda y la nueva');
     assert.equal(nueva.stores.find((s) => s.id === nueva.store_id).role, 'tienda');
     assert.equal((await call('GET', `/api/stores/${nueva.store_id}/chats`)).status, 200);
+    assert.equal((await call('GET', `/api/stores/${nueva.store_id}/bot`)).settings.ia_secret, 'ANTHROPIC_API_KEY_HENRY', 'la tienda nueva usa su misma IA, no la del dueño');
     // Su número lo conecta con su propio Facebook (Conectar con un clic), no el número que puso el dueño
     assert.equal((await call('GET', `/api/stores/${nueva.store_id}/whatsapp/signup`)).status, 200);
     assert.equal((await call('POST', `/api/stores/${store.id}/whatsapp/signup`, { code: 'x' })).status, 403, 'no reemplaza el número del dueño');
@@ -714,6 +717,7 @@ try {
     const ns = (await call('GET', '/api/me')).stores.find((s) => s.id === nueva.store_id);
     assert.ok(ns && !ns.phone_number_id, 'no conectó un número');
     assert.equal((await call('DELETE', `/api/stores/${nueva.store_id}`, { confirm: 'Tienda de Henry' })).status, 200);
+    await call('PATCH', `/api/stores/${store.id}/bot/settings`, { ia_secret: bot0.ia_secret || 'ANTHROPIC_API_KEY' });
     const team = await call('GET', `/api/companies/${coId}/team`);
     const henry = team.members.find((m) => m.email === 'henry@test.pe');
     assert.deepEqual(henry.store_ids, [store.id]);
@@ -2221,6 +2225,14 @@ try {
     assert.deepEqual(plan.plan.options.map((o) => o.monthly), [55, 51, 48, 44]);
     assert.equal(plan.plan.options[3].total, 528);
     assert.equal(plan.plan.options[3].saving, 204);
+    // Una clave de Anthropic para todas sus tiendas, gasto por tienda
+    const iaCo = (await as('GET', `/api/companies/${co.id}/ia`)).ia;
+    assert.equal(iaCo.conectada, true);
+    assert.equal(iaCo.tiendas.length, 3, 'las 3 tiendas de la alumna');
+    assert.ok(iaCo.tiendas.find((t) => t.id === s1.store_id).respuestas_30 > 0, 'el gasto queda en la tienda que respondió');
+    assert.ok(iaCo.tiendas.filter((t) => t.id !== s1.store_id).every((t) => t.respuestas_30 === 0));
+    const misTiendas = (await call('GET', '/api/admin/ia-saldo')).tiendas;
+    assert.ok(misTiendas.length && !misTiendas.some((t) => t.company_id === co.id), 'en tu saldo solo salen tus tiendas');
     assert.equal((await as('GET', '/api/admin/empresas')).status, 403, 'solo el administrador');
     // Panel Suyon
     let pn = await call('GET', '/api/admin/empresas');
