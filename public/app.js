@@ -13,6 +13,7 @@ import { initAsistente, renderAsistente, resetAsistente, rubroPicker } from './a
 import { initCarritos, renderCarritos, resetCarritos } from './carritos.js';
 import { initPagos, renderPagos, resetPagos } from './pagos.js';
 import { initPanel, renderMiPlan, renderPaywall, renderPanel } from './panel.js';
+import { initAlumnos, renderAlumnos } from './alumnos.js';
 import { initRespuestas, attachSlash, openPicker, openPlantilla, renderRapidasCfg, renderPlantillasCfg } from './respuestas.js';
 // Bolsita de compras (ícono genérico) para los chats que llegaron por un pedido de la web de Shopify
 const SHOP_ICON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M3 5h10l-.8 9H3.8L3 5zm2.5 0V4a2.5 2.5 0 0 1 5 0v1H9.3V4a1.3 1.3 0 0 0-2.6 0v1H5.5z"/></svg>';
@@ -2027,6 +2028,7 @@ function cfgTabs() {
   const co = currentCompany();
   const showPlan = co?.role === 'dueno' && co.plan && co.plan.state !== 'free';
   if (showPlan) tabs.push(['miplan', 'Mi plan']);
+  if (S.me.user.is_admin) tabs.push(['alumnos', 'Alumnos']);
   tabs.push(['cuenta', 'Mi cuenta']);
   if (co?.plan?.blocked) return tabs.filter(([k]) => k === 'miplan' || k === 'cuenta');
   return tabs;
@@ -2042,7 +2044,7 @@ function renderConfig() {
     <nav class="cfgnav" aria-label="Secciones">${tabs.map(([k, l]) => `<button data-cfg="${k}" aria-current="${S.cfgTab === k}">${l}</button>`).join('')}
       ${st && jefe() ? `<div class="cfgnote">Lo de General, Número, Perfil, Etiquetas, Bot y Equipo es de <b>${esc(st.name)}</b>${S.cfgTab === 'equipo' ? ` y su empresa` : ''}. Cambia de tienda arriba a la izquierda.</div>` : st && owner() ? `<div class="cfgnote">Todo lo de aquí es de <b>${esc(st.name)}</b>.</div>` : ''}</nav>
     <div id="cfgbody"></div></div></div>`;
-  ({ general: cfgGeneral, numero: cfgNumero, perfil: cfgPerfil, pedidoscfg: () => renderPedidosConfig($('#cfgbody')), etiquetas: cfgEtiquetas, rapidas: () => renderRapidasCfg($('#cfgbody')), plantillas: () => renderPlantillasCfg($('#cfgbody')), bot: () => renderBotTab($('#cfgbody')), equipo: cfgEquipo, empresa: cfgEmpresa, cuenta: cfgCuenta, miplan: () => renderMiPlan($('#cfgbody'), currentCompany().id) })[S.cfgTab]();
+  ({ general: cfgGeneral, numero: cfgNumero, perfil: cfgPerfil, pedidoscfg: () => renderPedidosConfig($('#cfgbody')), etiquetas: cfgEtiquetas, rapidas: () => renderRapidasCfg($('#cfgbody')), plantillas: () => renderPlantillasCfg($('#cfgbody')), bot: () => renderBotTab($('#cfgbody')), equipo: cfgEquipo, empresa: cfgEmpresa, cuenta: cfgCuenta, alumnos: () => renderAlumnos($('#cfgbody')), miplan: () => renderMiPlan($('#cfgbody'), currentCompany().id) })[S.cfgTab]();
 }
 
 function cfgGeneral() {
@@ -3079,6 +3081,12 @@ initClientes({
 initReportes({ api, esc, $, S, store, goChat, owner });
 initPedidos({ api, esc, toast, $, $$, S, store, owner, goChat, fmtPhone, listTime, canChats, kpiBar });
 initEnvios({ api, esc, toast, $, $$, S, store, owner, goChat, fmtPhone, canChats });
+initAlumnos({ api, esc, toast, norm: sinTildes, reloadMe: async () => {
+  try {
+    setMe(await api('GET', '/me'));
+    if (!store()) S.storeId = S.me.stores[0]?.id ?? null;
+  } catch {}
+} });
 initPanel({ api, esc, toast, onIa(companyId, ia) {
   // Conectó o quitó su IA: se actualiza la píldora de arriba sin recargar
   const co = S.me?.companies?.find((x) => x.id === companyId);

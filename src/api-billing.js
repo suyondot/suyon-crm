@@ -212,6 +212,18 @@ r.post('/admin/empresas/:id', async (c) => {
     case 'bloquear':
       await db.prepare("UPDATE companies SET plan_status = 'blocked' WHERE id = ?").bind(co.id).run();
       break;
+    // Botar = no puede entrar ni le responde el bot (sus datos se quedan); Volver a dejar entrar = como estaba antes
+    case 'botar':
+    case 'descartar':
+      await db.prepare(`UPDATE companies SET prev_status = CASE WHEN COALESCE(plan_status, 'free') = 'blocked' THEN prev_status ELSE COALESCE(plan_status, 'free') END,
+          plan_status = 'blocked', descartada = ? WHERE id = ?`).bind(b.action === 'descartar' ? 1 : co.descartada || 0, co.id).run();
+      break;
+    case 'readmitir':
+    case 'recuperar':
+      await db.prepare(`UPDATE companies SET plan_status = CASE WHEN plan_status = 'blocked' THEN COALESCE(prev_status, 'trial') ELSE plan_status END,
+          trial_ends_at = CASE WHEN plan_status = 'blocked' AND COALESCE(prev_status, 'trial') = 'trial' AND COALESCE(trial_ends_at, 0) < ? THEN ? ELSE trial_ends_at END,
+          prev_status = NULL, descartada = 0 WHERE id = ?`).bind(t, t + 3 * DAY, co.id).run();
+      break;
     case 'nota':
       await db.prepare('UPDATE companies SET plan_note = ? WHERE id = ?').bind(String(b.note || '').slice(0, 500) || null, co.id).run();
       break;
@@ -237,6 +249,74 @@ r.post('/admin/empresas/:id', async (c) => {
       fail(400, 'Acción desconocida.');
   }
   return c.json({ ok: true });
+});
+
+/* ---------- Alumnos (Configuración → Alumnos, solo administrador) ---------- */
+
+// Empresas de las que el administrador NO es miembro, con su correo, sus tiendas y su equipo
+r.get('/admin/alumnos', async (c) => {
+  const admin = await requireAdmin(c);
+  const db = c.env.DB;
+  const plan = await loadPlan(c.env);
+  const [cos, sts, mem, mias] = await Promise.all([
+    db.prepare(
+      `SELECT co.*, u.email AS owner_email, u.name AS owner_name FROM companies co
+       LEFT JOIN users u ON u.id = COALESCE(co.owner_user_id, (SELECT m.user_id FROM memberships m WHERE m.company_id = co.id AND m.role = 'dueno' ORDER BY m.created_at LIMIT 1))
+       WHERE co.id NOT IN (SELECT company_id FROM memberships WHERE user_id = ?) ORDER BY co.id DESC LIMIT 500`
+    ).bind(admin.id).all(),
+    db.prepare(
+      `SELECT s.id, s.company_id, s.name, s.phone_display, s.status, s.canal, s.rubro, s.last_webhook_at, s.created_at,
+         (SELECT COUNT(*) FROM chats ch WHERE ch.store_id = s.id AND ch.sim = 0 AND ch.created_at > ?) AS chats_7d
+       FROM stores s ORDER BY s.id`
+    ).bind(now() - 7 * DAY).all(),
+    db.prepare('SELECT m.company_id, m.role, u.email, u.name FROM memberships m JOIN users u ON u.id = m.user_id ORDER BY m.created_at').all(),
+    db.prepare('SELECT company_id FROM memberships WHERE user_id = ?').bind(admin.id).all(),
+  ]);
+  const byCo = (rows, id) => rows.filter((x) => x.company_id === id);
+  const tienda = (s) => ({ id: s.id, name: s.name, phone: s.phone_display || null, status: s.status, canal: s.canal, rubro: s.rubro, last: s.last_webhook_at || null, chats_7d: s.chats_7d, created_at: s.created_at });
+  const alumnos = cos.results.map((co) => {
+    const st = statusOf(co, plan);
+    const tiendas = byCo(sts.results, co.id).map(tienda);
+    return {
+      id: co.id, name: co.name, owner_email: co.owner_email, owner_name: co.owner_name, phone: co.contact_phone || null, created_at: co.created_at, created_via: co.created_via,
+      state: st.state, blocked: st.blocked, days_left: st.days_left, descartada: !!co.descartada, botado: co.plan_status === 'blocked', note: co.plan_note || null,
+      ia: !!co.ia_key_enc, last: Math.max(0, ...tiendas.map((t) => t.last || 0)) || null,
+      tiendas, equipo: byCo(mem.results, co.id).map((m) => ({ email: m.email, name: m.name, role: m.role })),
+    };
+  });
+  const propias = new Set(mias.results.map((x) => x.company_id));
+  const misTiendas = sts.results.filter((s) => propias.has(s.company_id)).map(tienda);
+  const empresas = (await db.prepare(
+    `SELECT co.id, co.name, u.email FROM companies co LEFT JOIN users u ON u.id = COALESCE(co.owner_user_id, (SELECT m.user_id FROM memberships m WHERE m.company_id = co.id AND m.role = 'dueno' ORDER BY m.created_at LIMIT 1)) ORDER BY co.id`
+  ).all()).results;
+  return c.json({ alumnos, mis_tiendas: misTiendas, empresas: empresas.map((x) => ({ id: x.id, name: x.name, email: x.email || null, mia: propias.has(x.id) })) });
+});
+
+// Pasar una tienda (con todos sus chats, pedidos, bot y número) a otra empresa. Sin `run` solo muestra qué pasará.
+r.post('/admin/tiendas/:id/mover', async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const b = await body(c);
+  const st = await db.prepare('SELECT id, name, company_id, phone_display FROM stores WHERE id = ?').bind(Number(c.req.param('id'))).first();
+  if (!st) fail(404, 'Esa tienda no existe.');
+  const to = await db.prepare(
+    `SELECT co.id, co.name, u.email FROM companies co LEFT JOIN users u ON u.id = COALESCE(co.owner_user_id, (SELECT m.user_id FROM memberships m WHERE m.company_id = co.id AND m.role = 'dueno' ORDER BY m.created_at LIMIT 1)) WHERE co.id = ?`
+  ).bind(Number(b.company_id)).first();
+  if (!to) fail(404, 'Esa empresa no existe.');
+  if (to.id === st.company_id) fail(400, 'La tienda ya es de esa empresa.');
+  const from = await db.prepare('SELECT id, name FROM companies WHERE id = ?').bind(st.company_id).first();
+  // Quienes la veían por ser del equipo de la otra empresa dejan de verla
+  const { results: pierden } = await db.prepare(
+    `SELECT u.email FROM member_stores ms JOIN users u ON u.id = ms.user_id
+     WHERE ms.store_id = ? AND ms.user_id NOT IN (SELECT user_id FROM memberships WHERE company_id = ?)`
+  ).bind(st.id, to.id).all();
+  const out = { tienda: { id: st.id, name: st.name, phone: st.phone_display }, de: from, a: to, pierden_acceso: pierden.map((x) => x.email) };
+  if (!b.run) return c.json({ ...out, run: false });
+  await db.batch([
+    db.prepare('UPDATE stores SET company_id = ?, rev = rev + 1 WHERE id = ?').bind(to.id, st.id),
+    db.prepare('DELETE FROM member_stores WHERE store_id = ? AND user_id NOT IN (SELECT user_id FROM memberships WHERE company_id = ?)').bind(st.id, to.id),
+  ]);
+  return c.json({ ...out, run: true, ok: true });
 });
 
 /* ---------- Agenda de demos (página pública + Panel) ---------- */

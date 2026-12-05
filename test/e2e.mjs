@@ -2240,6 +2240,33 @@ try {
     assert.equal(row.state, 'trial');
     assert.equal(row.owner_email, 'ana@alumna.pe');
     assert.equal(row.monthly, 55);
+    // Configuración → Alumnos: sus tiendas por correo, botar / volver a dejar entrar, descartar, pasar tiendas
+    let al = await call('GET', '/api/admin/alumnos');
+    let ana = al.alumnos.find((x) => x.id === co.id);
+    assert.equal(ana.owner_email, 'ana@alumna.pe');
+    assert.equal(ana.tiendas.length, 3);
+    assert.ok(!al.alumnos.some((x) => al.empresas.find((y) => y.id === x.id)?.mia), 'mis empresas no salen como alumnos');
+    assert.ok(al.mis_tiendas.length > 0);
+    assert.equal((await as('GET', '/api/admin/alumnos')).status, 403);
+    await call('POST', `/api/admin/empresas/${co.id}`, { action: 'botar' });
+    assert.equal((await as('GET', `/api/stores/${s1.store_id}/chats`)).status, 402, 'botado no entra');
+    await call('POST', `/api/admin/empresas/${co.id}`, { action: 'readmitir' });
+    assert.equal((await as('GET', `/api/stores/${s1.store_id}/chats`)).status, 200, 'vuelve a entrar');
+    await call('POST', `/api/admin/empresas/${co.id}`, { action: 'descartar' });
+    ana = (await call('GET', '/api/admin/alumnos')).alumnos.find((x) => x.id === co.id);
+    assert.ok(ana.descartada && ana.botado);
+    await call('POST', `/api/admin/empresas/${co.id}`, { action: 'recuperar' });
+    ana = (await call('GET', '/api/admin/alumnos')).alumnos.find((x) => x.id === co.id);
+    assert.ok(!ana.descartada && !ana.botado && ana.state === 'trial');
+    // Pasar una tienda de la alumna a otra empresa y devolverla
+    const otra = al.empresas.find((x) => x.mia);
+    const prev = await call('POST', `/api/admin/tiendas/${s1.store_id}/mover`, { company_id: otra.id });
+    assert.equal(prev.run, false);
+    assert.equal((await call('POST', `/api/admin/tiendas/${s1.store_id}/mover`, { company_id: otra.id, run: true })).ok, true);
+    assert.ok((await call('GET', '/api/admin/alumnos')).mis_tiendas.some((t) => t.id === s1.store_id));
+    assert.equal((await as('GET', `/api/stores/${s1.store_id}/chats`)).status, 404, 'la alumna ya no la ve');
+    assert.equal((await call('POST', `/api/admin/tiendas/${s1.store_id}/mover`, { company_id: co.id, run: true })).ok, true);
+    assert.equal((await as('GET', `/api/stores/${s1.store_id}/chats`)).status, 200);
     assert.equal(row.options.find((o) => o.months === 3).total, 153);
     assert.ok(pn.resumen.prueba >= 1);
     // pausar acceso → la alumna no entra a su tienda (402), pero ve su plan

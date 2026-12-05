@@ -814,6 +814,14 @@ export const MIGRATIONS = [
         WHERE store_id = 8 AND instr(ia_prompt, '## LIQUIDACIÓN (solo hoy viernes 4 dic') > 0`,
     ],
   },
+  {
+    id: 42,
+    name: 'Alumnos: botar / descartar empresas (se puede deshacer)',
+    sql: [
+      `ALTER TABLE companies ADD COLUMN descartada INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE companies ADD COLUMN prev_status TEXT`,
+    ],
+  },
 ];
 
 let ready = null;

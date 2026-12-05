@@ -1598,3 +1598,8 @@ body[data-rubro="simple"] .pit{grid-template-columns:minmax(0,1fr) 64px auto}
 .iaform{display:flex;gap:8px;flex-wrap:wrap}
 .iaform input{flex:1;min-width:220px;padding:10px 12px;border:1px solid var(--line,#ddd);border-radius:10px;font-size:14px;background:var(--surface);color:var(--fg)}
 .iapill.low{background:#fdecc8;color:#7a4b00;border-color:#e2b23c}
+.alcard .alhead{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-start}
+.alcard .alpills{display:flex;gap:6px;flex-wrap:wrap}
+.alcard.aldesc{opacity:.75}
+.altiendas{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.alt-row{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px;flex-wrap:wrap}
