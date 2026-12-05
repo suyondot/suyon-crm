@@ -58,6 +58,13 @@ function publicStore(s) {
       read_receipts: s.read_receipts, last_webhook_at: s.last_webhook_at, connect_error: s.connect_error, token_exp: s.token_enc ? s.token_exp || null : null,
       coex_sync: s.connected_via === 'coexistencia' ? parseCoex(s.coex_sync) : null,
     });
+  } else if (s.role === 'tienda') {
+    // El dueño de tienda conecta su número con su propio Facebook: ve el estado, sin identificadores
+    Object.assign(out, {
+      read_receipts: s.read_receipts, connect_error: s.connect_error, token_exp: s.token_enc ? s.token_exp || null : null,
+      coex_sync: s.connected_via === 'coexistencia' ? parseCoex(s.coex_sync) : null,
+      numero_propio: !!s.token_enc, tiene_numero: !!s.phone_number_id,
+    });
   }
   return out;
 }
@@ -535,7 +542,9 @@ api.delete('/stores/:id', async (c) => {
 
 // Prueba el token, guarda el nombre verificado y suscribe la app a la cuenta de WhatsApp
 api.post('/stores/:id/connect', async (c) => {
-  const st = await storeFor(c, c.req.param('id'), 'owner');
+  const st = await storeFor(c, c.req.param('id'), 'config');
+  // El dueño de tienda solo prueba números que conectó con su propio Facebook (no los que puso el dueño de la empresa)
+  if (st.role !== 'dueno' && !st.token_enc) fail(403, 'Este número lo conectó el dueño de la empresa.');
   if (!st.phone_number_id) fail(400, 'Falta el "Identificador del número de teléfono".');
   const db = c.env.DB;
   const steps = [];
@@ -608,12 +617,14 @@ api.post('/stores/:id/connect', async (c) => {
 
 // Conectar WhatsApp con un clic (Registro insertado de Meta)
 api.get('/stores/:id/whatsapp/signup', async (c) => {
-  await storeFor(c, c.req.param('id'), 'owner');
+  await storeFor(c, c.req.param('id'), 'config');
   return c.json(await signupInfo(c.env, new URL(c.req.url).origin));
 });
 
 api.post('/stores/:id/whatsapp/signup', async (c) => {
-  const st = await storeFor(c, c.req.param('id'), 'owner');
+  const st = await storeFor(c, c.req.param('id'), 'config');
+  // El dueño de tienda conecta números de SU portafolio; no reemplaza uno que conectó el dueño de la empresa a mano
+  if (st.role !== 'dueno' && st.phone_number_id && !st.token_enc) fail(403, 'Este número lo conectó el dueño de la empresa. Para usar otro número, crea una tienda nueva desde el selector de tiendas.');
   const b = await body(c);
   try {
     const r = await connectSignup(c.env, st, { code: b.code, phone_number_id: b.phone_number_id, waba_id: b.waba_id, coexistencia: !!b.coexistencia, page_url: clip(String(b.page_url || ''), 300), dialog_redirect: clip(String(b.dialog_redirect || ''), 1500), es_event: clip(String(b.es_event || ''), 200), origin: new URL(c.req.url).origin });
@@ -628,7 +639,7 @@ api.post('/stores/:id/whatsapp/signup', async (c) => {
 
 // Coexistencia: volver a pedir a Meta los contactos o el historial que fallaron (solo en las primeras 24 h)
 api.post('/stores/:id/whatsapp/coex-sync', async (c) => {
-  const st = await storeFor(c, c.req.param('id'), 'owner');
+  const st = await storeFor(c, c.req.param('id'), 'config');
   if (st.connected_via !== 'coexistencia' || !st.phone_number_id) fail(400, 'Este número no se conectó con la app WhatsApp Business del celular.');
   const r = await coexSync(c.env, st);
   if (r.expired) fail(400, 'Pasaron más de 24 horas desde que se conectó: Meta ya no deja traer los contactos ni el historial. Para hacerlo hay que desconectar y volver a conectar el número.');
@@ -655,7 +666,7 @@ const NOMBRE_ESTADO = {
 const CALIDAD = { GREEN: 'Alta', YELLOW: 'Media', RED: 'Baja', UNKNOWN: 'Sin datos' };
 
 api.get('/stores/:id/nombre', async (c) => {
-  const st = await storeFor(c, c.req.param('id'), 'owner');
+  const st = await storeFor(c, c.req.param('id'), 'config');
   if (!st.phone_number_id || st.status !== 'activo') return c.json({ ok: false, motivo: 'Primero conecta el número.' });
   const n = await nameInfo(c.env, st);
   const nuevoOk = ['APPROVED', 'AVAILABLE_WITHOUT_REVIEW'].includes(n.new_name_status);
@@ -677,7 +688,8 @@ api.get('/stores/:id/nombre', async (c) => {
 });
 
 api.post('/stores/:id/nombre/activar', async (c) => {
-  const st = await storeFor(c, c.req.param('id'), 'owner');
+  const st = await storeFor(c, c.req.param('id'), 'config');
+  if (st.role !== 'dueno' && !st.token_enc) fail(403, 'Este número lo conectó el dueño de la empresa.');
   if (!st.phone_number_id || st.status !== 'activo') fail(409, 'Primero conecta el número.');
   const pin = String((await body(c)).pin || '').replace(/\D/g, '');
   if (!/^\d{6}$/.test(pin)) fail(400, 'El PIN debe tener 6 números (el de verificación en dos pasos de este número).');

@@ -705,6 +705,11 @@ try {
     assert.deepEqual(nueva.stores.map((s) => s.id).sort(), [store.id, nueva.store_id].sort(), 've su tienda y la nueva');
     assert.equal(nueva.stores.find((s) => s.id === nueva.store_id).role, 'tienda');
     assert.equal((await call('GET', `/api/stores/${nueva.store_id}/chats`)).status, 200);
+    // Su número lo conecta con su propio Facebook (Conectar con un clic), no el número que puso el dueño
+    assert.equal((await call('GET', `/api/stores/${nueva.store_id}/whatsapp/signup`)).status, 200);
+    assert.equal((await call('POST', `/api/stores/${store.id}/whatsapp/signup`, { code: 'x' })).status, 403, 'no reemplaza el número del dueño');
+    assert.equal(nueva.stores.find((s) => s.id === store.id).numero_propio, false);
+    assert.equal(nueva.stores.find((s) => s.id === store.id).tiene_numero, true);
     cookie = ownerCookie;
     const ns = (await call('GET', '/api/me')).stores.find((s) => s.id === nueva.store_id);
     assert.ok(ns && !ns.phone_number_id, 'no conectó un número');

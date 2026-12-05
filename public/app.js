@@ -900,7 +900,7 @@ function visibleChats() {
 function storeBanner() {
   const st = store();
   if (st.status === 'activo') return '';
-  return `<div class="storebar"><span class="grow">${jefe() ? 'Este número todavía no está conectado a WhatsApp.' : 'El dueño todavía no conecta este número.'}</span>${jefe() ? '<button data-nav="config" data-tab="numero">Conectar</button>' : ''}</div>`;
+  return `<div class="storebar"><span class="grow">${owner() ? 'Este número todavía no está conectado a WhatsApp.' : 'El dueño todavía no conecta este número.'}</span>${owner() ? '<button data-nav="config" data-tab="numero">Conectar</button>' : ''}</div>`;
 }
 
 function renderListHead() {
@@ -1998,9 +1998,9 @@ function addStoreModal() {
     S.storeId = r.store_id;
     S.view = 'config';
     const jefeDe = cos.find((c) => String(c.id) === String(d.company))?.role === 'dueno';
-    S.cfgTab = jefeDe ? 'numero' : 'general';
+    S.cfgTab = 'numero';
     enterStore();
-    toast(!jefeDe ? 'Tienda creada ✅ Su número de WhatsApp lo conecta el dueño de la empresa.' : d.canal === 'shopify' ? 'Tienda creada. Pon los datos de su número y luego conecta Shopify.' : 'Tienda creada. Ahora pon los datos de su número.', 6000);
+    toast(!jefeDe ? 'Tienda creada ✅ Ahora conecta su número con «Conectar WhatsApp».' : d.canal === 'shopify' ? 'Tienda creada. Pon los datos de su número y luego conecta Shopify.' : 'Tienda creada. Ahora pon los datos de su número.', 6000);
   });
   $('#nname').focus();
 }
@@ -2019,8 +2019,8 @@ function cfgTabs() {
   const tabs = [];
   // La pestaña de pedidos cambia según cómo vende la tienda: por mensajes (Pedidos) o por su web (Shopify)
   if (jefe()) tabs.push(['general', 'General'], ['numero', 'Número de WhatsApp'], ['perfil', 'Perfil de WhatsApp'], ['pedidoscfg', store()?.canal === 'shopify' ? 'Shopify' : 'Pedidos'], ['etiquetas', 'Etiquetas'], ['rapidas', 'Respuestas rápidas'], ['plantillas', 'Plantillas de WhatsApp'], ['bot', 'Bot Suyon AI'], ['equipo', 'Equipo']);
-  // Dueño de tienda: solo lo de su tienda (sin número, equipo, empresas ni plan)
-  else if (owner()) tabs.push(['general', 'General'], ['perfil', 'Perfil de WhatsApp'], ['pedidoscfg', store()?.canal === 'shopify' ? 'Shopify' : 'Pedidos'], ['etiquetas', 'Etiquetas'], ['rapidas', 'Respuestas rápidas'], ['plantillas', 'Plantillas de WhatsApp'], ['bot', 'Bot Suyon AI']);
+  // Dueño de tienda: solo lo de su tienda (sin equipo, empresas ni plan); el número lo conecta con su propio Facebook
+  else if (owner()) tabs.push(['general', 'General'], ['numero', 'Número de WhatsApp'], ['perfil', 'Perfil de WhatsApp'], ['pedidoscfg', store()?.canal === 'shopify' ? 'Shopify' : 'Pedidos'], ['etiquetas', 'Etiquetas'], ['rapidas', 'Respuestas rápidas'], ['plantillas', 'Plantillas de WhatsApp'], ['bot', 'Bot Suyon AI']);
   else if (canChats()) tabs.push(['rapidas', 'Respuestas rápidas']);
   if (S.me.companies.some((c) => c.role === 'dueno')) tabs.push(['empresa', 'Empresas']);
   const co = currentCompany();
@@ -2460,19 +2460,22 @@ function cfgNumero() {
   const h = S.health;
   const yes = (v) => (v ? '<span class="y">✓</span>' : '<span class="n">✗</span>');
   const adm = !!S.me.user.is_admin; // los pasos técnicos (identificadores, PIN, webhook) solo los ve el administrador
+  const jf = jefe(); // el dueño de tienda conecta con su Facebook, pero no borra la tienda ni toca un número que puso el dueño
+  const ajeno = !jf && st.tiene_numero && !st.numero_propio;
+  const hayNum = jf ? !!st.phone_number_id : !!st.numero_propio;
   body.innerHTML = `
   <div class="ph"><div><h2>${esc(st.name)}</h2><p>Este número es la tienda: sus chats, etiquetas y equipo son solo suyos.</p></div><span class="grow"></span>${statusPill(st.status)}</div>
   <div class="grid">
-    <div class="card esconn" id="esconn"><h3>Conectar con un clic</h3><span class="spin"></span></div>
+    ${ajeno ? '<div class="card"><h3>Conectar con un clic</h3><p class="sub">Este número lo conectó el dueño de la empresa. Si quieres usar otro número tuyo, crea una tienda nueva con «+ Agregar nueva tienda» en el selector de tiendas.</p></div>' : '<div class="card esconn" id="esconn"><h3>Conectar con un clic</h3><span class="spin"></span></div>'}
     <div class="card"><h3>Conexión</h3>
       ${st.status === 'activo'
         ? `<p class="sub">Conectado como <b>${esc(st.verified_name || '—')}</b> · <span class="mono">${esc(st.phone_display || '')}</span></p>${tokenExpHTML(st)}`
         : adm ? `<p class="sub">Pon los identificadores de abajo, toca «Guardar» y luego «Conectar número». Si no sabes el de la cuenta, déjalo vacío: el CRM lo busca solo.</p>` : `<p class="sub">Todavía no hay un número conectado. Toca «Conectar WhatsApp» arriba.</p>${helpWA('Hola, necesito ayuda para conectar mi número de WhatsApp en Control Total')}`}
       ${st.connect_error ? `<div class="err" style="margin-bottom:12px">${esc(st.connect_error)}</div>` : ''}
       ${S.connSteps ? `<ul class="stlist" style="margin-bottom:12px">${S.connSteps.steps.map((x) => `<li><span class="${/^(Cuenta|El token|No se pudo)/.test(x) ? 'n' : /^Info/.test(x) ? 'y' : 'y'}">${/^(Cuenta|El token|No se pudo)/.test(x) ? '•' : /^Info/.test(x) ? 'ℹ' : '✓'}</span><span style="overflow-wrap:anywhere">${esc(x)}</span></li>`).join('')}${S.connSteps.ok ? '' : `<li><span class="n">✗</span><span>${esc(S.connSteps.error)}</span></li>`}</ul>` : ''}
-      ${adm || st.phone_number_id ? `<button class="send" data-act="connect" ${st.phone_number_id ? '' : 'disabled'}>${st.status === 'activo' ? 'Probar conexión otra vez' : 'Conectar número'}</button>` : ''}
+      ${(adm || hayNum) && !ajeno ? `<button class="send" data-act="connect" ${hayNum ? '' : 'disabled'}>${st.status === 'activo' ? 'Probar conexión otra vez' : 'Conectar número'}</button>` : ''}
     </div>
-    ${st.status === 'activo' ? '<div class="card" id="nomcard"><h3>Nombre visible y calidad</h3><span class="spin"></span></div>' : ''}
+    ${st.status === 'activo' && !ajeno ? '<div class="card" id="nomcard"><h3>Nombre visible y calidad</h3><span class="spin"></span></div>' : ''}
     ${adm ? `<div class="card"><h3>Activar número en la API</h3><p class="sub">Solo para un número recién agregado o pasado a una cuenta nueva: después de verificarlo con el código SMS en Meta, se activa aquí. El PIN de 6 números queda como «verificación en dos pasos». Anótalo.</p>
       <form id="rf" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
         <div class="field" style="flex:1;min-width:160px"><label for="r-pin">PIN nuevo (6 números)</label><input id="r-pin" name="pin" inputmode="numeric" maxlength="6" pattern="\\d{6}" required autocomplete="off" class="mono"></div>
@@ -2517,11 +2520,11 @@ function cfgNumero() {
         <div class="field"><label>Eliminación de datos</label><div class="copyrow"><code>${esc(h.privacy_url.replace('/privacidad', '/eliminar-datos'))}</code><button class="iconbtn" data-copy="${esc(h.privacy_url.replace('/privacidad', '/eliminar-datos'))}">${ICON.copy}</button></div></div>
         <div class="field"><label>Condiciones del servicio</label><div class="copyrow"><code>${esc(h.privacy_url.replace('/privacidad', '/terminos'))}</code><button class="iconbtn" data-copy="${esc(h.privacy_url.replace('/privacidad', '/terminos'))}">${ICON.copy}</button></div></div>
       </div></div>` : ''}` : ''}
-    <div class="card danger"><h3>Borrar tienda</h3><p class="sub">Borra sus chats, mensajes, archivos y etiquetas para siempre. No toca nada en Meta.</p>
-      <button class="btn-danger" data-act="delstore">Borrar ${esc(st.name)}</button></div>
+    ${jf ? `<div class="card danger"><h3>Borrar tienda</h3><p class="sub">Borra sus chats, mensajes, archivos y etiquetas para siempre. No toca nada en Meta.</p>
+      <button class="btn-danger" data-act="delstore">Borrar ${esc(st.name)}</button></div>` : ''}
   </div>`;
-  drawSignup(st);
-  if (st.status === 'activo') drawNombre(st);
+  if (!ajeno) drawSignup(st);
+  if (st.status === 'activo' && !ajeno) drawNombre(st);
   let color = st.color;
   $('#ssw').onclick = (e) => {
     const b = e.target.closest('[data-swatch]');
@@ -2540,7 +2543,7 @@ function cfgNumero() {
     $('#rf').reset();
     toast('Número activado. Ahora toca «Conectar número».', 5000);
   });
-  if (!h) loadHealth();
+  if (!h && jf) loadHealth();
 }
 
 async function loadHealth() {
