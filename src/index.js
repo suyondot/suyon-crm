@@ -15,6 +15,7 @@ import { trackDue } from './rastreo.js';
 import { handleShopify } from './shopify.js';
 import { handlePagoIn } from './api-pagos.js';
 import { tokenReminders } from './signup.js';
+import { autoCapiAll } from './capi.js';
 import { notify } from './bot.js';
 
 const app = new Hono();
@@ -149,5 +150,6 @@ export default {
     ]);
     await tokenReminders(env, notify).catch((e) => console.error('token', e));
     await cleanJobs(env).catch((e) => console.error('jobs', e));
+    await autoCapiAll(env).catch((e) => console.error('capi', e));
   },
 };

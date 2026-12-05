@@ -1,4 +1,5 @@
 // API de la app web
+import { autoCapi, capiStep } from './capi.js';
 import { Hono } from 'hono';
 import {
   now, fail, randomToken, sha256hex, hashPassword, safeEqual, cleanEmail, validEmail, clip,
@@ -612,6 +613,8 @@ api.post('/stores/:id/connect', async (c) => {
     steps.push('La app SUYON CRM quedó suscrita a la cuenta de WhatsApp');
     await db.prepare("UPDATE stores SET status = 'activo', connect_error = NULL, verified_name = ?, phone_display = COALESCE(?, phone_display), rev = rev + 1 WHERE id = ?")
       .bind(info.verified_name || null, info.display_phone_number || null, st.id).run();
+    const cs = capiStep(await autoCapi(c.env, st.id, { force: true }).catch((e) => ({ error: e.message })));
+    if (cs) steps.push(cs);
     c.set('access', undefined);
     return c.json({ ok: true, steps, ...(await mePayload(c)) });
   } catch (e) {

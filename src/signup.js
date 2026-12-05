@@ -1,6 +1,7 @@
 // Conectar WhatsApp con un clic (Registro insertado de Meta).
 // El navegador abre la ventana de Meta; aquí se cambia el código por el token de la tienda,
 // se suscribe la app a su cuenta de WhatsApp y se activa el número.
+import { autoCapi, capiStep } from './capi.js';
 import { now, clip, HttpError } from './util.js';
 import { sealText } from './secret.js';
 import { graphCall } from './whatsapp.js';
@@ -112,7 +113,7 @@ export async function connectSignup(env, store, { code, phone_number_id, waba_id
   if (other) throw new HttpError(409, `Ese número ya está en la tienda «${other.name}».`);
   const sealed = await sealText(env, token);
   const via = coexistencia ? 'coexistencia' : 'embedded';
-  await env.DB.prepare("UPDATE stores SET phone_number_id = ?, waba_id = ?, token_enc = ?, token_exp = ?, connected_via = ?, coex_sync = NULL, status = 'pendiente', connect_error = NULL, rev = rev + 1 WHERE id = ?")
+  await env.DB.prepare("UPDATE stores SET capi_dataset = CASE WHEN waba_id = ?2 THEN capi_dataset ELSE NULL END, phone_number_id = ?1, waba_id = ?2, token_enc = ?3, token_exp = ?4, connected_via = ?5, coex_sync = NULL, status = 'pendiente', connect_error = NULL, rev = rev + 1 WHERE id = ?6")
     .bind(phone, waba, sealed, tokenExp, via, store.id).run();
   const st = { ...store, phone_number_id: phone, waba_id: waba };
   await graphCall(tenv, { ...st, ...tst }, `${waba}/subscribed_apps`, { method: 'POST' });
@@ -140,6 +141,8 @@ export async function connectSignup(env, store, { code, phone_number_id, waba_id
   await env.DB.prepare("UPDATE stores SET status = 'activo', connect_error = NULL, verified_name = ?, phone_display = COALESCE(?, phone_display), rev = rev + 1 WHERE id = ?")
     .bind(info.verified_name || null, info.display_phone_number || null, store.id).run();
   steps.push(`Conectado como ${info.verified_name || 'tu negocio'} · ${info.display_phone_number || phone}`);
+  const cs = capiStep(await autoCapi(env, store.id, { force: true }).catch((e) => ({ error: e.message })));
+  if (cs) steps.push(cs);
   if (tokenExp) steps.push(`Info: el permiso de Meta vence el ${new Date(tokenExp).toLocaleDateString('es-PE', { timeZone: store.timezone || 'America/Lima', day: 'numeric', month: 'long', year: 'numeric' })}. Antes de esa fecha te avisamos para volver a tocar «Conectar WhatsApp» (mismo número, 1 minuto).`);
   return { steps, at: now(), via, phone: clip(info.display_phone_number || phone, 40) };
 }

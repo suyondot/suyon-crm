@@ -357,7 +357,7 @@ function capiInfo(st) {
   try {
     last = st.capi_last ? JSON.parse(st.capi_last) : null;
   } catch {}
-  return { on: !!st.capi_on, dataset: st.capi_dataset || null, last, conectado: !!st.waba_id && st.status === 'activo' };
+  return { on: !!st.capi_on, dataset: st.capi_dataset || null, last, conectado: !!st.waba_id && st.status === 'activo', propio: !!st.token_enc };
 }
 
 r.patch('/stores/:id/capi', async (c) => {
@@ -373,7 +373,7 @@ r.patch('/stores/:id/capi', async (c) => {
       error = e.message;
     }
   }
-  await c.env.DB.prepare('UPDATE stores SET capi_on = ?, capi_last = COALESCE(?, capi_last), rev = rev + 1 WHERE id = ?')
+  await c.env.DB.prepare('UPDATE stores SET capi_on = ?, capi_auto = 2, capi_last = COALESCE(?, capi_last), rev = rev + 1 WHERE id = ?')
     .bind(on && !error ? 1 : 0, error ? JSON.stringify({ at: now(), ok: false, msg: clip(error, 300) }) : null, st.id).run();
   let fresh = await c.env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(st.id).first();
   // Recién prendida: manda también los pedidos de los últimos días que no se avisaron

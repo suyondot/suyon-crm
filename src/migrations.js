@@ -821,6 +821,13 @@ export const MIGRATIONS = [
       `ALTER TABLE companies ADD COLUMN descartada INTEGER NOT NULL DEFAULT 0`,
       `ALTER TABLE companies ADD COLUMN prev_status TEXT`,
     ],
+  },  {
+    id: 43,
+    name: 'Compra a Meta se prende sola al conectar el número (capi_auto)',
+    sql: [
+      `ALTER TABLE stores ADD COLUMN capi_auto INTEGER NOT NULL DEFAULT 0`,
+      `UPDATE stores SET capi_auto = 2 WHERE capi_on = 1`,
+    ],
   },
 ];
 

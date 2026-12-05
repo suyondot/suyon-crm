@@ -19,6 +19,39 @@ export async function ensureDataset(env, store) {
   return id;
 }
 
+// Se prende sola al conectar el número (un solo botón: «Conectar WhatsApp»).
+// capi_auto: 0 = nunca se intentó · 1 = la prendió el sistema (o lo intentó) · 2 = la tocó la persona (se respeta).
+export async function autoCapi(env, storeId, { force = false } = {}) {
+  const store = await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(storeId).first();
+  if (!store || store.capi_on || store.capi_auto === 2 || (store.capi_auto && !force)) return { skipped: true, on: !!store?.capi_on };
+  if (!store.waba_id || store.status !== 'activo') return { skipped: true, on: false };
+  try {
+    await ensureDataset(env, store);
+    await env.DB.prepare('UPDATE stores SET capi_on = 1, capi_auto = 1, capi_last = ?, rev = rev + 1 WHERE id = ?')
+      .bind(lastJson(true, 'Se prendió sola al conectar el número'), store.id).run();
+    await backfillPurchases(env, { ...store, capi_on: 1 }).catch(() => null);
+    return { ok: true, on: true };
+  } catch (e) {
+    await env.DB.prepare('UPDATE stores SET capi_auto = 1, capi_last = ? WHERE id = ?').bind(lastJson(false, e.message), store.id).run();
+    return { ok: false, on: false, error: e.message };
+  }
+}
+
+// Paso que se muestra al conectar
+export function capiStep(r) {
+  if (r?.ok || r?.on) return 'Compra a Meta (anuncios): prendida ✅ — cada venta que llegó por un anuncio se avisa sola a Meta';
+  if (r?.error) return `Compra a Meta (anuncios): no se pudo prender sola (${r.error}). Revísala en Configuración → Pedidos.`;
+  return null;
+}
+
+// Cron diario: tiendas ya conectadas que nunca la tuvieron prendida
+export async function autoCapiAll(env) {
+  const { results } = await env.DB.prepare(
+    "SELECT id FROM stores WHERE capi_on = 0 AND capi_auto = 0 AND status = 'activo' AND waba_id IS NOT NULL LIMIT 50"
+  ).all();
+  for (const r of results) await autoCapi(env, r.id).catch((e) => console.error('autoCapi', e));
+}
+
 export async function sendPurchase(env, storeIn, order) {
   try {
     const store = await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(storeIn.id).first();

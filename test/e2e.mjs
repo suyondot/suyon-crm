@@ -171,6 +171,7 @@ const meta = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '880000000001/register') return json(200, { success: /^\d{6}$/.test(body?.pin || '') });
     if (req.method === 'POST' && p === '880000000001/smb_app_data') return json(200, { messaging_product: 'whatsapp', request_id: 'REQ-' + body?.sync_type });
     if (req.method === 'GET' && p === '880000000001') return json(200, { display_phone_number: '+51 955 000 001', verified_name: 'Tienda Alumna', quality_rating: 'GREEN', id: '880000000001' });
+    if (req.method === 'POST' && p === '770000000001/dataset') return json(200, { id: 'DS880' });
     if (req.method === 'GET' && p === 'debug_token') return json(200, { data: { app_id: 'APP123', expires_at: Math.floor(Date.now() / 1000) + 60 * 86400 } });
     return json(404, { error: { code: 100, message: 'Unknown path ' + p } });
   }
@@ -2015,6 +2016,13 @@ try {
     assert.equal(st.verified_name, 'Tienda Alumna');
     assert.ok(st.token_exp > Date.now() + 59 * 864e5, 'guarda cuándo vence el permiso de Meta (60 días)');
     assert.ok(r.steps.some((x) => /vence el/.test(x)));
+    assert.ok(r.steps.some((x) => /Compra a Meta \(anuncios\): prendida/.test(x)), 'la Compra a Meta se prende sola al conectar');
+    const cfgA = await call('GET', `/api/stores/${sid}/pedidos-config`);
+    assert.equal(cfgA.capi.on, true);
+    assert.equal(cfgA.capi.dataset, 'DS880');
+    await call('PATCH', `/api/stores/${sid}/capi`, { on: false });
+    await call('POST', `/api/stores/${sid}/connect`);
+    assert.equal((await call('GET', `/api/stores/${sid}/pedidos-config`)).capi.on, false, 'si la apagó a mano, al volver a conectar no se prende');
     const { tokenReminders } = await import('../src/signup.js');
     assert.equal(typeof tokenReminders, 'function');
     const reg = calls.filter((x) => x.path === '880000000001/register').pop();

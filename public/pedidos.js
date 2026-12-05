@@ -537,11 +537,12 @@ function drawConfig(body) {
       <div class="err" hidden></div><div><button class="send" type="submit">Guardar mensaje al agendar</button></div></form>`;
   const cp = CFG.capi || {};
   const capi = `<div class="card"><h3>Compra a Meta (anuncios)</h3>
-      <p class="sub">Cuando se crea un pedido de una clienta que llegó por un anuncio de clic a WhatsApp, se avisa a Meta la <b>Compra</b> con el valor del pedido. Así en el Administrador de anuncios ves cuántas ventas y cuánto costó cada una, y Meta optimiza para traer compradoras.</p>
+      <p class="sub">Cuando se crea un pedido de una clienta que llegó por un anuncio de clic a WhatsApp, se avisa a Meta la <b>Compra</b> con el valor del pedido. Así en el Administrador de anuncios ves cuántas ventas y cuánto costó cada una, y Meta optimiza para traer compradoras. <b>Se prende sola al conectar el número.</b></p>
       <label class="bswitch"><input type="checkbox" data-capi ${cp.on ? 'checked' : ''} ${cp.conectado ? '' : 'disabled'}><span>Avisar las compras a Meta</span></label>
       ${!cp.conectado ? '<div class="warnbox" style="margin-top:10px">Primero conecta el número de WhatsApp de esta tienda.</div>' : ''}
       ${cp.last ? `<div class="${cp.last.ok ? 'okbox' : 'warnbox'}" style="margin-top:10px">${cp.last.ok ? `✓ Última compra avisada: ${e(cp.last.msg)} · ${e(H.listTime(cp.last.at))}` : `<b>No funcionó:</b> ${e(cp.last.msg)}`}</div>` : ''}
-      ${cp.last && !cp.last.ok ? `<ol class="steps"><li>En Meta → Configuración del negocio → Usuarios del sistema → <b>suyon-crm</b> → Generar token nuevo.</li><li>Marca también el permiso <b class="mono">whatsapp_business_manage_events</b> (además de los que ya tiene).</li><li>Pon ese token nuevo en Cloudflare en el mismo secreto del número y vuelve a encender aquí.</li></ol>` : ''}
+      ${cp.last && !cp.last.ok && cp.propio ? `<ol class="steps"><li>Ve a Configuración → <b>Número de WhatsApp</b> y toca <b>Conectar WhatsApp</b> con el mismo número.</li><li>En la ventana de Meta acepta todos los permisos.</li><li>Vuelve aquí y enciende «Avisar las compras a Meta».</li></ol>` : ''}
+      ${cp.last && !cp.last.ok && !cp.propio ? `<ol class="steps"><li>En Meta → Configuración del negocio → Usuarios del sistema → <b>suyon-crm</b> → Generar token nuevo.</li><li>Marca también el permiso <b class="mono">whatsapp_business_manage_events</b> (además de los que ya tiene).</li><li>Pon ese token nuevo en Cloudflare en el mismo secreto del número y vuelve a encender aquí.</li></ol>` : ''}
       <p class="note" style="margin:8px 0 0">Solo se avisa una vez por pedido. Los pedidos de clientas que escribieron directo (sin anuncio) no se mandan.</p></div>`;
   const cv = CFG.conv || { cfg: {} };
   const conv = `<form class="card" id="convf"><h3>Compra confirmada a Meta y TikTok</h3>
