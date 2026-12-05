@@ -804,6 +804,16 @@ export const MIGRATIONS = [
     name: 'lista propia de archivos del bot por tienda',
     sql: [`ALTER TABLE stores ADD COLUMN archivos TEXT`],
   },
+  {
+    id: 41,
+    name: 'Orión Vestido (tienda 8): fin de la liquidación del viernes 4 dic, todas vuelven a 79/119/149/189',
+    sql: [
+      `UPDATE stores SET order_cfg = json_set(order_cfg, '$.precios_tramos', json('[]')), rev = rev + 1
+        WHERE id = 8 AND order_cfg IS NOT NULL AND json_valid(order_cfg)`,
+      `UPDATE bot_settings SET ia_prompt = rtrim(substr(ia_prompt, 1, instr(ia_prompt, '## LIQUIDACIÓN (solo hoy viernes 4 dic') - 1), char(10) || char(13) || ' ')
+        WHERE store_id = 8 AND instr(ia_prompt, '## LIQUIDACIÓN (solo hoy viernes 4 dic') > 0`,
+    ],
+  },
 ];
 
 let ready = null;
