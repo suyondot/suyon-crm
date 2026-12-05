@@ -1,6 +1,6 @@
 // Bot Suyon AI: corre los flujos (bloques), los seguimientos y la IA Suyon.
 // Todo es por tienda. Se activa desde el webhook (mensaje entrante) y desde el cron de cada minuto.
-import { now, clip, windowOpen, DEFAULT_TZ, localParts, tzOffset, localDay, HttpError } from './util.js';
+import { now, clip, windowOpen, DEFAULT_TZ, localParts, tzOffset, localDay, HttpError, titulo } from './util.js';
 import { sendText, uploadMedia, sendMediaById, kindForMime, sendButtons, sendList } from './whatsapp.js';
 import { PROMPT_PANTALON, KNOWLEDGE_PANTALON, PROMPT_GENERICO } from './bot-template.js';
 import { iaAllowed, anthropicKeyFor } from './billetera.js';
@@ -1327,6 +1327,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   system += `\n\n## CÓMO RESPONDER (reglas del sistema)
 - Si la clienta te hizo una pregunta, respóndela PRIMERO (en tu primer mensaje) y recién después pide lo que falta. Nunca la ignores ni empieces con «Disculpa» o «Perdón».
 - No repitas un mensaje que ya le mandaste igual (por ejemplo, el pedido de datos o el adelanto): si falta algo, pídelo en una línea corta.
+- En el formulario y en "datos" escribe nombres, ciudades, distritos, direcciones y la sede con mayúscula inicial y lo demás en minúscula (María López, Cusco, Urubamba, Shalom Av. La Cultura), nunca TODO EN MAYÚSCULAS aunque ella lo escriba así.
 - Si pregunta si es contra entrega, contéstale claro según tu guía y su destino (Lima o provincia) antes de seguir; si aún no sabes su destino, explica las dos formas en 2 líneas.
 - Lee TODOS los mensajes de la clienta desde tu última respuesta${nuevos.length > 1 ? ` (esta vez son ${nuevos.length}: ${nuevos.map((t) => `«${clip(t, 80)}»`).join(', ')})` : ''} y respóndelos juntos, en orden, sin dejar ninguno.
 - Los precios ya se los mandó el bot al inicio. Si pregunta el precio, contesta en 1 o 2 líneas (la promo o el precio de la cantidad que quiere) y sigue con el paso que toca. No repitas la tabla completa.
@@ -1406,9 +1407,9 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
     if (near && !datosOk()) {
       system += `\n\n## AGENCIA ${COURIER[near.courier || 'shalom'].toUpperCase()}: TODAVÍA NO\nLa clienta va por agencia (${near.lugar}). Primero pide sus datos (nombre y apellido, DNI y celular) en un solo mensaje. NO le preguntes la agencia ni la sede todavía: apenas dé sus datos, el sistema le manda la lista de agencias para tocar.`;
     } else if (near?.kind === 'agencias') {
-      system += `\n\n## AGENCIAS ${COURIER[near.courier || 'shalom'].toUpperCase()} EN ${near.lugar} (lista real del sistema${near.total > near.agencias.length ? `, las ${near.agencias.length} primeras de ${near.total}` : ''})\n${near.agencias.map((a, i) => `${i + 1}. ${a.name} — ${a.address || ''}${a.horario ? ` · ${a.horario}` : ''}`).join('\n')}\nSi la clienta envía por agencia, ofrece SOLO estas, no inventes otras. Ya dio sus datos: ahora pregúntale en qué agencia recoge (el sistema le manda la lista para tocar justo después de tu mensaje: no la copies entera). NO envíes todavía el formulario ni los datos de pago: eso va cuando elija su agencia. Cuando elija, pon en "datos" sede_shalom con el nombre exacto.`;
+      system += `\n\n## AGENCIAS ${COURIER[near.courier || 'shalom'].toUpperCase()} EN ${near.lugar} (lista real del sistema${near.total > near.agencias.length ? `, las ${near.agencias.length} primeras de ${near.total}` : ''})\n${near.agencias.map((a, i) => `${i + 1}. ${titulo(a.name)} — ${titulo(a.address || '')}${a.horario ? ` · ${a.horario}` : ''}`).join('\n')}\nSi la clienta envía por agencia, ofrece SOLO estas, no inventes otras. Ya dio sus datos: ahora pregúntale en qué agencia recoge (el sistema le manda la lista para tocar justo después de tu mensaje: no la copies entera). NO envíes todavía el formulario ni los datos de pago: eso va cuando elija su agencia. Cuando elija, pon en "datos" sede_shalom con el nombre exacto.`;
     } else if (near?.kind === 'zonas') {
-      system += `\n\n## AGENCIAS ${COURIER[near.courier || 'shalom'].toUpperCase()} EN ${near.lugar}\nHay ${near.total} agencias ${COURIER[near.courier || 'shalom']} en ${near.lugar}: son demasiadas para ofrecerlas todas. Ya dio sus datos: ahora pregúntale en qué ${near.nivel} o ciudad está (por ejemplo: ${near.zonas.slice(0, 4).map((z) => z.name).join(', ')}). El sistema le manda la lista para tocar después de tu mensaje. No ofrezcas ninguna agencia todavía ni inventes direcciones.`;
+      system += `\n\n## AGENCIAS ${COURIER[near.courier || 'shalom'].toUpperCase()} EN ${near.lugar}\nHay ${near.total} agencias ${COURIER[near.courier || 'shalom']} en ${near.lugar}: son demasiadas para ofrecerlas todas. Ya dio sus datos: ahora pregúntale en qué ${near.nivel} o ciudad está (por ejemplo: ${near.zonas.slice(0, 4).map((z) => titulo(z.name)).join(', ')}). El sistema le manda la lista para tocar después de tu mensaje. No ofrezcas ninguna agencia todavía ni inventes direcciones.`;
     }
   }
   const caseIds = (node.cases || []).map((c) => c.id);
@@ -1508,6 +1509,8 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   const prevFecha = vars.fecha_entrega || null;
   for (const [k, v] of Object.entries(reply.datos)) if (v != null && String(v).trim()) vars[k] = clip(String(v), 200);
   fixIds(vars, lastIn);
+  // Nombres, ciudades y sedes con mayúscula inicial (no TODO EN MAYÚSCULAS): se copian y pegan tal cual
+  for (const k of ['nombre', 'distrito', 'destino', 'sede_shalom', 'direccion']) if (typeof vars[k] === 'string' && vars[k]) vars[k] = titulo(vars[k]);
   // Entrega en el día que eligió: fecha válida (hoy a 45 días) y recordatorios diarios hasta la víspera
   if (vars.fecha_entrega !== prevFecha) {
     const f = fechaValida(vars.fecha_entrega, store.timezone, settings);
@@ -1599,7 +1602,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
         ag = { lugar: key, courier: near.courier || 'shalom', opts: opts.map((o) => ({ t: o.title, f: o.full })) };
       } else {
         const max = near.zonas.length <= 3 ? 20 : 24;
-        const zt = near.zonas.map((z) => ({ t: z.name.length > max ? `${z.name.slice(0, max - 1)}…` : z.name, n: z.name, c: z.count }));
+        const zt = near.zonas.map((z) => ({ t: titulo(z.name).length > max ? `${titulo(z.name).slice(0, max - 1)}…` : titulo(z.name), n: z.name, c: z.count }));
         await botSend(env, store, chat, {
           kind: 'text',
           text: `📍 En ${near.lugar} tenemos ${near.total} agencias ${COURIER[near.courier || 'shalom']}. ¿En qué ${near.nivel} estás? 👇${near.mas ? ' Si no está en la lista, escríbela.' : ''}`,

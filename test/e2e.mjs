@@ -2444,19 +2444,19 @@ try {
     await conDatos(sm);
     n = iaCalls.length;
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'Vivo en Juliaca, ¿envían?' });
-    assert.match(iaCalls.slice(n).pop().system, /AGENCIAS SHALOM EN JULIACA[\s\S]*JULIACA TERMINAL/);
+    assert.match(iaCalls.slice(n).pop().system, /AGENCIAS SHALOM EN JULIACA[\s\S]*JULIACA TERMINAL/i);
     const list = sm.messages.filter((m) => m.sender === 'bot').pop();
-    assert.match(list.body, /Agencias Shalom en JULIACA/);
-    assert.ok(JSON.stringify(list.extra || '').includes('JULIACA TERMINAL'), 'lista para tocar');
+    assert.match(list.body, /Agencias Shalom en JULIACA/i);
+    assert.ok(JSON.stringify(list.extra || '').toLowerCase().includes('juliaca terminal'), 'lista para tocar');
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'JULIACA TERMINAL' });
-    assert.match(sm.chat.vars.sede_shalom, /^JULIACA TERMINAL — Av\. Circunvalación 45 \(JULIACA, SAN ROMÁN, PUNO\)$/, 'queda la sede exacta');
+    assert.match(sm.chat.vars.sede_shalom, /^Juliaca Terminal — Av\. Circunvalación 45 \(Juliaca, San Román, Puno\)$/, 'queda la sede exacta, en mayúsculas y minúsculas');
     // Manda su ubicación de WhatsApp (cerca de Juliaca): las agencias más cercanas, la primera Juliaca Terminal
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' });
     await conDatos(sm);
     n = iaCalls.length;
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { location: { latitude: -15.50, longitude: -70.14 } });
-    assert.match(iaCalls.slice(n).pop().system, /AGENCIAS SHALOM EN cerca de tu ubicación \(JULIACA, PUNO\)[\s\S]*1\. JULIACA TERMINAL/);
+    assert.match(iaCalls.slice(n).pop().system, /AGENCIAS SHALOM EN cerca de tu ubicación \(JULIACA, PUNO\)[\s\S]*1\. JULIACA TERMINAL/i);
     const lst2 = sm.messages.filter((m) => m.sender === 'bot').pop();
     assert.ok(/cerca de tu ubicación/.test(lst2.body) && /a 0\.\d km/.test(JSON.stringify(lst2.extra || '')), lst2.body + JSON.stringify(lst2.extra));
     assert.equal(sm.chat.vars.distrito, 'Juliaca');
@@ -2469,11 +2469,11 @@ try {
     await conDatos(sm);
     n = iaCalls.length;
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'Soy de Ilave, ¿envían?' });
-    assert.match(iaCalls.slice(n).pop().system, /AGENCIAS OLVA EN ILAVE[\s\S]*ILAVE — JR\. HUANCANE 120/, 'en Ilave no hay Shalom → Olva');
+    assert.match(iaCalls.slice(n).pop().system, /AGENCIAS OLVA EN ILAVE[\s\S]*ILAVE — JR\. HUANCANE 120/i, 'en Ilave no hay Shalom → Olva');
     let lo = sm.messages.filter((m) => m.sender === 'bot').pop();
-    assert.match(lo.body, /Agencias Olva en ILAVE/);
+    assert.match(lo.body, /Agencias Olva en ILAVE/i);
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'ILAVE' });
-    assert.match(sm.chat.vars.sede_shalom, /^ILAVE — JR\. HUANCANE 120/);
+    assert.match(sm.chat.vars.sede_shalom, /^Ilave — Jr\. Huancane 120/);
     assert.equal(sm.chat.vars.courier, 'olva');
     // En Juliaca hay Shalom: va Shalom, salvo que pida Olva
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
@@ -2481,9 +2481,9 @@ try {
     await conDatos(sm);
     n = iaCalls.length;
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'Vivo en Juliaca, lo quiero por Olva' });
-    assert.match(iaCalls.slice(n).pop().system, /AGENCIAS OLVA EN JULIACA/);
+    assert.match(iaCalls.slice(n).pop().system, /AGENCIAS OLVA EN JULIACA/i);
     lo = sm.messages.filter((m) => m.sender === 'bot').pop();
-    assert.ok(/Agencias Olva/.test(lo.body) && /JULIACA/.test(JSON.stringify(lo.extra || '')), lo.body);
+    assert.ok(/Agencias Olva/.test(lo.body) && /JULIACA/i.test(JSON.stringify(lo.extra || '')), lo.body);
     // Lima con cobertura: no ofrece agencias
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
     await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' });
@@ -2494,13 +2494,13 @@ try {
     // Lima con cobertura, pero la clienta pide Shalom: se respeta y sí se ofrecen agencias de Lima
     await conDatos(sm);
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'mejor por Shalom, Miraflores' });
-    assert.ok(sm.messages.some((m) => /Agencias Shalom en MIRAFLORES/.test(m.body || '')), 'pidió Shalom: ofrece agencias de Lima');
+    assert.ok(sm.messages.some((m) => /Agencias Shalom en MIRAFLORES/i.test(m.body || '')), 'pidió Shalom: ofrece agencias de Lima');
     // Un apellido que coincide con una agencia de Lima («Huaycán», caso real «Flores») no frena la búsqueda de su ciudad
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' });
     await conDatos(sm);
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'Rosa Huaycan, soy de Trujillo' });
-    assert.ok(sm.messages.some((m) => /Agencias Shalom en TRUJILLO/.test(m.body || '')), 'apellido de Lima no tapa Trujillo');
+    assert.ok(sm.messages.some((m) => /Agencias Shalom en TRUJILLO/i.test(m.body || '')), 'apellido de Lima no tapa Trujillo');
     // Celular del propio WhatsApp y candado de colores
     const { celularWa, coloresNoPedidos } = await import('../src/bot.js');
     assert.equal(celularWa('51912502934'), '912502934');
@@ -2513,26 +2513,26 @@ try {
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'soy de Ate' });
     assert.ok(!sm.messages.some((m) => /Agencias Shalom en/.test(m.body || '')), 'Ate: primero pregunta en qué parte');
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'quiero por shalom' });
-    assert.ok(sm.messages.some((m) => /Agencias Shalom en ATE-VITARTE/.test(m.body || '')), 'Ate + Shalom: lista de Ate-Vitarte');
+    assert.ok(sm.messages.some((m) => /Agencias Shalom en ATE-VITARTE/i.test(m.body || '')), 'Ate + Shalom: lista de Ate-Vitarte');
     // «Cusco» (departamento = provincia = distrito): todas las del departamento, no solo la del distrito
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
     await conDatos(await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' }));
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'soy de Cusco' });
     let cl = sm.messages.filter((m) => m.sender === 'bot').pop();
-    assert.match(cl.body, /Agencias Shalom en CUSCO \(4 de 4\)|Agencias Shalom en CUSCO\./, 'Cusco: todas las del departamento');
-    assert.ok(JSON.stringify(cl.extra || '').includes('QUILLABAMBA'));
+    assert.match(cl.body, /Agencias Shalom en CUSCO \(4 de 4\)|Agencias Shalom en CUSCO\./i, 'Cusco: todas las del departamento');
+    assert.ok(JSON.stringify(cl.extra || '').toLowerCase().includes("quillabamba"));
     // «Quillabamba» no es distrito: se encuentra por el nombre de la agencia
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
     await conDatos(await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' }));
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'Es para Quillabamba cusco' });
     cl = sm.messages.filter((m) => m.sender === 'bot').pop();
-    assert.match(cl.body, /Agencias Shalom en QUILLABAMBA \(CUSCO\)/);
+    assert.match(cl.body, /Agencias Shalom en QUILLABAMBA \(CUSCO\)/i);
     // «Tarapoto San Martín»: el distrito manda (antes salía solo «SAN MARTIN BELLAVISTA»)
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
     await conDatos(await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' }));
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'Jiménez Pimentel 922, Tarapoto San Martín' });
     cl = sm.messages.filter((m) => m.sender === 'bot').pop();
-    assert.match(cl.body, /Agencias Shalom en TARAPOTO \(SAN MARTIN\)/);
+    assert.match(cl.body, /Agencias Shalom en TARAPOTO \(SAN MARTIN\)/i);
     // Reglas para responder: todo junto, corto, sin «déjame confirmar»
     assert.match(iaCalls[iaCalls.length - 1].system, /CÓMO RESPONDER[\s\S]*déjame confirmar/);
     // Cobertura parcial (Ate después del Real Plaza…): no es agencia hasta saber en qué parte está
@@ -2544,34 +2544,34 @@ try {
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
     await conDatos(await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' }));
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'es para Ancón' });
-    assert.ok(sm.messages.some((m) => /Agencias Shalom en ANCON/.test(m.body || '')), 'Ancón no tiene motorizado: ofrece agencia');
+    assert.ok(sm.messages.some((m) => /Agencias Shalom en ANCON/i.test(m.body || '')), 'Ancón no tiene motorizado: ofrece agencia');
     // Solo dijo el departamento y hay muchas agencias: primero pregunta la provincia
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
     await conDatos(await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' }));
     n = iaCalls.length;
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'soy de La Libertad' });
-    assert.match(iaCalls.slice(n).pop().system, /Hay 12 agencias Shalom en LA LIBERTAD[\s\S]*pregúntale en qué provincia/);
+    assert.match(iaCalls.slice(n).pop().system, /Hay 12 agencias Shalom en LA LIBERTAD[\s\S]*pregúntale en qué provincia/i);
     const zl = sm.messages.filter((m) => m.sender === 'bot').pop();
     assert.match(zl.body, /¿En qué provincia estás\?/);
-    assert.ok(/TRUJILLO · 8 agencias/.test(JSON.stringify(zl.extra || '')), 'provincias para tocar con cuántas agencias tiene');
+    assert.ok(/TRUJILLO · 8 agencias/i.test(JSON.stringify(zl.extra || '')), 'provincias para tocar con cuántas agencias tiene');
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'TRUJILLO' });
     const al = sm.messages.filter((m) => m.sender === 'bot').pop();
-    assert.match(al.body, /Agencias Shalom en TRUJILLO \(LA LIBERTAD\) \(8 de 8\)|Agencias Shalom en TRUJILLO \(LA LIBERTAD\)\./);
-    assert.ok(/VICTOR LARCO/.test(JSON.stringify(al.extra || '')), 'tocó la provincia: salen todas las de la provincia, no solo el distrito');
+    assert.match(al.body, /Agencias Shalom en TRUJILLO \(LA LIBERTAD\) \(8 de 8\)|Agencias Shalom en TRUJILLO \(LA LIBERTAD\)\./i);
+    assert.ok(/VICTOR LARCO/i.test(JSON.stringify(al.extra || '')), 'tocó la provincia: salen todas las de la provincia, no solo el distrito');
     // La clienta escribe su agencia junto con sus datos (caso real «Shalom Av grau»): si es UNA agencia real de su zona, se guarda exacta
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
     await conDatos(await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' }));
     n = iaCalls.length;
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'Ana Pérez\n70000003\nRecojo en Shalom terminal de Juliaca' });
-    assert.match(sm.chat.vars.sede_shalom, /^JULIACA TERMINAL — Av\. Circunvalación 45/, 'la que escribió = la agencia real');
-    assert.match(iaCalls.slice(n).pop().system, /ELEGIR SU AGENCIA: JULIACA TERMINAL[\s\S]*La escribió ella/);
+    assert.match(sm.chat.vars.sede_shalom, /^JULIACA TERMINAL — Av\. Circunvalación 45/i, 'la que escribió = la agencia real');
+    assert.match(iaCalls.slice(n).pop().system, /ELEGIR SU AGENCIA: JULIACA TERMINAL[\s\S]*La escribió ella/i);
     assert.ok(!sm.messages.some((m) => /Agencias Shalom en/.test(m.body || '')), 'ya la eligió: no manda la lista');
     // Escribe una agencia que no está en el sistema: no se guarda, sale la lista y el formulario espera a que elija
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
     await conDatos(await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' }));
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'sedelibre Trujillo, Shalom Av. Brasil' });
     assert.ok(!sm.chat.vars.sede_shalom, 'Av. Brasil no es una agencia de Trujillo');
-    assert.ok(sm.messages.some((m) => /Agencias Shalom en TRUJILLO/.test(m.body || '')), 'sale la lista para tocar');
+    assert.ok(sm.messages.some((m) => /Agencias Shalom en TRUJILLO/i.test(m.body || '')), 'sale la lista para tocar');
     assert.ok(!sm.messages.some((m) => /Monto restante/.test(m.body || '')), 'el formulario espera a que elija');
     assert.ok(sm.messages.some((m) => /elige la agencia Shalom/.test(m.body || '')));
   });

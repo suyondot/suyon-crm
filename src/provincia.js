@@ -1,7 +1,7 @@
 // Pedido de Shopify que va por Shalom: después de que la clienta toca «Sí, confirmo» se le piden, con mensajes
 // normales (ventana de 24 h abierta, no plantillas): DNI (si falta) → agencia Shalom (lista para tocar) → adelanto por Yape.
 // La captura cae en Pagos para que el equipo la confirme. El paso va en chats.bot_vars.__shp.
-import { now, clip, windowOpen } from './util.js';
+import { now, clip, windowOpen, titulo } from './util.js';
 import { sendText, sendList, sendButtons } from './whatsapp.js';
 import { notify, loadSettings, addLabel, botSend, fitWindow, sedeValida } from './bot.js';
 import { cfgOf, addEvent, getOrder, shape, storeColors, units, priceFor } from './orders.js';
@@ -78,7 +78,7 @@ async function mandarAgencias(env, store, chat, order, r, courier = 'shalom') {
   }
   if (r?.kind === 'zonas') {
     await out(env, store, chat, `En ${r.lugar} hay ${r.total} agencias ${cur}. ¿En qué ${r.nivel} lo recoges? 📍`, {
-      list: { button: 'Elegir', rows: r.zonas.map((z, i) => ({ id: `shp:z:${i}`, title: z.name, description: `${z.count} ${z.count === 1 ? 'agencia' : 'agencias'}` })) },
+      list: { button: 'Elegir', rows: r.zonas.map((z, i) => ({ id: `shp:z:${i}`, title: titulo(z.name).slice(0, 24), description: `${z.count} ${z.count === 1 ? 'agencia' : 'agencias'}` })) },
     });
     await setPaso(env, chat.id, { o: order.id, paso: 'zona', c: courier, zonas: r.zonas.map((z) => z.name), nivel: r.nivel, dep: r.dep, lugar: r.lugar, total: r.total }, store);
     return true;
@@ -216,7 +216,7 @@ export async function handleProvinciaStep(env, store, chat0, msg) {
       const r = await agenciesNear(env, body, '', true, courier).catch(() => null);
       if (await mandarAgencias(env, store, chat, order, r, courier)) return true;
     }
-    if (!sede && body && !media && sedeValida(body) && !/^(shalom|olva)$/i.test(body)) sede = clip(body, 200);
+    if (!sede && body && !media && sedeValida(body) && !/^(shalom|olva)$/i.test(body)) sede = titulo(clip(body, 200));
     if (!sede) {
       await aAsesora(env, store, chat, order, `Esperaba que elija su agencia ${CUR(courier)}`);
       return true;
@@ -541,7 +541,7 @@ export async function provinciaRecordar(env, job) {
     });
   } else if (st.paso === 'zona' && st.zonas?.length) {
     await out(env, store, chat, `${hola}tu pedido ya está listo 🛍️ ¿En qué ${st.nivel || 'zona'} lo recoges? Así te muestro las agencias ${cur} 📍👇`, {
-      list: { button: 'Elegir', rows: st.zonas.map((z, i) => ({ id: `shp:z:${i}`, title: z })) },
+      list: { button: 'Elegir', rows: st.zonas.map((z, i) => ({ id: `shp:z:${i}`, title: titulo(z).slice(0, 24) })) },
     });
   } else if (st.paso === 'sede_txt') await out(env, store, chat, `${hola}¿en qué agencia ${cur} de tu ciudad lo recoges? 📍 Escríbeme el distrito o el nombre de la agencia.`);
   else if (st.paso === 'pago') {

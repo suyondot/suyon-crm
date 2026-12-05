@@ -1,7 +1,7 @@
 // Conector con «Shalom API Peru» (servicio de un tercero, no oficial de Shalom).
 // La clave va como secreto SHALOM_API_KEY en Cloudflare. Base cambiable con la variable SHALOM_API_BASE.
 import { zonasSin } from './orders.js';
-import { now, fail } from './util.js';
+import { now, fail, titulo } from './util.js';
 
 const KEY = 'shalom';
 export const DEFAULT_SHALOM = {
@@ -333,11 +333,11 @@ export async function agenciesNear(env, text, sinCobertura = '', quiereAgencia =
         const groups = new Map();
         for (const r of rows) groups.set(title(r, next), (groups.get(title(r, next)) || 0) + 1);
         const zonas = [...groups.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }));
-        const lugar = lv === 'dep' ? rows[0].dep : `${rows[0].prov} (${rows[0].dep})`;
+        const lugar = titulo(lv === 'dep' ? rows[0].dep : `${rows[0].prov} (${rows[0].dep})`);
         return { kind: 'zonas', courier, nivel: next === 'prov' ? 'provincia' : 'distrito', lugar, dep: rows[0].dep, total: rows.length, zonas: zonas.slice(0, 10), mas: zonas.length > 10 };
       }
       const pick = rows.slice(0, 10);
-      const lugar = lv === 'dep' ? pick[0].dep : lv === 'prov' ? `${pick[0].prov} (${pick[0].dep})` : lv === 'lugar' ? `${p.name.toUpperCase()} (${pick[0].dep})` : `${pick[0].dist} (${pick[0].dep})`;
+      const lugar = titulo(lv === 'dep' ? pick[0].dep : lv === 'prov' ? `${pick[0].prov} (${pick[0].dep})` : lv === 'lugar' ? `${p.name.toUpperCase()} (${pick[0].dep})` : `${pick[0].dist} (${pick[0].dep})`);
       return { kind: 'agencias', courier, lugar, total: rows.length, agencias: pick.map(({ n, lw, ...r }) => r) };
     }
   }
@@ -384,7 +384,7 @@ export async function agenciesIn(env, nivel, name, dep, courier = 'shalom') {
   const rows = ix.rows.filter((r) => r.ok && r.n[lv] === norm(name) && (!dep || r.n.dep === norm(dep)));
   if (!rows.length) return null;
   const pick = rows.slice(0, 10);
-  const lugar = lv === 'prov' ? `${pick[0].prov} (${pick[0].dep})` : `${pick[0].dist} (${pick[0].dep})`;
+  const lugar = titulo(lv === 'prov' ? `${pick[0].prov} (${pick[0].dep})` : `${pick[0].dist} (${pick[0].dep})`);
   return { kind: 'agencias', courier, lugar, total: rows.length, agencias: pick.map(({ n, lw, ...r }) => r) };
 }
 
@@ -417,7 +417,7 @@ export async function agenciesByPoint(env, lat, lng, n = 3, courier = 'shalom') 
   return {
     kind: 'agencias',
     courier,
-    lugar: `cerca de tu ubicación (${top.dist || top.prov}, ${top.dep})`,
+    lugar: `cerca de tu ubicación (${titulo(top.dist || top.prov)}, ${titulo(top.dep)})`,
     total: near.length,
     agencias: near.map(({ r, d }) => {
       const { n: _n, lw: _lw, ...a } = r;
@@ -431,10 +431,11 @@ export function agencyOptions(list) {
   const used = new Set();
   const max = list.length <= 3 ? 20 : 24; // botones: 20 letras; lista: 24
   return list.map((a) => {
-    let title = a.name.length > max ? `${a.name.slice(0, max - 1)}…` : a.name;
-    for (let i = 2; used.has(title.toLowerCase()); i++) title = `${a.name.slice(0, max - 4)} ${i}`;
+    const nm = titulo(a.name);
+    let title = nm.length > max ? `${nm.slice(0, max - 1)}…` : nm;
+    for (let i = 2; used.has(title.toLowerCase()); i++) title = `${nm.slice(0, max - 4)} ${i}`;
     used.add(title.toLowerCase());
-    const desc = [a.km != null ? `a ${a.km} km` : null, a.address, a.dist].filter(Boolean).join(' · ');
-    return { title, desc: desc.length > 72 ? `${desc.slice(0, 71)}…` : desc, full: `${a.name} — ${a.address || ''} (${[a.dist, a.prov, a.dep].filter(Boolean).join(', ')})` };
+    const desc = [a.km != null ? `a ${a.km} km` : null, titulo(a.address), titulo(a.dist)].filter(Boolean).join(' · ');
+    return { title, desc: desc.length > 72 ? `${desc.slice(0, 71)}…` : desc, full: `${nm} — ${titulo(a.address || '')} (${[a.dist, a.prov, a.dep].filter(Boolean).map(titulo).join(', ')})` };
   });
 }

@@ -221,3 +221,30 @@ export const GENERAL = {
     { id: 'en', name: 'Inglés' },
   ],
 };
+
+// «CUSCO / URUBAMBA», «maria lopez» → «Cusco / Urubamba», «Maria Lopez» (para copiar y pegar formularios).
+// Si ya viene con mayúsculas y minúsculas mezcladas, se respeta tal cual.
+const TIT_MIN = new Set(['de', 'del', 'y', 'e', 'en', 'con', 'por', 'para']);
+const TIT_TRAS = new Set(['mz', 'mza', 'manzana', 'lt', 'lote', 'block', 'bloque', 'sector', 'etapa', 'int', 'interior', 'dpto', 'grupo', 'zona', 'sub']);
+export function titulo(s) {
+  const t = String(s ?? '');
+  if (!t.trim()) return t;
+  const letras = t.replace(/[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ]/g, '');
+  if (letras && letras !== letras.toUpperCase() && letras !== letras.toLowerCase()) return t;
+  let prev = '';
+  let first = true;
+  return t.replace(/[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9°º./']+/g, (w) => {
+    const low = w.toLocaleLowerCase('es');
+    const bare = low.replace(/\.+$/, '');
+    let out;
+    if (/^s\/n$/.test(low)) out = 'S/N';
+    else if (/\d/.test(w)) out = w.toLocaleUpperCase('es');
+    else if (/^[a-zñ]$/.test(bare) && !['y', 'e', 'o'].includes(bare) && (bare !== 'a' || TIT_TRAS.has(prev))) out = w.toLocaleUpperCase('es');
+    else if (!first && (TIT_MIN.has(bare) || (prev === 'de' && ['la', 'las', 'los', 'el'].includes(bare)))) out = low;
+    else if (/^(i{1,3}|iv|vi{0,3}|ix|xi{0,3})$/.test(bare) && w === w.toUpperCase() && bare.length > 1) out = w.toUpperCase();
+    else out = low.replace(/(^|[-'(/])([a-záéíóúüñ])/g, (m, a, b) => a + b.toLocaleUpperCase('es'));
+    prev = bare.replace(/\./g, '');
+    first = false;
+    return out;
+  }).replace(/(^|[-(/"«])\s*([a-záéíóúüñ])/g, (m, a, b) => m.slice(0, -1) + b.toLocaleUpperCase('es'));
+}

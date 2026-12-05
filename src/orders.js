@@ -1,5 +1,5 @@
 // Pedidos: 3 caminos (contraentrega Lima, contraentrega provincia, agencia) con sus estados
-import { now, clip, fail, localDay } from './util.js';
+import { now, clip, fail, localDay, titulo } from './util.js';
 import { colorsOf, tallaOf } from './catalogo.js';
 import { entregaDia, loadSettings } from './bot.js';
 
@@ -502,13 +502,13 @@ export function formText(d, cfg) {
     const adel = Number(d.adelanto) || 0;
     // La sede va al lado de Shalom / Olva (pedido de Jordan: lo pega así en su grupo)
     const cur = d.courier === 'olva' ? 'Olva' : 'Shalom';
-    return [`${cur}: ${String(d.sede || '').trim() ? `${String(d.sede).trim()} ` : ''}🚚📦`, '', `➡️ Nombre: ${d.nombre || ''}`, `➡️ DNI: ${d.dni || ''}`, `➡️ CEL: ${String(d.celular || '').replace(/^51(?=9\d{8}$)/, '')}`, '', pedido, '',
+    return [`${cur}: ${String(d.sede || '').trim() ? `${titulo(String(d.sede).trim())} ` : ''}🚚📦`, '', `➡️ Nombre: ${titulo(d.nombre || '')}`, `➡️ DNI: ${d.dni || ''}`, `➡️ CEL: ${String(d.celular || '').replace(/^51(?=9\d{8}$)/, '')}`, '', pedido, '',
       `Monto total: ${money(d.total)}`, ...(adel ? [`Adelanto: ${money(adel)}`, `Monto restante: ${money(Math.max(0, d.total - adel))}`] : [])].join('\n');
   }
   // Lima con el distrito al lado («Envío para: Lima - Los Olivos»)
-  const dest = d.modo === 'ce_prov' && d.ciudad ? d.ciudad : `Lima${String(d.distrito || '').trim() ? ` - ${String(d.distrito).trim()}` : ''}`;
-  const lugar = [d.direccion, d.distrito, d.modo === 'ce_prov' ? d.ciudad : null].filter((x) => String(x || '').trim()).join(', ');
-  return [`Envío para: ${dest} 📦`, '', `➡️ Nombre: ${d.nombre || ''}`, `➡️ CEL: ${String(d.celular || '').replace(/^51(?=9\d{8}$)/, '')}`, `➡️ Dirección: ${lugar}`, '', pedido, '', `Monto total: ${money(d.total)}`].join('\n');
+  const dest = d.modo === 'ce_prov' && d.ciudad ? titulo(d.ciudad) : `Lima${String(d.distrito || '').trim() ? ` - ${titulo(String(d.distrito).trim())}` : ''}`;
+  const lugar = [d.direccion, d.distrito, d.modo === 'ce_prov' ? d.ciudad : null].filter((x) => String(x || '').trim()).map(titulo).join(', ');
+  return [`Envío para: ${dest} 📦`, '', `➡️ Nombre: ${titulo(d.nombre || '')}`, `➡️ CEL: ${String(d.celular || '').replace(/^51(?=9\d{8}$)/, '')}`, `➡️ Dirección: ${lugar}`, '', pedido, '', `Monto total: ${money(d.total)}`].join('\n');
 }
 
 // Borrador desde la conversación: lo que guardó el bot + el chat

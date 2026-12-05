@@ -1,5 +1,5 @@
 // Mensajes automáticos por estado del pedido (sirven para Shopify y para los pedidos de WhatsApp)
-import { now, clip, windowOpen, localDay } from './util.js';
+import { now, clip, windowOpen, localDay, titulo } from './util.js';
 import { sendText, sendButtons, sendTemplate, createTemplate, templateStatus } from './whatsapp.js';
 import { notify, loadSettings, addLabel, cancelJobs } from './bot.js';
 import { sendPurchase } from './capi.js';
@@ -91,12 +91,12 @@ async function varsFor(env, store, { order, cart }) {
   const today = localDay(now(), tz);
   const tomorrow = localDay(now() + 864e5, tz);
   const entrega = !o.entrega ? 'pronto' : o.entrega === today ? 'HOY' : o.entrega === tomorrow ? 'MAÑANA' : `el ${o.entrega.split('-').reverse().slice(0, 2).join('/')}`;
-  const cuando = o.modo === 'agencia' ? `Sale por Shalom hacia ${o.sede || 'tu sede'} y te avisamos cuando llegue 🚚` : `Te llega ${entrega}, ${s.entrega_horario} 🛵`;
+  const cuando = o.modo === 'agencia' ? `Sale por Shalom hacia ${o.sede ? titulo(o.sede) : 'tu sede'} y te avisamos cuando llegue 🚚` : `Te llega ${entrega}, ${s.entrega_horario} 🛵`;
   return {
-    cliente: dash(o.nombre), celular: dash(cel.length === 9 ? cel.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3') : cel), direccion: dash([o.direccion, o.distrito].filter(Boolean).join(', ')),
+    cliente: dash(titulo(o.nombre || '')), celular: dash(cel.length === 9 ? cel.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3') : cel), direccion: dash([o.direccion, o.distrito].filter(Boolean).map(titulo).join(', ')),
     dni: dash(o.dni), promo, colores: dash(colores),
-    nombre: first(o.nombre), pedido: String(o.number), tienda: store.name, productos: itemsText(o.items), total: money(o.total), adelanto: money(o.adelanto), saldo: money(o.saldo),
-    entrega, horario: s.entrega_horario, cuando, sede: o.sede || 'tu sede', ciudad: o.ciudad || o.distrito || 'tu ciudad', yape: s.pay_yape || '', titular: s.pay_titular || '', link: '',
+    nombre: first(titulo(o.nombre || '')), pedido: String(o.number), tienda: store.name, productos: itemsText(o.items), total: money(o.total), adelanto: money(o.adelanto), saldo: money(o.saldo),
+    entrega, horario: s.entrega_horario, cuando, sede: o.sede ? titulo(o.sede) : 'tu sede', ciudad: titulo(o.ciudad || o.distrito || '') || 'tu ciudad', yape: s.pay_yape || '', titular: s.pay_titular || '', link: '',
   };
 }
 
