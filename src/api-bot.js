@@ -581,6 +581,27 @@ async function botResumen(env, id) {
 }
 
 // Admin: cambiar prompt, conocimiento o un flujo de cualquier tienda sin borrar nada más (tiendas de otras empresas)
+// Solo admin: leer las conversaciones de cualquier tienda (para revisar cómo está atendiendo el bot)
+r.get('/admin/tiendas/:id/conversaciones', async (c) => {
+  const u = await requireUser(c);
+  if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');
+  const id = Number(c.req.param('id'));
+  const desde = Number(c.req.query('desde')) || now() - 2 * 864e5;
+  const db = c.env.DB;
+  const [st, chats, msgs, orders, labs] = await Promise.all([
+    db.prepare('SELECT id, name, company_id, phone_display FROM stores WHERE id = ?').bind(id).first(),
+    db.prepare(`SELECT id, name, created_at, last_msg_at, bot_paused, bot_node, bot_vars, ctwa_clid IS NOT NULL AS ad FROM chats
+      WHERE store_id = ? AND sim = 0 AND COALESCE(last_msg_at, created_at) >= ? ORDER BY created_at LIMIT 400`).bind(id, desde).all(),
+    db.prepare(`SELECT chat_id, sender, type, body, transcript, media_key, bot_node, created_at FROM messages
+      WHERE store_id = ? AND created_at >= ? ORDER BY id LIMIT 8000`).bind(id, desde).all(),
+    db.prepare('SELECT id, number, chat_id, status, modo, total, items, created_at FROM orders WHERE store_id = ? AND created_at >= ?').bind(id, desde).all(),
+    db.prepare(`SELECT cl.chat_id, l.name FROM chat_labels cl JOIN labels l ON l.id = cl.label_id JOIN chats ch ON ch.id = cl.chat_id
+      WHERE ch.store_id = ? AND COALESCE(ch.last_msg_at, ch.created_at) >= ?`).bind(id, desde).all(),
+  ]);
+  if (!st) fail(404, 'No existe esa tienda.');
+  return c.json({ store: st, chats: chats.results, messages: msgs.results, orders: orders.results, labels: labs.results });
+});
+
 r.post('/admin/bot-ajustes', async (c) => {
   const u = await requireUser(c);
   if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');
