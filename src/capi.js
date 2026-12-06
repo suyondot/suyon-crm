@@ -52,14 +52,17 @@ export async function autoCapiAll(env) {
   for (const r of results) await autoCapi(env, r.id).catch((e) => console.error('autoCapi', e));
 }
 
+// La Compra a Meta sale solo con el pedido AGENDADO (✅ LIMA / ✅ PROVINCIA o pago validado): Meta aprende solo de ventas reales
+export const CAPI_AGENDADO = ['confirmado', 'validado', 'en_ruta', 'reprogramado', 'entregado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar', 'recogido'];
+
 export async function sendPurchase(env, storeIn, order) {
   try {
     const store = await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(storeIn.id).first();
-    if (!store?.capi_on || !order || order.capi_at || !order.chat_id || order.status === 'cancelado') return { skipped: true };
+    if (!store?.capi_on || !order || order.capi_at || !order.chat_id || !CAPI_AGENDADO.includes(order.status)) return { skipped: true, pendiente: true };
     const chat = await env.DB.prepare('SELECT ctwa_clid, sim FROM chats WHERE id = ?').bind(order.chat_id).first();
     if (!chat || chat.sim) return { skipped: true };
     if (!chat.ctwa_clid) {
-      await addEvent(env, order.id, 'meta', 'No se avisó la Compra a Meta: la clienta no llegó por un anuncio.');
+      if (['confirmado', 'validado'].includes(order.status)) await addEvent(env, order.id, 'meta', 'No se avisó la Compra a Meta: la clienta no llegó por un anuncio.');
       return { skipped: true };
     }
     try {
@@ -69,8 +72,8 @@ export async function sendPurchase(env, storeIn, order) {
         json: {
           data: [{
             event_name: 'Purchase',
-            // Hora real del pedido (Meta acepta hasta 7 días atrás): sirve para mandar pedidos de días anteriores
-            event_time: Math.floor((now() - (order.created_at || 0) < 6.5 * 86400e3 ? order.created_at : now()) / 1000),
+            // Hora en que se agendó (Meta acepta hasta 7 días atrás): sirve para mandar pedidos de días anteriores
+            event_time: Math.floor(((t) => (now() - t < 6.5 * 86400e3 ? t : now()))(order.status_at || order.created_at || now()) / 1000),
             event_id: `ctw-${store.id}-${order.id}`,
             action_source: 'business_messaging',
             messaging_channel: 'whatsapp',
@@ -95,12 +98,13 @@ export async function sendPurchase(env, storeIn, order) {
   }
 }
 
-// Al prender la Compra a Meta: manda los pedidos de los últimos 6 días que todavía no se avisaron
+// Al prender la Compra a Meta: manda los pedidos agendados en los últimos 6 días que todavía no se avisaron
 export async function backfillPurchases(env, store) {
   const desde = now() - 6 * 86400e3;
   const { results } = await env.DB.prepare(
-    `SELECT * FROM orders WHERE store_id = ? AND created_at >= ? AND capi_at IS NULL AND chat_id IS NOT NULL AND status != 'cancelado' ORDER BY created_at LIMIT 200`
-  ).bind(store.id, desde).all();
+    `SELECT * FROM orders WHERE store_id = ? AND COALESCE(status_at, created_at) >= ? AND capi_at IS NULL AND chat_id IS NOT NULL
+      AND status IN (${CAPI_AGENDADO.map(() => '?').join(',')}) ORDER BY created_at LIMIT 200`
+  ).bind(store.id, desde, ...CAPI_AGENDADO).all();
   let enviados = 0;
   let sinAnuncio = 0;
   let error = null;

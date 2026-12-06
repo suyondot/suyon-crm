@@ -1431,10 +1431,15 @@ try {
     assert.equal(r.reenvio.error, null);
     // clienta que llegó por anuncio (tiene ctwa_clid) → Purchase con su valor
     r = await call('POST', `/api/stores/${store.id}/pedidos`, { chat_id: botChat.id, modo: 'lima', nombre: 'Prueba Meta', distrito: 'Lince', direccion: 'Av. 1', items: [{ talla: 'S', color: 'Negro', cantidad: 1 }], forzar: true });
+    // pedido Nuevo (sin agendar) → todavía no se avisa
+    await new Promise((res) => setTimeout(res, 1500));
+    assert.ok(!calls.some((x) => x.path === 'DS777/events' && x.body?.data?.[0]?.event_id === `ctw-${store.id}-${r.pedido.id}`), 'sin agendar no se manda');
+    const t0 = Date.now();
+    await call('PATCH', `/api/pedidos/${r.pedido.id}`, { status: 'confirmado' });
     const ev = await until(async () => calls.find((x) => x.path === 'DS777/events' && x.body?.data?.[0]?.event_id === `ctw-${store.id}-${r.pedido.id}`));
     const d = ev.body.data[0];
     assert.equal(d.custom_data.value, r.pedido.total);
-    assert.ok(Math.abs(d.event_time * 1000 - r.pedido.created_at) < 2000, 'hora real del pedido');
+    assert.ok(Math.abs(d.event_time * 1000 - t0) < 5000, 'hora en que se agendó');
     assert.equal(d.event_name, 'Purchase');
     assert.equal(d.action_source, 'business_messaging');
     assert.equal(d.messaging_channel, 'whatsapp');
@@ -1446,6 +1451,7 @@ try {
     const before = calls.filter((x) => x.path === 'DS777/events').length;
     const c2 = (await call('GET', `/api/stores/${store.id}/chats?limit=200`)).chats.find((x) => !x.ad_id);
     const r2 = await call('POST', `/api/stores/${store.id}/pedidos`, { chat_id: c2.id, modo: 'lima', nombre: 'Sin anuncio', distrito: 'Lince', direccion: 'Av. 2', items: [{ talla: 'S', color: 'Negro', cantidad: 1 }], forzar: true });
+    await call('PATCH', `/api/pedidos/${r2.pedido.id}`, { status: 'confirmado' });
     await until(async () => (await call('GET', `/api/pedidos/${r2.pedido.id}`)).events.some((e) => /no llegó por un anuncio/.test(e.detail)));
     assert.equal(calls.filter((x) => x.path === 'DS777/events').length, before);
     const cfg = await call('GET', `/api/stores/${store.id}/pedidos-config`);
