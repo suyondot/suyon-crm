@@ -613,6 +613,23 @@ r.post('/admin/bot-ajustes', async (c) => {
   const sets = [];
   const vals = [];
   for (const k of ['ia_prompt', 'ia_knowledge']) if (typeof b[k] === 'string') { sets.push(`${k} = ?`); vals.push(b[k]); }
+  // Agregar o reemplazar una sección «## titulo» del prompt sin mandar el prompt entero
+  if (typeof b.bloque_titulo === 'string' && typeof b.bloque === 'string' && typeof b.ia_prompt !== 'string') {
+    const cur = (await db.prepare('SELECT ia_prompt FROM bot_settings WHERE store_id = ?').bind(id).first())?.ia_prompt || '';
+    const head = `## ${b.bloque_titulo.trim()}`;
+    const i = cur.indexOf(head);
+    let next;
+    if (i >= 0) {
+      const j = cur.indexOf('\n## ', i + head.length);
+      next = cur.slice(0, i).replace(/\s+$/, '') + `\n\n${head}\n${b.bloque.trim()}` + (j >= 0 ? cur.slice(j) : '');
+    } else next = cur.replace(/\s+$/, '') + `\n\n${head}\n${b.bloque.trim()}`;
+    sets.push('ia_prompt = ?');
+    vals.push(next);
+  }
+  if (b.ver_prompt) {
+    const r0 = await db.prepare('SELECT ia_prompt, ia_knowledge FROM bot_settings WHERE store_id = ?').bind(id).first();
+    return c.json({ ia_prompt: r0?.ia_prompt || '', ia_knowledge: r0?.ia_knowledge || '' });
+  }
   if (sets.length) await db.prepare(`UPDATE bot_settings SET ${sets.join(', ')}, updated_at = ? WHERE store_id = ?`).bind(...vals, t, id).run();
   if (b.flow_id && b.graph) {
     const f = await db.prepare('SELECT id FROM bot_flows WHERE id = ? AND store_id = ?').bind(Number(b.flow_id), id).first();
