@@ -388,6 +388,30 @@ r.get('/admin/almacenamiento', async (c) => {
   return c.json({ base: { bytes: size, tope: 10 * 1024 ** 3, filas }, archivos: { objetos: objs, bytes, completo, por_carpeta: porCarpeta } });
 });
 
+// Dar acceso a una cuenta que ya existe, sin invitación (7 dic: Angelo a Sally). Rol «tienda» = dueño de tienda:
+// ve y atiende todo lo de esas tiendas (chats, pedidos, bot, configuración de la tienda) sin tocar la empresa.
+r.post('/admin/dar-acceso', async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const b = await body(c);
+  const u = await db.prepare('SELECT id, email, name FROM users WHERE lower(email) = ?').bind(String(b.email || '').trim().toLowerCase()).first();
+  if (!u) fail(404, 'No hay ninguna cuenta con ese correo.');
+  const ids = [...new Set((b.store_ids || []).map(Number).filter(Boolean))];
+  const { results: tiendas } = ids.length ? await db.prepare(`SELECT id, name, company_id FROM stores WHERE id IN (${ids.map(() => '?').join(', ')})`).bind(...ids).all() : { results: [] };
+  if (!tiendas.length || tiendas.length !== ids.length) fail(404, 'Alguna tienda no existe.');
+  const coIds = [...new Set(tiendas.map((t) => t.company_id))];
+  if (coIds.length > 1) fail(400, 'Las tiendas deben ser de la misma empresa.');
+  const role = ['tienda', 'asesora'].includes(b.role) ? b.role : 'tienda';
+  const m = await db.prepare('SELECT role FROM memberships WHERE user_id = ? AND company_id = ?').bind(u.id, coIds[0]).first();
+  if (m && m.role === 'dueno') return c.json({ ok: true, ya: 'Ya es dueño de esa empresa.' });
+  const stmts = [];
+  if (!m) stmts.push(db.prepare('INSERT INTO memberships (user_id, company_id, role, all_stores, created_at) VALUES (?, ?, ?, 0, ?)').bind(u.id, coIds[0], role, now()));
+  else stmts.push(db.prepare('UPDATE memberships SET role = ?, all_stores = 0 WHERE user_id = ? AND company_id = ?').bind(role, u.id, coIds[0]));
+  for (const t of tiendas) stmts.push(db.prepare('INSERT OR IGNORE INTO member_stores (user_id, store_id) VALUES (?, ?)').bind(u.id, t.id));
+  await db.batch(stmts);
+  return c.json({ ok: true, usuario: u.email, rol: role, tiendas: tiendas.map((t) => t.name), company_id: coIds[0] });
+});
+
 /* ---------- Agenda de demos (página pública + Panel) ---------- */
 
 r.get('/agenda', async (c) => {
