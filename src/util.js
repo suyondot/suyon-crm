@@ -248,3 +248,31 @@ export function titulo(s) {
     return out;
   }).replace(/(^|[-(/"«])\s*([a-záéíóúüñ])/g, (m, a, b) => m.slice(0, -1) + b.toLocaleUpperCase('es'));
 }
+
+// Sede de agencia corta para el formulario (7 dic 2026, pedido de Jordan): «ciudad + agencia», sin dirección ni
+// referencias. «Calle Liverpool» en Trujillo → «Trujillo Liverpool»; la agencia que se llama como su pueblo lleva el
+// departamento delante («Tumbes Zarumilla», «Cajamarca Celendín»); si el nombre ya dice la ciudad, va solo
+// («Trujillo La Perla»). Sirve para Shalom y Olva.
+const kSede = (x) => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+export function armarSede(name, dist, dep) {
+  const n = titulo(String(name || '').replace(/^\s*(calle|cl\.?)\s+/i, '').replace(/\s+/g, ' ').trim());
+  const d = titulo(String(dist || '').trim());
+  const D = titulo(String(dep || '').trim());
+  if (!n) return d;
+  if (!d) return n;
+  if (kSede(n) === kSede(d)) return D && kSede(D) !== kSede(n) ? `${D} ${n}` : n;
+  if (` ${kSede(n)} `.includes(` ${kSede(d)} `)) return n;
+  return `${d} ${n}`;
+}
+// Acepta la sede ya guardada con el formato largo de antes: «NOMBRE — dirección (DIST, PROV, DEP)»
+export function sedeCorta(s) {
+  const t = String(s || '').trim();
+  if (!t) return '';
+  const m = t.match(/^(.*?)\s+—\s+.*\(([^()]*)\)\s*$/);
+  if (m) {
+    const p = m[2].split(',').map((x) => x.trim()).filter(Boolean);
+    return armarSede(m[1], p[0], p.length > 1 ? p[p.length - 1] : '');
+  }
+  if (t.includes(' — ')) return titulo(t.split(' — ')[0].trim());
+  return titulo(t);
+}

@@ -73,7 +73,7 @@ async function mandarAgencias(env, store, chat, order, r, courier = 'shalom') {
     await out(env, store, chat, `Elige la agencia ${cur} donde lo recogerás en ${r.lugar} 📍`, {
       list: { button: 'Ver agencias', rows: opts.map((o, i) => ({ id: `shp:ag:${i}`, title: o.title, description: o.desc })) },
     });
-    await setPaso(env, chat.id, { o: order.id, paso: 'sede', c: courier, opts: opts.map((o) => ({ t: o.title, full: o.full })), lugar: r.lugar }, store);
+    await setPaso(env, chat.id, { o: order.id, paso: 'sede', c: courier, opts: opts.map((o) => ({ t: o.title, full: o.full, d: o.desc })), lugar: r.lugar }, store);
     return true;
   }
   if (r?.kind === 'zonas') {
@@ -537,7 +537,7 @@ export async function provinciaRecordar(env, job) {
   } else if (st.paso === 'dni') await out(env, store, chat, `${hola}para enviar tu pedido por ${cur} solo me falta tu *DNI* 🪪 ¿Me lo compartes? 😊`);
   else if (st.paso === 'sede' && st.opts?.length) {
     await out(env, store, chat, `${hola}tu pedido ya está listo 🛍️ Solo falta que elijas la agencia ${cur} donde lo recoges 📍👇`, {
-      list: { button: 'Ver agencias', rows: st.opts.map((o, i) => ({ id: `shp:ag:${i}`, title: o.t, description: String(o.full || '').split(' — ')[1]?.slice(0, 72) || undefined })) },
+      list: { button: 'Ver agencias', rows: st.opts.map((o, i) => ({ id: `shp:ag:${i}`, title: o.t, description: (o.d || String(o.full || '').split(' — ')[1] || '').slice(0, 72) || undefined })) },
     });
   } else if (st.paso === 'zona' && st.zonas?.length) {
     await out(env, store, chat, `${hola}tu pedido ya está listo 🛍️ ¿En qué ${st.nivel || 'zona'} lo recoges? Así te muestro las agencias ${cur} 📍👇`, {

@@ -1,6 +1,6 @@
 // Bot Suyon AI: corre los flujos (bloques), los seguimientos y la IA Suyon.
 // Todo es por tienda. Se activa desde el webhook (mensaje entrante) y desde el cron de cada minuto.
-import { now, clip, windowOpen, DEFAULT_TZ, localParts, tzOffset, localDay, HttpError, titulo } from './util.js';
+import { now, clip, windowOpen, DEFAULT_TZ, localParts, tzOffset, localDay, HttpError, titulo, sedeCorta } from './util.js';
 import { sendText, uploadMedia, sendMediaById, kindForMime, sendButtons, sendList } from './whatsapp.js';
 import { PROMPT_PANTALON, KNOWLEDGE_PANTALON, PROMPT_GENERICO } from './bot-template.js';
 import { iaAllowed, anthropicKeyFor } from './billetera.js';
@@ -1223,6 +1223,8 @@ async function runIA(env, store, chat, flow, node, settings, vars, triggerMsgId)
 }
 
 async function iaCore(env, store, chat, flow, node, settings, vars, final) {
+  // La sede va corta en el formulario («Trujillo Liverpool»), también la que quedó guardada con la dirección larga
+  if (vars.sede_shalom) vars.sede_shalom = sedeCorta(vars.sede_shalom);
   const cap = Number(settings.ia_daily_cap) || 0;
   if (cap > 0) {
     const u = await env.DB.prepare('SELECT cost FROM ia_usage WHERE store_id = ? AND day = ?').bind(store.id, today(store.timezone)).first();
@@ -1339,6 +1341,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
 - Si pregunta qué talla le queda, pídele su talla de jean (o su peso y estatura) y recomiéndale una. No le muestres colores hasta saber su talla.
 - Nunca digas «déjame confirmar», «te aviso en un momento» ni algo parecido: responde con lo que sabes. Si no tienes una sede en la lista, pregúntale su distrito o la ciudad más cercana.
 - No digas «de nada» si no te agradeció.
+- En el formulario, después de «Shalom:» u «Olva:» va solo la ciudad y el nombre de la agencia (ej. «Shalom: Trujillo Liverpool 🚚📦»), nunca la dirección ni referencias.
 - Un número suelto («20», «30», «10») NUNCA es una agencia ni una sede: casi siempre es un monto. La sede sale solo de la lista de agencias o del nombre de una agencia.
 - No prometas regalos, descuentos ni nada que no esté en tu guía.
 - Si dice que no le interesa, «no gracias» o que no le alcanza: no insistas ni le vuelvas a preguntar la talla. Si fue por el precio, ofrécele en 1 línea llevar solo 1 unidad (y, si es de Lima, que paga al recibir); si no, despídete amable en 1 mensaje corto y deja la puerta abierta.${vars.__no ? '\n- ESTA CLIENTA ACABA DE DECIR QUE NO: responde solo con lo de arriba (un mensaje corto), sin preguntas de venta.' : ''}
@@ -1379,7 +1382,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
     else delete vars.courier;
     if (cur === 'olva') system += `\n\n## VA POR OLVA\nEligió una agencia de Olva: en el formulario escribe «Olva: [sede] 🚚📦» en vez de Shalom.`;
     system = system.replace('## DATOS YA GUARDADOS DE ESTA CLIENTA\n', `## DATOS YA GUARDADOS DE ESTA CLIENTA\nsede_shalom (la eligió de la lista): ${tapped.f} · `);
-    system += `\n\n## LA CLIENTA ACABA DE ELEGIR SU AGENCIA: ${tapped.f}\n${tapped.escrita ? 'La escribió ella y es una agencia real del sistema: usa este nombre exacto en el formulario. ' : ''}Confírmala en una línea y sigue con lo que falta: ${datosOk() ? 'ya tiene sus datos, así que envía el formulario Shalom con los datos de pago y pide la captura del adelanto' : 'si en sus mensajes ya están su nombre y DNI, envía el formulario Shalom con los datos de pago y pide la captura del adelanto; si falta alguno, pídelo'}. ${hasCaptura ? '' : 'Todavía NO envió la captura del pago: NO uses el caso yape_sede ni digas que tu compañera valida el pago.'}`;
+    system += `\n\n## LA CLIENTA ACABA DE ELEGIR SU AGENCIA: ${tapped.f}\n${tapped.escrita ? 'La escribió ella y es una agencia real del sistema. ' : ''}En el formulario escribe exactamente «${cur === 'olva' ? 'Olva' : 'Shalom'}: ${tapped.f} 🚚📦» (solo ciudad y agencia, sin dirección). Confírmala en una línea y sigue con lo que falta: ${datosOk() ? 'ya tiene sus datos, así que envía el formulario Shalom con los datos de pago y pide la captura del adelanto' : 'si en sus mensajes ya están su nombre y DNI, envía el formulario Shalom con los datos de pago y pide la captura del adelanto; si falta alguno, pídelo'}. ${hasCaptura ? '' : 'Todavía NO envió la captura del pago: NO uses el caso yape_sede ni digas que tu compañera valida el pago.'}`;
   }
   let near = null;
   // Busca agencias con lo último que escribió + su destino, sin su nombre: un apellido («Flores», «Trujillo») no es su ciudad
@@ -1559,6 +1562,20 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
     if (reply.mensajes.length < antes && !reply.mensajes.some((m) => String(m.texto || '').trim())) {
       reply.mensajes.push({ texto: `¡Gracias${vars.nombre ? `, ${String(vars.nombre).trim().split(/\s+/)[0]}` : ''}! 💕 Ahora elige la agencia Shalom donde vas a recoger 👇` });
     }
+  }
+  // En el formulario, «Shalom:» / «Olva:» llevan solo la sede corta (ciudad + agencia), sin dirección (pedido de Jordan, 7 dic)
+  if (sendIt) {
+    const corta = vars.sede_shalom ? sedeCorta(vars.sede_shalom) : '';
+    reply.mensajes = reply.mensajes.map((m) => {
+      const t = String(m.texto || '');
+      if (!/^\s*(?:\S+\s+)?(shalom|olva)\s*:/im.test(t)) return m;
+      return { ...m, texto: t.replace(/^(\s*(?:\S+\s+)?)(shalom|olva)\s*:\s*([^\n]*)$/gim, (x, pre, cur, resto) => {
+        const emo = (resto.match(/[🚚📦\s]+$/u) || [' 🚚📦'])[0];
+        const sede = resto.replace(/[🚚📦\s]+$/u, '').trim();
+        if (!sede || /^\[/.test(sede) || (!corta && !/ — |\(/.test(sede))) return x;
+        return `${pre}${cur}: ${corta || sedeCorta(sede)}${emo.startsWith(' ') ? emo : ` ${emo}`}`;
+      }) };
+    });
   }
   // «✅ PEDIDO LISTO» lo manda el equipo al poner ✅ LIMA (Mensaje al agendar): la IA no lo repite (pedido de Jordan, 2 dic)
   if (sendIt && cfgOf(store).al_agendar?.on) {

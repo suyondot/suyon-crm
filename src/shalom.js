@@ -1,7 +1,7 @@
 // Conector con «Shalom API Peru» (servicio de un tercero, no oficial de Shalom).
 // La clave va como secreto SHALOM_API_KEY en Cloudflare. Base cambiable con la variable SHALOM_API_BASE.
 import { zonasSin } from './orders.js';
-import { now, fail, titulo } from './util.js';
+import { now, fail, titulo, armarSede } from './util.js';
 
 const KEY = 'shalom';
 export const DEFAULT_SHALOM = {
@@ -436,6 +436,7 @@ export function agencyOptions(list) {
     for (let i = 2; used.has(title.toLowerCase()); i++) title = `${nm.slice(0, max - 4)} ${i}`;
     used.add(title.toLowerCase());
     const desc = [a.km != null ? `a ${a.km} km` : null, titulo(a.address), titulo(a.dist)].filter(Boolean).join(' · ');
-    return { title, desc: desc.length > 72 ? `${desc.slice(0, 71)}…` : desc, full: `${nm} — ${titulo(a.address || '')} (${[a.dist, a.prov, a.dep].filter(Boolean).map(titulo).join(', ')})` };
+    // full = lo que se guarda como sede y va al formulario: corto, «ciudad + agencia» (la dirección va en desc)
+    return { title, desc: desc.length > 72 ? `${desc.slice(0, 71)}…` : desc, full: armarSede(a.name, a.dist || a.prov, a.dep) };
   });
 }

@@ -1,5 +1,5 @@
 // Pedidos: 3 caminos (contraentrega Lima, contraentrega provincia, agencia) con sus estados
-import { now, clip, fail, localDay, titulo } from './util.js';
+import { now, clip, fail, localDay, titulo, sedeCorta } from './util.js';
 import { colorsOf, tallaOf } from './catalogo.js';
 import { entregaDia, loadSettings } from './bot.js';
 
@@ -502,7 +502,7 @@ export function formText(d, cfg) {
     const adel = Number(d.adelanto) || 0;
     // La sede va al lado de Shalom / Olva (pedido de Jordan: lo pega así en su grupo)
     const cur = d.courier === 'olva' ? 'Olva' : 'Shalom';
-    return [`${cur}: ${String(d.sede || '').trim() ? `${titulo(String(d.sede).trim())} ` : ''}🚚📦`, '', `➡️ Nombre: ${titulo(d.nombre || '')}`, `➡️ DNI: ${d.dni || ''}`, `➡️ CEL: ${String(d.celular || '').replace(/^51(?=9\d{8}$)/, '')}`, '', pedido, '',
+    return [`${cur}: ${String(d.sede || '').trim() ? `${sedeCorta(d.sede)} ` : ''}🚚📦`, '', `➡️ Nombre: ${titulo(d.nombre || '')}`, `➡️ DNI: ${d.dni || ''}`, `➡️ CEL: ${String(d.celular || '').replace(/^51(?=9\d{8}$)/, '')}`, '', pedido, '',
       `Monto total: ${money(d.total)}`, ...(adel ? [`Adelanto: ${money(adel)}`, `Monto restante: ${money(Math.max(0, d.total - adel))}`] : [])].join('\n');
   }
   // Lima con el distrito al lado («Envío para: Lima - Los Olivos»)
@@ -530,7 +530,7 @@ export function draftFromChat(chat, store) {
     distrito: v.distrito || '',
     direccion: v.direccion || '',
     ciudad: modo !== 'lima' ? v.destino || '' : '',
-    sede: v.sede_shalom || '',
+    sede: sedeCorta(v.sede_shalom || ''),
     items,
     total: priceFor(u, cfg),
     adelanto: modo === 'agencia' ? Number(cfg.adelanto) || 0 : 0,

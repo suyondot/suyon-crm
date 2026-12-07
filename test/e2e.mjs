@@ -2585,7 +2585,7 @@ try {
     assert.match(list.body, /Agencias Shalom en JULIACA/i);
     assert.ok(JSON.stringify(list.extra || '').toLowerCase().includes('juliaca terminal'), 'lista para tocar');
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'JULIACA TERMINAL' });
-    assert.match(sm.chat.vars.sede_shalom, /^Juliaca Terminal — Av\. Circunvalación 45 \(Juliaca, San Román, Puno\)$/, 'queda la sede exacta, en mayúsculas y minúsculas');
+    assert.equal(sm.chat.vars.sede_shalom, 'Juliaca Terminal', 'queda la sede corta (ciudad + agencia), sin dirección');
     // Manda su ubicación de WhatsApp (cerca de Juliaca): las agencias más cercanas, la primera Juliaca Terminal
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' });
@@ -2609,7 +2609,7 @@ try {
     let lo = sm.messages.filter((m) => m.sender === 'bot').pop();
     assert.match(lo.body, /Agencias Olva en ILAVE/i);
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'ILAVE' });
-    assert.match(sm.chat.vars.sede_shalom, /^Ilave — Jr\. Huancane 120/);
+    assert.equal(sm.chat.vars.sede_shalom, 'Puno Ilave');
     assert.equal(sm.chat.vars.courier, 'olva');
     // En Juliaca hay Shalom: va Shalom, salvo que pida Olva
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
@@ -2699,7 +2699,7 @@ try {
     await conDatos(await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' }));
     n = iaCalls.length;
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'Ana Pérez\n70000003\nRecojo en Shalom terminal de Juliaca' });
-    assert.match(sm.chat.vars.sede_shalom, /^JULIACA TERMINAL — Av\. Circunvalación 45/i, 'la que escribió = la agencia real');
+    assert.match(sm.chat.vars.sede_shalom, /^Juliaca Terminal$/i, 'la que escribió = la agencia real');
     assert.match(iaCalls.slice(n).pop().system, /ELEGIR SU AGENCIA: JULIACA TERMINAL[\s\S]*La escribió ella/i);
     assert.ok(!sm.messages.some((m) => /Agencias Shalom en/.test(m.body || '')), 'ya la eligió: no manda la lista');
     // Escribe una agencia que no está en el sistema: no se guarda, sale la lista y el formulario espera a que elija
