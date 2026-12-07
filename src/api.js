@@ -271,6 +271,7 @@ api.post('/invites/:token/accept', async (c) => {
     stmts.push(db.prepare('INSERT OR IGNORE INTO member_stores (user_id, store_id) SELECT ?, id FROM stores WHERE id = ? AND company_id = ?').bind(user.id, sid, inv.company_id));
   }
   await db.batch(stmts);
+  if (inv.role === 'tienda') await heredarIA(db, user.id, inv.company_id);
   await createSession(c, user.id);
   return c.json(await mePayload(c));
 });
@@ -370,6 +371,26 @@ api.delete('/companies/:id/invites/:inviteId', async (c) => {
   return c.json({ ok: true });
 });
 
+// Dueño de tienda con su propia clave de IA (ej. D´Loire): TODAS sus tiendas usan esa clave, también las que
+// le crea o le asigna el dueño (caso real 7 dic: «D' Loire Short» quedó con la clave de Jordan y, cuando se acabó
+// ese saldo, salía «Estamos validando»). Solo cambia tiendas que estaban con la clave del sistema o sin ajustes.
+const CLAVES_SISTEMA = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'];
+async function heredarIA(db, userId, companyId) {
+  const { results } = await db.prepare(
+    `SELECT s.id, b.ia_secret, b.ia_model FROM member_stores ms JOIN stores s ON s.id = ms.store_id LEFT JOIN bot_settings b ON b.store_id = s.id
+     WHERE ms.user_id = ? AND s.company_id = ? ORDER BY s.id`
+  ).bind(userId, companyId).all();
+  const propias = results.filter((r) => r.ia_secret && !CLAVES_SISTEMA.includes(r.ia_secret));
+  if (!propias.length || new Set(propias.map((r) => r.ia_secret)).size > 1) return;
+  const { ia_secret, ia_model } = propias[0];
+  const t = Date.now();
+  const stmts = [];
+  for (const r of results.filter((x) => !x.ia_secret || CLAVES_SISTEMA.includes(x.ia_secret))) {
+    stmts.push(db.prepare('INSERT INTO bot_settings (store_id, ia_secret, ia_model, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (store_id) DO UPDATE SET ia_secret = excluded.ia_secret, updated_at = excluded.updated_at').bind(r.id, ia_secret, ia_model || 'claude-haiku-5-5', t));
+  }
+  if (stmts.length) await db.batch(stmts);
+}
+
 async function ownersLeft(db, companyId, exceptUser) {
   const r = await db.prepare("SELECT COUNT(*) AS n FROM memberships WHERE company_id = ? AND role = 'dueno' AND user_id != ?").bind(companyId, exceptUser).first();
   return r.n;
@@ -389,6 +410,7 @@ api.patch('/companies/:id/members/:userId', async (c) => {
   ];
   for (const sid of storeIds) stmts.push(db.prepare('INSERT OR IGNORE INTO member_stores (user_id, store_id) SELECT ?, id FROM stores WHERE id = ? AND company_id = ?').bind(userId, sid, co.id));
   await db.batch(stmts);
+  if (role === 'tienda') await heredarIA(db, userId, co.id);
   return c.json({ ok: true });
 });
 
@@ -492,12 +514,7 @@ api.post('/companies/:id/stores', async (c) => {
   if (co.role !== 'dueno') {
     const u = await requireUser(c);
     await db.prepare('INSERT OR IGNORE INTO member_stores (user_id, store_id) VALUES (?, ?)').bind(u.id, storeId).run();
-    // Si su otra tienda usa su propia IA (su clave, no la del dueño), la tienda nueva usa la misma
-    const prev = await db.prepare(
-      `SELECT b.ia_secret, b.ia_model FROM member_stores ms JOIN stores s ON s.id = ms.store_id JOIN bot_settings b ON b.store_id = s.id
-       WHERE ms.user_id = ? AND s.company_id = ? AND s.id != ? AND b.ia_secret IS NOT NULL AND b.ia_secret NOT IN ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY') ORDER BY s.id LIMIT 1`
-    ).bind(u.id, co.id, storeId).first();
-    if (prev) await db.prepare('INSERT OR IGNORE INTO bot_settings (store_id, ia_secret, ia_model, updated_at) VALUES (?, ?, ?, ?)').bind(storeId, prev.ia_secret, prev.ia_model, Date.now()).run();
+    await heredarIA(db, u.id, co.id);
   }
   c.set('access', undefined);
   return c.json({ ...(await mePayload(c)), store_id: storeId });
