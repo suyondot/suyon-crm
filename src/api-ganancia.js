@@ -2,7 +2,7 @@
 // el CPA real (por agendado y por entregado) y la ganancia estimada con el costo de cada producto.
 import { Hono } from 'hono';
 import { now, fail, clip, tzOffset, localDay } from './util.js';
-import { storeFor } from './auth.js';
+import { storeFor, loadAccess } from './auth.js';
 import { cfgOf } from './orders.js';
 import { title } from './catalogo.js';
 
@@ -146,8 +146,11 @@ r.patch('/stores/:id/costos', async (c) => {
 /* ---------- Reporte: gasto, CPA y ganancia por día ---------- */
 r.get('/stores/:id/ganancia', async (c) => {
   const st = await storeFor(c, c.req.param('id'), 'config');
+  return c.json(await calcGanancia(c.env.DB, st, c.req.query()));
+});
+
+async function calcGanancia(db0, st, q) {
   const tz = st.timezone || 'America/Lima';
-  const q = c.req.query();
   const today = localDay(now(), tz);
   const re = /^\d{4}-\d{2}-\d{2}$/;
   const desde = re.test(q.desde || '') ? q.desde : today;
@@ -156,7 +159,7 @@ r.get('/stores/:id/ganancia', async (c) => {
   const t0 = dayStart(desde, tz);
   const t1 = dayStart(hasta, tz) + DAY;
   if (t1 - t0 > 93 * DAY) fail(400, 'Elige como máximo 3 meses.');
-  const db = c.env.DB;
+  const db = db0;
   const cfg = cfgOf(st);
   const costos = costosOf(st);
   const shop = st.canal === 'shopify';
@@ -255,12 +258,55 @@ r.get('/stores/:id/ganancia', async (c) => {
   const producto = title(cfg.producto || '') || '';
   const pedir_costo = costos.costo == null ? 'nuevo'
     : (costos.costo_de && producto && norm(costos.costo_de) !== norm(producto) ? 'cambio' : false);
-  return c.json({
+  return {
     desde, hasta, canal: st.canal || 'mensajes', tienda: st.name, producto, pedir_costo, dias, totales: T,
     costos: { ...costos, costo: costoDe(costos, producto) },
     tasa: { lima: { ...tasa.lima, v: r2(tasa.lima.v) }, prov: { ...tasa.prov, v: r2(tasa.prov.v) } },
     hay_gasto: T.gasto > 0,
-  });
+  };
+}
+
+/* ---------- Todas mis tiendas juntas (pedido de Jordan, 7 dic): cada tienda se calcula con sus costos y se suma ---------- */
+const SUMA = ['meta', 'tiktok', 'gasto', 'leads', 'agendados', 'entregados', 'caidos', 'pendientes', 'sin_agendar', 'ventas', 'ventas_entregadas', 'ganancia_real', 'ganancia_est'];
+r.get('/ganancia-total', async (c) => {
+  const { stores } = await loadAccess(c);
+  const mias = stores.filter((s) => !s.company_blocked && ['dueno', 'tienda'].includes(s.role));
+  const q = c.req.query();
+  const res = [];
+  for (let i = 0; i < mias.length; i += 4) {
+    res.push(...(await Promise.all(mias.slice(i, i + 4).map((st) => calcGanancia(c.env.DB, st, q).then((g) => ({ st, g })).catch(() => null)))));
+  }
+  const ok = res.filter(Boolean);
+  if (!ok.length) return c.json({ dias: [], totales: {}, tiendas: [] });
+  const D = new Map();
+  for (const { g } of ok) {
+    for (const d of g.dias) {
+      const x = D.get(d.day) || Object.fromEntries([['day', d.day], ...SUMA.map((k) => [k, 0])]);
+      for (const k of SUMA) x[k] += d[k] || 0;
+      D.set(d.day, x);
+    }
+  }
+  const dias = [...D.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
+  const T = Object.fromEntries(SUMA.map((k) => [k, 0]));
+  for (const d of dias) {
+    for (const k of SUMA) d[k] = r2(d[k]);
+    d.cpa_lead = d.leads && d.gasto ? r2(d.gasto / d.leads) : null;
+    d.cpa_agendado = d.agendados && d.gasto ? r2(d.gasto / d.agendados) : null;
+    d.cpa_entregado = d.entregados && d.gasto ? r2(d.gasto / d.entregados) : null;
+    for (const k of SUMA) T[k] += d[k];
+  }
+  for (const k of SUMA) T[k] = r2(T[k]);
+  T.cpa_lead = T.leads && T.gasto ? r2(T.gasto / T.leads) : null;
+  T.cpa_agendado = T.agendados && T.gasto ? r2(T.gasto / T.agendados) : null;
+  T.cpa_entregado = T.entregados && T.gasto ? r2(T.gasto / T.entregados) : null;
+  T.roas = T.gasto ? r2(T.ventas / T.gasto) : null;
+  T.cierre = T.leads ? T.agendados / T.leads : null;
+  const tiendas = ok.map(({ st, g }) => ({
+    id: st.id, name: st.name, color: st.color, producto: g.producto, pedir_costo: g.pedir_costo,
+    gasto: g.totales.gasto, leads: g.totales.leads, agendados: g.totales.agendados, entregados: g.totales.entregados, pendientes: g.totales.pendientes,
+    cpa_agendado: g.totales.cpa_agendado, ventas: g.totales.ventas, roas: g.totales.roas, ganancia_est: g.totales.ganancia_est, ganancia_real: g.totales.ganancia_real,
+  })).sort((a, b) => b.ventas - a.ventas || b.gasto - a.gasto);
+  return c.json({ desde: ok[0].g.desde, hasta: ok[0].g.hasta, dias, totales: T, tiendas, hay_gasto: T.gasto > 0 });
 });
 
 /* ---------- Para la franja de arriba: gasto y CPA del periodo (solo quien maneja la tienda) ---------- */

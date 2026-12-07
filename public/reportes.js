@@ -4,7 +4,7 @@ export function initReportes(ctx) {
   H = ctx;
 }
 const e = (s) => H.esc(s);
-const R = { range: 'hoy', desde: null, hasta: null, data: null, metric: 'ventas', wmetric: 'pedidos', storeId: null, canal: null, loading: false, view: 'resumen', ad: '', zona: '', open: null };
+const R = { gscope: 'tienda', range: 'hoy', desde: null, hasta: null, data: null, metric: 'ventas', wmetric: 'pedidos', storeId: null, canal: null, loading: false, view: 'resumen', ad: '', zona: '', open: null };
 const web = () => H.store()?.canal === 'shopify';
 const money = (n) => `S/${Number(n || 0).toLocaleString('es-PE', { maximumFractionDigits: 2 })}`;
 const fmt = (n) => Number(n || 0).toLocaleString('es-PE');
@@ -80,11 +80,12 @@ async function load() {
     const din = R.view === 'dinero';
     const gan = R.view === 'ganancia';
     const extra = emb ? `&ad=${encodeURIComponent(R.ad)}&zona=${R.zona}` : '';
-    R.data = await H.api('GET', `/stores/${H.S.storeId}/${gan ? 'ganancia' : din ? 'dinero' : web() ? 'reporte-web' : emb ? 'embudo' : 'reporte'}?desde=${desde}&hasta=${hasta}${extra}`);
+    R.data = gan && R.gscope === 'todas' ? await H.api('GET', `/ganancia-total?desde=${desde}&hasta=${hasta}`) : await H.api('GET', `/stores/${H.S.storeId}/${gan ? 'ganancia' : din ? 'dinero' : web() ? 'reporte-web' : emb ? 'embudo' : 'reporte'}?desde=${desde}&hasta=${hasta}${extra}`);
     R.data._web = web();
     R.data._embudo = emb;
     R.data._dinero = din;
     R.data._ganancia = gan;
+    R.data._todas = gan && R.gscope === 'todas';
   } catch (er) {
     const b = H.$('#repbody');
     if (b) b.innerHTML = `<div class="err">${e(er.message)}</div>`;
@@ -376,7 +377,54 @@ const soles = (n) => (n == null ? '—' : `S/${Number(n).toLocaleString('es-PE',
 const signo = (n) => `<b class="${n >= 0 ? 'gpos' : 'gneg'}">${n < 0 ? '−' : ''}${soles(Math.abs(n))}</b>`;
 const ddmm = (d) => `${d.slice(8)}/${d.slice(5, 7)}`;
 
+// Esta tienda / Todas mis tiendas (solo si maneja más de una)
+function gscopeBar() {
+  const mias = (H.S.me?.stores || []).filter((s) => ['dueno', 'tienda'].includes(s.role));
+  if (mias.length < 2) return '';
+  return `<div class="gscope" role="tablist">${[['tienda', 'Esta tienda'], ['todas', `Todas mis tiendas (${mias.length})`]].map(([k, l]) => `<button class="chip" data-gscope="${k}" aria-pressed="${R.gscope === k}">${l}</button>`).join('')}</div>`;
+}
+function bindGscope(box) {
+  box.querySelectorAll('[data-gscope]').forEach((b) => (b.onclick = () => {
+    if (R.gscope === b.dataset.gscope) return;
+    R.gscope = b.dataset.gscope;
+    box.innerHTML = '<div class="empty"><span class="spin"></span></div>';
+    load();
+  }));
+}
+
+function drawGananciaTotal(box, d) {
+  const t = d.totales;
+  const when = H.$('#repwhen');
+  if (when) when.textContent = d.desde === d.hasta ? new Date(d.desde + 'T12:00').toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' }) : `${ddmm(d.desde)} al ${ddmm(d.hasta)}`;
+  const faltan = d.tiendas.filter((x) => x.pedir_costo);
+  const filas = d.dias.slice().reverse();
+  box.innerHTML = `${gscopeBar()}
+    <p class="rsub" style="margin:0 0 10px">Todas tus tiendas sumadas. Cada una se calcula con sus propios costos, precios y tasa de entrega. El gasto de publicidad se anota dentro de cada tienda (en «Esta tienda»).</p>
+    ${faltan.length ? `<div class="warnbox" style="margin:0 0 12px">Falta el costo de la prenda en: <b>${faltan.map((x) => e(x.name)).join(', ')}</b>. Entra a cada una en «Esta tienda» y te lo pregunta; mientras tanto su ganancia sale sin el costo.</div>` : ''}
+    ${!d.hay_gasto ? '<div class="infobox" style="margin:0 0 12px">Todavía no anotas gasto en publicidad para estas fechas en ninguna tienda.</div>' : ''}
+    <div class="rtiles">
+      ${tile('Gasto en publicidad', soles(t.gasto), `Meta ${soles(t.meta)} · TikTok ${soles(t.tiktok)}`, 'hi')}
+      ${tile('Leads', fmt(t.leads), t.cpa_lead != null ? `${soles(t.cpa_lead)} por lead` : '—')}
+      ${tile('Agendados (✅)', fmt(t.agendados), t.cpa_agendado != null ? `CPA agendado: <b>${soles(t.cpa_agendado)}</b>` : 'CPA agendado: —', 'hi')}
+      ${tile('Entregados / recogidos', fmt(t.entregados), `CPA entregado: <b>${soles(t.cpa_entregado)}</b>`)}
+      ${tile('Vendido (agendados)', soles(t.ventas), t.roas != null ? `ROAS ${t.roas.toFixed(2)}` : '—')}
+      ${tile('Ganancia estimada', signo(t.ganancia_est), `con ${fmt(t.pendientes)} por entregar`, 'hi')}
+      ${tile('Ganancia ya segura', signo(t.ganancia_real), 'solo entregados, menos todo el gasto')}
+      ${tile('Tasa de cierre', t.cierre != null ? pct(t.cierre) : '—', 'agendados ÷ leads')}
+    </div>
+    <section class="rcard rwide"><h3>Por tienda</h3>
+      <div class="rtable"><table><thead><tr><th>Tienda</th><th class="r">Gasto</th><th class="r">Leads</th><th class="r">Agend.</th><th class="r">CPA agend.</th><th class="r">Entreg.</th><th class="r">Vendido</th><th class="r">ROAS</th><th class="r">Ganancia est.</th></tr></thead><tbody>
+      ${d.tiendas.map((x) => `<tr><td><i class="sdot" style="background:${e(x.color || '#888')}"></i> ${e(x.name)}${x.pedir_costo ? ' <small class="gneg">falta costo</small>' : ''}</td><td class="r mono">${x.gasto ? soles(x.gasto) : '—'}</td><td class="r mono">${fmt(x.leads)}</td><td class="r mono">${fmt(x.agendados)}</td><td class="r mono">${soles(x.cpa_agendado)}</td><td class="r mono">${fmt(x.entregados)}${x.pendientes ? `<small>${x.pendientes} en camino</small>` : ''}</td><td class="r mono">${soles(x.ventas)}</td><td class="r mono">${x.roas != null ? x.roas.toFixed(2) : '—'}</td><td class="r mono">${x.gasto || x.agendados ? signo(x.ganancia_est) : '—'}</td></tr>`).join('')}
+      </tbody></table></div></section>
+    <section class="rcard rwide"><h3>Día por día (todas juntas)</h3>
+      <div class="rtable"><table><thead><tr><th>Día</th><th class="r">Gasto</th><th class="r">Leads</th><th class="r">Agend.</th><th class="r">CPA agend.</th><th class="r">Entreg.</th><th class="r">Vendido</th><th class="r">Ganancia est.</th></tr></thead><tbody>
+      ${filas.map((x) => `<tr><td>${e(ddmm(x.day))}</td><td class="r mono">${x.gasto ? soles(x.gasto) : '—'}</td><td class="r mono">${fmt(x.leads)}</td><td class="r mono">${fmt(x.agendados)}</td><td class="r mono">${soles(x.cpa_agendado)}</td><td class="r mono">${fmt(x.entregados)}</td><td class="r mono">${soles(x.ventas)}</td><td class="r mono">${x.gasto || x.agendados ? signo(x.ganancia_est) : '—'}</td></tr>`).join('')}
+      </tbody></table></div></section>`;
+  bindGscope(box);
+}
+
 function drawGanancia(box, d) {
+  if (d._todas) return drawGananciaTotal(box, d);
   const t = d.totales;
   const co = d.costos;
   const when = H.$('#repwhen');
@@ -386,7 +434,7 @@ function drawGanancia(box, d) {
 
   // Antes de empezar: una sola pregunta por tienda (y otra vez si la tienda cambió de producto)
   if (d.pedir_costo) {
-    box.innerHTML = `
+    box.innerHTML = `${gscopeBar()}
       <form class="rcard rwide gask" id="g-ask">
         <h3>${d.pedir_costo === 'cambio' ? `Esta tienda ahora vende ${e(prod)}` : 'Antes de empezar, una pregunta'}</h3>
         <p class="rsub">${d.pedir_costo === 'cambio' ? `Antes el costo era de ${e(co.costo_de)}. ` : ''}Para sacarte la ganancia de <b>${e(d.tienda || 'esta tienda')}</b> necesito saber:</p>
@@ -394,6 +442,7 @@ function drawGanancia(box, d) {
         <p class="note" style="margin:8px 0">Lo que pagas por cada prenda (a tu proveedor o lo que te cuesta hacerla). El empaque (${soles(co.packaging)}) y el envío (Lima ${soles(co.envio_lima)}, provincia ${soles(co.envio_prov)}) ya están puestos; los cambias después si quieres.</p>
         <div class="err" hidden></div><div><button class="send" type="submit">Guardar y ver mi reporte</button></div>
       </form>`;
+    bindGscope(box);
     H.$('#g-ask').onsubmit = async (ev) => {
       ev.preventDefault();
       const v = ev.target.costo.value.trim().replace(',', '.');
@@ -419,7 +468,7 @@ function drawGanancia(box, d) {
   if (!R.gday || R.gday < d.desde || R.gday > d.hasta) R.gday = d.hasta > localDay(0, tz) ? localDay(0, tz) : d.hasta;
   const pctTasa = (x) => `${Math.round(x.v * 100)} %${x.real ? '' : ' (supuesto)'}`;
   const filas = d.dias.slice().reverse();
-  box.innerHTML = `
+  box.innerHTML = `${gscopeBar()}
     <section class="rcard rwide gform"><div class="rch"><h3>Anotar gasto en publicidad · ${e(d.tienda || '')}</h3></div>
       <p class="rsub">Copia lo que gastaste ese día en el Administrador de anuncios de Meta y en TikTok Ads para esta tienda. Si cambias un monto, se reemplaza.</p>
       <div class="gfields">
@@ -484,6 +533,7 @@ function drawGanancia(box, d) {
       }
     }).catch(() => {});
   };
+  bindGscope(box);
   fill();
   H.$('#g-day').onchange = () => { R.gday = H.$('#g-day').value; fill(); };
   H.$('#g-save').onclick = async () => {

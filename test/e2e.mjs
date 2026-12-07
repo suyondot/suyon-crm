@@ -1488,6 +1488,11 @@ try {
     // la franja de arriba muestra el CPA al dueño
     const k = await call('GET', `/api/stores/${store.id}/kpi?p=7d`);
     assert.equal(k.gasto, 88, JSON.stringify(k));
+    // todas mis tiendas juntas: suma lo de cada tienda
+    const gt = await call('GET', `/api/ganancia-total?desde=${hoy}&hasta=${hoy}`);
+    assert.equal(gt.totales.gasto, 88, JSON.stringify(gt.totales));
+    assert.ok(gt.tiendas.length >= 1 && gt.tiendas.some((x) => x.id === store.id && x.gasto === 88), JSON.stringify(gt.tiendas));
+    assert.equal(gt.totales.agendados, gt.tiendas.reduce((a, x) => a + x.agendados, 0));
     // borrar el gasto: monto vacío
     await call('PUT', `/api/stores/${store.id}/gasto-ads`, { day: hoy, filas: [{ platform: 'meta', monto: '' }, { platform: 'tiktok', monto: '' }] });
     assert.equal((await call('GET', `/api/stores/${store.id}/ganancia?desde=${hoy}&hasta=${hoy}`)).totales.gasto, 0);
