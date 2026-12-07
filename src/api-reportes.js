@@ -616,3 +616,177 @@ r.get('/stores/:id/embudo', async (c) => {
 
   return c.json({ desde, hasta, etapas, peor, total: n[0], anuncios: [...ads.values()].sort((a, b) => b.n - a.n), seguimientos });
 });
+
+/* ---------------- Reportes de todas MIS tiendas juntas (7 dic 2026, pedido de Jordan) ---------------- */
+// Cada persona ve sumadas SOLO sus tiendas: el dueño de la empresa, las suyas (sin las de otras personas, ia_ajena);
+// el dueño de tienda, las que le asignaron; el alumno, las de su empresa. Se arma pidiendo el reporte de cada tienda
+// (el mismo de «Esta tienda», con los mismos permisos) y sumándolos.
+export function misTiendas(stores) {
+  return stores.filter((s) => !s.company_blocked && (s.role === 'tienda' || (s.role === 'dueno' && !s.ia_ajena)));
+}
+
+async function deCadaTienda(c, tiendas, pathOf) {
+  const cookie = c.req.header('cookie') || '';
+  const out = [];
+  for (let i = 0; i < tiendas.length; i += 4) {
+    const parte = await Promise.all(tiendas.slice(i, i + 4).map(async (st) => {
+      try {
+        const res = await r.request(pathOf(st), { headers: { cookie } }, c.env, c.executionCtx);
+        return res.ok ? { st, d: await res.json() } : { st, error: res.status };
+      } catch (er) {
+        return { st, error: er.message };
+      }
+    }));
+    out.push(...parte);
+  }
+  return out;
+}
+
+const r2 = (x) => Math.round((Number(x) || 0) * 100) / 100;
+// Suma series de varias tiendas por su etiqueta (todas usan las mismas fechas)
+function sumarSeries(listas, keys) {
+  const m = new Map();
+  for (const l of listas) for (const s of l || []) {
+    const x = m.get(s.label) || Object.fromEntries([['label', s.label], ...keys.map((k) => [k, 0])]);
+    for (const k of keys) x[k] += Number(s[k]) || 0;
+    m.set(s.label, x);
+  }
+  return [...m.values()];
+}
+const sumarTop = (listas, n = 10) => {
+  const m = new Map();
+  for (const l of listas) for (const x of l || []) m.set(x.name, (m.get(x.name) || 0) + (Number(x.value) || 0));
+  return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([name, value]) => ({ name, value }));
+};
+
+r.get('/reportes-total', async (c) => {
+  const { loadAccess } = await import('./auth.js');
+  const { stores } = await loadAccess(c);
+  const tiendas = misTiendas(stores);
+  const q = c.req.query();
+  const re = /^\d{4}-\d{2}-\d{2}$/;
+  const desde = re.test(q.desde || '') ? q.desde : localDay(now(), 'America/Lima');
+  const hasta = re.test(q.hasta || '') ? q.hasta : desde;
+  const tipo = ['resumen', 'dinero', 'embudo'].includes(q.tipo) ? q.tipo : 'resumen';
+  const qs = `desde=${desde}&hasta=${hasta}`;
+  const base = { desde, hasta, tipo, total_tiendas: tiendas.length };
+
+  if (tipo === 'resumen') {
+    const res = await deCadaTienda(c, tiendas, (st) => `/stores/${st.id}/${st.canal === 'shopify' ? 'reporte-web' : 'reporte'}?${qs}`);
+    const filas = [];
+    const series = [];
+    const lugares = [];
+    let oneDay = false;
+    for (const { st, d, error } of res) {
+      if (!d) { filas.push({ id: st.id, name: st.name, color: st.color, error: true }); continue; }
+      oneDay = d.oneDay;
+      const t = d.totales;
+      const web = st.canal === 'shopify';
+      const f = {
+        id: st.id, name: st.name, color: st.color, canal: web ? 'shopify' : 'mensajes',
+        leads: web ? t.pedidos : t.chats,
+        ventas: web ? t.confirmados : t.ventas,
+        monto: r2(t.monto),
+        lima: t.lima || 0, provincia: t.provincia || 0,
+        entregados: t.entregados || 0,
+        mensajes: web ? null : t.mensajes,
+      };
+      f.tasa = f.leads ? f.ventas / f.leads : null;
+      filas.push(f);
+      series.push((d.series || []).map((s) => ({ label: s.label, leads: web ? s.pedidos : s.chats, ventas: web ? s.confirmados : s.ventas, mensajes: web ? 0 : s.mensajes })));
+      lugares.push(d.lugares);
+    }
+    const ok = filas.filter((f) => !f.error);
+    const T = { leads: 0, ventas: 0, monto: 0, lima: 0, provincia: 0, entregados: 0, mensajes: 0 };
+    for (const f of ok) for (const k of Object.keys(T)) T[k] += Number(f[k]) || 0;
+    T.monto = r2(T.monto);
+    T.tasa = T.leads ? T.ventas / T.leads : null;
+    return c.json({ ...base, oneDay, totales: T, tiendas: filas.sort((a, b) => (b.ventas || 0) - (a.ventas || 0)), series: sumarSeries(series, ['leads', 'ventas', 'mensajes']), lugares: sumarTop(lugares) });
+  }
+
+  if (tipo === 'dinero') {
+    const res = await deCadaTienda(c, tiendas, (st) => `/stores/${st.id}/dinero?${qs}`);
+    const T = { ventas: 0, bruto: 0, unidades: 0, cobrado: 0, por_cobrar: 0, lima: { n: 0, monto: 0 }, provincia: { n: 0, monto: 0 },
+      adelantos: { n: 0, monto: 0 }, entregados: { n: 0, monto: 0 }, cayeron: { n: 0, monto: 0 }, sin_agendar: { n: 0, monto: 0 } };
+    const filas = [];
+    const series = [];
+    const semanas = [];
+    const productos = new Map();
+    const promos = new Map();
+    const P = { ultimos7: 0, previos7: 0, semana_actual: 0, semana_anterior: 0, semana_ritmo: 0, proxima: 0, x2: 0, x3: 0, ventas7: 0 };
+    let oneDay = false;
+    let semanaDias = 1;
+    for (const { st, d } of res) {
+      if (!d) { filas.push({ id: st.id, name: st.name, color: st.color, error: true }); continue; }
+      oneDay = d.oneDay;
+      const t = d.totales;
+      for (const k of ['ventas', 'bruto', 'unidades', 'cobrado', 'por_cobrar']) T[k] += Number(t[k]) || 0;
+      for (const k of ['lima', 'provincia', 'adelantos', 'entregados', 'cayeron', 'sin_agendar']) { T[k].n += t[k].n; T[k].monto += t[k].monto; }
+      filas.push({ id: st.id, name: st.name, color: st.color, ventas: t.ventas, bruto: t.bruto, ticket: t.ticket, cobrado: t.cobrado, por_cobrar: t.por_cobrar, cayeron: t.cayeron.n, top: d.top_promo?.name || null });
+      series.push(d.series);
+      semanas.push(d.semanas);
+      for (const x of d.productos || []) {
+        const y = productos.get(x.name) || { name: x.name, unidades: 0, monto: 0 };
+        y.unidades += x.unidades; y.monto += x.monto;
+        productos.set(x.name, y);
+      }
+      for (const x of d.promos || []) {
+        const y = promos.get(x.qty) || { qty: x.qty, name: x.name, n: 0, monto: 0 };
+        y.n += x.n; y.monto += x.monto;
+        promos.set(x.qty, y);
+      }
+      const p = d.proyeccion;
+      for (const k of ['ultimos7', 'previos7', 'semana_actual', 'semana_anterior', 'semana_ritmo', 'proxima', 'x2', 'x3']) P[k] += Number(p[k]) || 0;
+      P.ventas7 += (p.ventas_dia || 0) * 7;
+      semanaDias = p.semana_dias;
+    }
+    T.ticket = T.ventas ? r2(T.bruto / T.ventas) : 0;
+    T.prendas = T.ventas ? T.unidades / T.ventas : 0;
+    for (const k of ['bruto', 'cobrado', 'por_cobrar']) T[k] = r2(T[k]);
+    for (const k of ['lima', 'provincia', 'adelantos', 'entregados', 'cayeron', 'sin_agendar']) T[k].monto = r2(T[k].monto);
+    const promoList = [...promos.values()].sort((a, b) => a.qty - b.qty).map((p) => ({ ...p, monto: r2(p.monto), share: T.ventas ? p.n / T.ventas : 0 }));
+    const sem = [];
+    for (const l of semanas) (l || []).forEach((s, i) => {
+      sem[i] ||= { label: s.label, monto: 0, ventas: 0, actual: s.actual };
+      sem[i].monto += s.monto; sem[i].ventas += s.ventas;
+    });
+    for (const s of sem) s.monto = r2(s.monto);
+    return c.json({
+      ...base, oneDay, totales: T, tiendas: filas.sort((a, b) => (b.bruto || 0) - (a.bruto || 0)),
+      promos: promoList, top_promo: [...promoList].sort((a, b) => b.n - a.n || b.monto - a.monto)[0] || null,
+      productos: [...productos.values()].map((x) => ({ ...x, monto: r2(x.monto) })).sort((a, b) => b.monto - a.monto).slice(0, 10),
+      series: sumarSeries(series, ['monto', 'ventas']).map((s) => ({ ...s, monto: r2(s.monto) })),
+      semanas: sem,
+      proyeccion: {
+        ...Object.fromEntries(Object.entries(P).map(([k, v]) => [k, r2(v)])),
+        promedio_dia: r2(P.ultimos7 / 7), ventas_dia: P.ventas7 / 7, semana_dias: semanaDias,
+        cambio: P.previos7 ? (P.ultimos7 - P.previos7) / P.previos7 : null,
+        ticket7: P.ventas7 ? r2(P.ultimos7 / P.ventas7) : 0,
+      },
+    });
+  }
+
+  // Embudo: solo tiendas que venden por mensajes (Shopify no tiene embudo de conversación)
+  const msj = tiendas.filter((s) => s.canal !== 'shopify');
+  const res = await deCadaTienda(c, msj, (st) => `/stores/${st.id}/embudo?${qs}`);
+  const orden = [];
+  const suma = new Map();
+  const filas = [];
+  for (const { st, d } of res) {
+    if (!d) { filas.push({ id: st.id, name: st.name, color: st.color, error: true }); continue; }
+    for (const e of d.etapas) {
+      if (!suma.has(e.key)) { suma.set(e.key, { key: e.key, label: e.label, n: 0 }); orden.push(e.key); }
+      suma.get(e.key).n += e.n;
+    }
+    const by = Object.fromEntries(d.etapas.map((e) => [e.key, e.n]));
+    const ult = d.etapas[d.etapas.length - 1];
+    filas.push({ id: st.id, name: st.name, color: st.color, llegaron: d.total, respondieron: by.respondieron || 0, datos: by.datos || 0, venta: by.compra || 0, final: ult?.n || 0, peor: d.peor ? `${d.peor.label} → ${d.peor.sig}` : null });
+  }
+  const etapas = orden.map((k) => suma.get(k));
+  etapas.forEach((e, j) => {
+    e.de_arriba = j ? (etapas[j - 1].n ? e.n / etapas[j - 1].n : null) : null;
+    e.del_total = etapas[0]?.n ? e.n / etapas[0].n : null;
+    e.quedaron = j < etapas.length - 1 ? Math.max(0, e.n - etapas[j + 1].n) : 0;
+  });
+  return c.json({ ...base, etapas, total: etapas[0]?.n || 0, tiendas: filas, sin_shopify: tiendas.length - msj.length });
+});

@@ -29,8 +29,13 @@ export function resetReportes() {
   R.data = null;
 }
 
+// Mis tiendas: las que son de esta persona (el dueño no suma las tiendas de otras personas)
+const misTiendas = () => (H.S.me?.stores || []).filter((s) => s.role === 'tienda' || (s.role === 'dueno' && !s.ia_ajena));
+const todas = () => R.gscope === 'todas' && misTiendas().length > 1;
 // Vistas: Resumen · Embudo (solo mensajes) · Dinero (solo quien maneja la tienda)
-const views = () => [['resumen', 'Resumen'], ...(web() ? [] : [['embudo', 'Embudo']]), ...(H.owner?.() ? [['dinero', '💰 Dinero'], ['ganancia', '📣 Publicidad y ganancia']] : [])];
+const views = () => todas()
+  ? [['resumen', 'Resumen'], ...(misTiendas().some((s) => s.canal !== 'shopify') ? [['embudo', 'Embudo']] : []), ['dinero', '💰 Dinero'], ['ganancia', '📣 Publicidad y ganancia']]
+  : [['resumen', 'Resumen'], ...(web() ? [] : [['embudo', 'Embudo']]), ...(H.owner?.() ? [['dinero', '💰 Dinero'], ['ganancia', '📣 Publicidad y ganancia']] : [])];
 
 export async function renderReportes(content) {
   if (!views().some(([k]) => k === R.view)) R.view = 'resumen';
@@ -42,6 +47,7 @@ export async function renderReportes(content) {
   const [d0, d1] = rangeDates();
   if (!R.desde) [R.desde, R.hasta] = [d0, d1];
   content.innerHTML = `<div class="rep">
+    ${gscopeBar()}
     <div class="rephead">
       ${views().length > 1 ? `<div class="seg" role="tablist" aria-label="Vista">${views().map(([k, l]) => `<button data-rv="${k}" aria-pressed="${R.view === k}">${l}</button>`).join('')}</div>` : ''}
       <div class="seg" role="tablist" aria-label="Periodo">${[['hoy', 'Hoy'], ['ayer', 'Ayer'], ['7', '7 días'], ['30', '30 días'], ['rango', 'Elegir fechas']].map(([k, l]) => `<button data-rr="${k}" aria-pressed="${R.range === k}">${l}</button>`).join('')}</div>
@@ -50,6 +56,12 @@ export async function renderReportes(content) {
     </div>
     <div id="repbody"><div class="empty" style="padding:60px"><span class="spin"></span></div></div>
   </div>`;
+  content.querySelectorAll('[data-gscope]').forEach((b) => (b.onclick = () => {
+    if (R.gscope === b.dataset.gscope) return;
+    R.gscope = b.dataset.gscope;
+    R.data = null;
+    renderReportes(content);
+  }));
   content.querySelector('.rephead').onclick = (ev) => {
     const v = ev.target.closest('[data-rv]');
     if (v) {
@@ -80,12 +92,15 @@ async function load() {
     const din = R.view === 'dinero';
     const gan = R.view === 'ganancia';
     const extra = emb ? `&ad=${encodeURIComponent(R.ad)}&zona=${R.zona}` : '';
-    R.data = gan && R.gscope === 'todas' ? await H.api('GET', `/ganancia-total?desde=${desde}&hasta=${hasta}`) : await H.api('GET', `/stores/${H.S.storeId}/${gan ? 'ganancia' : din ? 'dinero' : web() ? 'reporte-web' : emb ? 'embudo' : 'reporte'}?desde=${desde}&hasta=${hasta}${extra}`);
-    R.data._web = web();
-    R.data._embudo = emb;
+    const all = todas();
+    R.data = all
+      ? await H.api('GET', gan ? `/ganancia-total?desde=${desde}&hasta=${hasta}` : `/reportes-total?tipo=${R.view}&desde=${desde}&hasta=${hasta}`)
+      : await H.api('GET', `/stores/${H.S.storeId}/${gan ? 'ganancia' : din ? 'dinero' : web() ? 'reporte-web' : emb ? 'embudo' : 'reporte'}?desde=${desde}&hasta=${hasta}${extra}`);
+    R.data._web = !all && web();
+    R.data._embudo = R.view === 'embudo' && (all || !web());
     R.data._dinero = din;
     R.data._ganancia = gan;
-    R.data._todas = gan && R.gscope === 'todas';
+    R.data._todas = all;
   } catch (er) {
     const b = H.$('#repbody');
     if (b) b.innerHTML = `<div class="err">${e(er.message)}</div>`;
@@ -130,6 +145,9 @@ function draw() {
   const d = R.data;
   if (!box || !d) return;
   if (d._ganancia) return drawGanancia(box, d);
+  if (d._todas && d._dinero) return drawDineroTodas(box, d);
+  if (d._todas && d._embudo) return drawEmbudoTodas(box, d);
+  if (d._todas) return drawResumenTodas(box, d);
   if (d._dinero) return drawDinero(box, d);
   if (d._web) return drawWeb(box, d);
   if (d._embudo) return drawEmbudo(box, d);
@@ -378,19 +396,13 @@ const signo = (n) => `<b class="${n >= 0 ? 'gpos' : 'gneg'}">${n < 0 ? '−' : '
 const ddmm = (d) => `${d.slice(8)}/${d.slice(5, 7)}`;
 
 // Esta tienda / Todas mis tiendas (solo si maneja más de una)
+// Esta tienda / Todas mis tiendas: arriba de todos los reportes (solo si maneja más de una tienda suya)
 function gscopeBar() {
-  const mias = (H.S.me?.stores || []).filter((s) => s.role === 'tienda' || (s.role === 'dueno' && !s.ia_ajena));
+  const mias = misTiendas();
   if (mias.length < 2) return '';
-  return `<div class="gscope" role="tablist">${[['tienda', 'Esta tienda'], ['todas', `Todas mis tiendas (${mias.length})`]].map(([k, l]) => `<button class="chip" data-gscope="${k}" aria-pressed="${R.gscope === k}">${l}</button>`).join('')}</div>`;
+  return `<div class="gscope" role="tablist">${[['tienda', `Esta tienda · ${e(H.store()?.name || '')}`], ['todas', `Todas mis tiendas (${mias.length})`]].map(([k, l]) => `<button class="chip" data-gscope="${k}" aria-pressed="${(k === 'todas') === todas()}">${l}</button>`).join('')}</div>`;
 }
-function bindGscope(box) {
-  box.querySelectorAll('[data-gscope]').forEach((b) => (b.onclick = () => {
-    if (R.gscope === b.dataset.gscope) return;
-    R.gscope = b.dataset.gscope;
-    box.innerHTML = '<div class="empty"><span class="spin"></span></div>';
-    load();
-  }));
-}
+function bindGscope() {}
 
 function drawGananciaTotal(box, d) {
   const t = d.totales;
@@ -398,7 +410,7 @@ function drawGananciaTotal(box, d) {
   if (when) when.textContent = d.desde === d.hasta ? new Date(d.desde + 'T12:00').toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' }) : `${ddmm(d.desde)} al ${ddmm(d.hasta)}`;
   const faltan = d.tiendas.filter((x) => x.pedir_costo);
   const filas = d.dias.slice().reverse();
-  box.innerHTML = `${gscopeBar()}
+  box.innerHTML = `
     <p class="rsub" style="margin:0 0 10px">Todas tus tiendas sumadas. Cada una se calcula con sus propios costos, precios y tasa de entrega. El gasto de publicidad se anota dentro de cada tienda (en «Esta tienda»).</p>
     ${faltan.length ? `<div class="warnbox" style="margin:0 0 12px">Falta el costo de la prenda en: <b>${faltan.map((x) => e(x.name)).join(', ')}</b>. Entra a cada una en «Esta tienda» y te lo pregunta; mientras tanto su ganancia sale sin el costo.</div>` : ''}
     ${!d.hay_gasto ? '<div class="infobox" style="margin:0 0 12px">Todavía no anotas gasto en publicidad para estas fechas en ninguna tienda.</div>' : ''}
@@ -434,7 +446,7 @@ function drawGanancia(box, d) {
 
   // Antes de empezar: una sola pregunta por tienda (y otra vez si la tienda cambió de producto)
   if (d.pedir_costo) {
-    box.innerHTML = `${gscopeBar()}
+    box.innerHTML = `
       <form class="rcard rwide gask" id="g-ask">
         <h3>${d.pedir_costo === 'cambio' ? `Esta tienda ahora vende ${e(prod)}` : 'Antes de empezar, una pregunta'}</h3>
         <p class="rsub">${d.pedir_costo === 'cambio' ? `Antes el costo era de ${e(co.costo_de)}. ` : ''}Para sacarte la ganancia de <b>${e(d.tienda || 'esta tienda')}</b> necesito saber:</p>
@@ -468,7 +480,7 @@ function drawGanancia(box, d) {
   if (!R.gday || R.gday < d.desde || R.gday > d.hasta) R.gday = d.hasta > localDay(0, tz) ? localDay(0, tz) : d.hasta;
   const pctTasa = (x) => `${Math.round(x.v * 100)} %${x.real ? '' : ' (supuesto)'}`;
   const filas = d.dias.slice().reverse();
-  box.innerHTML = `${gscopeBar()}
+  box.innerHTML = `
     <section class="rcard rwide gform"><div class="rch"><h3>Anotar gasto en publicidad · ${e(d.tienda || '')}</h3></div>
       <p class="rsub">Copia lo que gastaste ese día en el Administrador de anuncios de Meta y en TikTok Ads para esta tienda. Si cambias un monto, se reemplaza.</p>
       <div class="gfields">
@@ -584,4 +596,77 @@ function drawGanancia(box, d) {
       er.hidden = false;
     }
   };
+}
+
+
+/* ---------------- Todas mis tiendas juntas (7 dic): Resumen, Dinero y Embudo sumados ---------------- */
+const cuando = (d) => {
+  const when = H.$('#repwhen');
+  if (when) when.textContent = d.desde === d.hasta ? new Date(d.desde + 'T12:00').toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' }) : `${d.desde.slice(8)}/${d.desde.slice(5, 7)} al ${d.hasta.slice(8)}/${d.hasta.slice(5, 7)}`;
+};
+const tnom = (x) => `<b><i class="tdot" style="background:${e(x.color || '#888')}"></i>${e(x.name)}</b>`;
+const fallo = (rows) => (rows.some((x) => x.error) ? `<p class="note">No se pudo leer: ${rows.filter((x) => x.error).map((x) => e(x.name)).join(', ')}.</p>` : '');
+
+function drawResumenTodas(box, d) {
+  cuando(d);
+  const t = d.totales;
+  const lp = t.lima + t.provincia;
+  const metric = R.tmetric || 'ventas';
+  box.innerHTML = `
+    <p class="rsub" style="margin:0 0 10px">Tus ${fmt(d.total_tiendas)} tiendas sumadas. En las que venden por mensajes, «leads» = conversaciones nuevas; en las de Shopify, pedidos que entraron de la web.</p>
+    <div class="rtiles">
+      ${tile('Leads', fmt(t.leads), 'conversaciones nuevas + pedidos web')}
+      ${tile('Ventas', fmt(t.ventas), `S/${fmt(Math.round(t.monto))}`, 'hi')}
+      ${tile('Tasa de cierre', pct(t.tasa), 'ventas ÷ leads')}
+      ${tile('Lima', fmt(t.lima), lp ? `${Math.round((t.lima / lp) * 100)} % de las ventas` : '—')}
+      ${tile('Provincia', fmt(t.provincia), lp ? `${Math.round((t.provincia / lp) * 100)} % de las ventas` : '—')}
+      ${tile('Entregados o recogidos', fmt(t.entregados), '')}
+      ${tile('Mensajes recibidos', fmt(t.mensajes), 'de tus clientas')}
+    </div>
+    <section class="rcard rwide"><h3>Por tienda</h3><p class="rsub">Cuál vende más y cuál cierra mejor</p>
+      <div class="rtable"><table><thead><tr><th>Tienda</th><th class="r">Leads</th><th class="r">Ventas</th><th class="r">Monto</th><th>Tasa de cierre</th><th class="r">Lima</th><th class="r">Provincia</th><th class="r">Entregados</th></tr></thead><tbody>
+      ${d.tiendas.filter((x) => !x.error).map((x) => `<tr><td>${tnom(x)}${x.canal === 'shopify' ? '<small>Shopify</small>' : ''}</td><td class="r mono">${fmt(x.leads)}</td><td class="r mono"><b>${fmt(x.ventas)}</b></td><td class="r mono">S/${fmt(Math.round(x.monto))}</td>
+        <td><span class="rrate"><i style="width:${x.tasa == null ? 0 : Math.min(100, x.tasa * 100)}%"></i></span><span class="mono">${pct(x.tasa)}</span></td><td class="r mono">${fmt(x.lima)}</td><td class="r mono">${fmt(x.provincia)}</td><td class="r mono">${fmt(x.entregados)}</td></tr>`).join('')}
+      </tbody></table></div>${fallo(d.tiendas)}</section>
+    <section class="rcard rwide"><div class="rch"><h3>${d.oneDay ? 'Por hora' : 'Por día'}</h3>
+      <div class="seg sm" role="tablist">${[['ventas', 'Ventas'], ['leads', 'Leads'], ['mensajes', 'Mensajes']].map(([k, l]) => `<button data-rt="${k}" aria-pressed="${metric === k}">${l}</button>`).join('')}</div></div>
+      ${vbarsWeb(d.series, metric, { ventas: 'Ventas', leads: 'Leads', mensajes: 'Mensajes' })}</section>
+    <section class="rcard rwide"><h3>Distritos y ciudades</h3><p class="rsub">Dónde se vendió más, todas tus tiendas juntas</p>${hbars(d.lugares, { unit: ' ventas' })}</section>
+    <p class="note rnote">Cada tienda se cuenta igual que en «Esta tienda». Las tiendas de otras personas no se suman aquí: cada dueño ve las suyas.</p>`;
+  const sg = box.querySelector('[data-rt]')?.parentElement;
+  if (sg) sg.onclick = (ev) => {
+    const b = ev.target.closest('[data-rt]');
+    if (!b) return;
+    R.tmetric = b.dataset.rt;
+    drawResumenTodas(box, d);
+  };
+  chartTips(box);
+}
+
+function drawDineroTodas(box, d) {
+  drawDinero(box, d);
+  box.insertAdjacentHTML('afterbegin', `<p class="rsub" style="margin:0 0 10px">Tus ${fmt(d.total_tiendas)} tiendas sumadas: cada una con sus propios pedidos y precios.</p>`);
+  const first = box.querySelector('.rtiles');
+  first?.insertAdjacentHTML('afterend', `<section class="rcard rwide"><h3>Por tienda</h3><p class="rsub">Cuánto vendió cada una</p>
+    <div class="rtable"><table><thead><tr><th>Tienda</th><th class="r">Ventas</th><th class="r">Vendido</th><th class="r">Ticket</th><th class="r">Ya cobrado</th><th class="r">Por cobrar</th><th class="r">Se cayeron</th><th>Promo top</th></tr></thead><tbody>
+    ${d.tiendas.filter((x) => !x.error).map((x) => `<tr><td>${tnom(x)}</td><td class="r mono">${fmt(x.ventas)}</td><td class="r mono"><b>${money(x.bruto)}</b></td><td class="r mono">${money(x.ticket)}</td><td class="r mono">${money(x.cobrado)}</td><td class="r mono">${money(x.por_cobrar)}</td><td class="r mono">${fmt(x.cayeron)}</td><td>${e(x.top || '—')}</td></tr>`).join('')}
+    </tbody></table></div>${fallo(d.tiendas)}</section>`);
+}
+
+function drawEmbudoTodas(box, d) {
+  cuando(d);
+  const top = d.total;
+  box.innerHTML = `
+    <p class="rsub" style="margin:0 0 10px">Tus tiendas que venden por mensajes, sumadas${d.sin_shopify ? ` (las de Shopify no tienen embudo de conversación)` : ''}. Para ver los chats que se quedaron en cada paso, entra a «Esta tienda».</p>
+    ${!top ? '<p class="note rempty">Todavía no hay conversaciones nuevas en este periodo.</p>' : `
+    <section class="rcard rwide"><h3>Embudo</h3><p class="rsub">${fmt(top)} conversaciones nuevas</p>
+      <ol class="emb">${d.etapas.map((x, j) => `<li><div class="embrow">
+        <span class="embn">${j + 1}. ${e(x.label)}</span>
+        <span class="embbar"><i style="width:${top ? Math.max(1.5, (x.n / top) * 100) : 0}%"></i></span>
+        <span class="embv"><b>${fmt(x.n)}</b><small>${pct(x.del_total)}</small></span>
+        <span class="embq">${x.quedaron ? `se quedaron <b>${fmt(x.quedaron)}</b>` : ''}</span></div></li>`).join('')}</ol></section>`}
+    <section class="rcard rwide"><h3>Por tienda</h3><p class="rsub">Dónde se quedan más en cada una</p>
+      <div class="rtable"><table><thead><tr><th>Tienda</th><th class="r">Llegaron</th><th class="r">Respondieron</th><th class="r">Dieron datos</th><th class="r">Pedido</th><th>Cierre</th><th>Donde más se quedan</th></tr></thead><tbody>
+      ${d.tiendas.filter((x) => !x.error).map((x) => `<tr><td>${tnom(x)}</td><td class="r mono">${fmt(x.llegaron)}</td><td class="r mono">${fmt(x.respondieron)}</td><td class="r mono">${fmt(x.datos)}</td><td class="r mono"><b>${fmt(x.venta)}</b></td><td class="mono">${pct(x.llegaron ? x.venta / x.llegaron : null)}</td><td>${e(x.peor || '—')}</td></tr>`).join('')}
+      </tbody></table></div>${fallo(d.tiendas)}</section>`;
 }

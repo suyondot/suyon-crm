@@ -1493,6 +1493,14 @@ try {
     assert.equal(gt.totales.gasto, 88, JSON.stringify(gt.totales));
     assert.ok(gt.tiendas.length >= 1 && gt.tiendas.some((x) => x.id === store.id && x.gasto === 88), JSON.stringify(gt.tiendas));
     assert.equal(gt.totales.agendados, gt.tiendas.reduce((a, x) => a + x.agendados, 0));
+    // Reportes de todas mis tiendas juntas: resumen, dinero y embudo
+    const rt = await call('GET', `/api/reportes-total?tipo=resumen&desde=${hoy}&hasta=${hoy}`);
+    assert.ok(rt.tiendas.some((x) => x.id === store.id && !x.error), JSON.stringify(rt.tiendas));
+    assert.equal(rt.totales.ventas, rt.tiendas.filter((x) => !x.error).reduce((a, x) => a + x.ventas, 0));
+    const rd = await call('GET', `/api/reportes-total?tipo=dinero&desde=${hoy}&hasta=${hoy}`);
+    assert.ok(rd.totales && rd.semanas.length === 8 && rd.tiendas.some((x) => x.id === store.id), JSON.stringify(rd).slice(0, 300));
+    const re2 = await call('GET', `/api/reportes-total?tipo=embudo&desde=${hoy}&hasta=${hoy}`);
+    assert.ok(Array.isArray(re2.etapas) && re2.tiendas.length >= 1, JSON.stringify(re2).slice(0, 300));
     // borrar el gasto: monto vacío
     await call('PUT', `/api/stores/${store.id}/gasto-ads`, { day: hoy, filas: [{ platform: 'meta', monto: '' }, { platform: 'tiktok', monto: '' }] });
     assert.equal((await call('GET', `/api/stores/${store.id}/ganancia?desde=${hoy}&hasta=${hoy}`)).totales.gasto, 0);
