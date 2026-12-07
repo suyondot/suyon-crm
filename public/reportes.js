@@ -379,7 +379,7 @@ const ddmm = (d) => `${d.slice(8)}/${d.slice(5, 7)}`;
 
 // Esta tienda / Todas mis tiendas (solo si maneja más de una)
 function gscopeBar() {
-  const mias = (H.S.me?.stores || []).filter((s) => ['dueno', 'tienda'].includes(s.role));
+  const mias = (H.S.me?.stores || []).filter((s) => s.role === 'tienda' || (s.role === 'dueno' && !s.ia_ajena));
   if (mias.length < 2) return '';
   return `<div class="gscope" role="tablist">${[['tienda', 'Esta tienda'], ['todas', `Todas mis tiendas (${mias.length})`]].map(([k, l]) => `<button class="chip" data-gscope="${k}" aria-pressed="${R.gscope === k}">${l}</button>`).join('')}</div>`;
 }

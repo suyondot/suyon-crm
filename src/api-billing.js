@@ -319,6 +319,41 @@ r.post('/admin/tiendas/:id/mover', async (c) => {
   return c.json({ ...out, run: true, ok: true });
 });
 
+// Apartar tiendas a la empresa propia de un alumno (7 dic: D´Loire y D' Loire Short → James): crea su empresa
+// (sin cobro, como estaba), lo deja de dueño y le pasa las tiendas. Sin run solo muestra qué haría.
+r.post('/admin/empresas/apartar', async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const b = await body(c);
+  const email = String(b.email || '').trim().toLowerCase();
+  const u = await db.prepare('SELECT id, email, name FROM users WHERE lower(email) = ?').bind(email).first();
+  if (!u) fail(404, 'No hay ninguna cuenta con ese correo.');
+  const ids = [...new Set((b.store_ids || []).map(Number).filter(Boolean))];
+  if (!ids.length) fail(400, 'Elige las tiendas.');
+  const { results: tiendas } = await db.prepare(`SELECT id, name, company_id FROM stores WHERE id IN (${ids.map(() => '?').join(', ')})`).bind(...ids).all();
+  if (tiendas.length !== ids.length) fail(404, 'Alguna tienda no existe.');
+  const name = String(b.name || '').trim().slice(0, 60) || tiendas[0].name;
+  const out = { usuario: { email: u.email, name: u.name }, empresa: name, tiendas: tiendas.map((t) => ({ id: t.id, name: t.name, de: t.company_id })) };
+  if (!b.run) return c.json({ ...out, run: false });
+  const t = now();
+  const co = await db.prepare("INSERT INTO companies (name, created_at, plan_status, owner_user_id, created_via) VALUES (?, ?, 'free', ?, 'apartada') RETURNING id").bind(name, t, u.id).first();
+  const stmts = [
+    db.prepare("INSERT INTO memberships (user_id, company_id, role, all_stores, created_at) VALUES (?, ?, 'dueno', 1, ?)").bind(u.id, co.id, t),
+  ];
+  for (const st of tiendas) {
+    stmts.push(db.prepare('UPDATE stores SET company_id = ?, rev = rev + 1 WHERE id = ?').bind(co.id, st.id));
+    stmts.push(db.prepare('DELETE FROM member_stores WHERE store_id = ? AND user_id != ?').bind(st.id, u.id));
+  }
+  await db.batch(stmts);
+  // Si en su empresa anterior ya no le queda ninguna tienda (y no era dueño), sale de esa empresa
+  for (const from of [...new Set(tiendas.map((x) => x.company_id))]) {
+    const m = await db.prepare('SELECT role FROM memberships WHERE user_id = ? AND company_id = ?').bind(u.id, from).first();
+    const quedan = await db.prepare('SELECT COUNT(*) AS n FROM member_stores ms JOIN stores s ON s.id = ms.store_id WHERE ms.user_id = ? AND s.company_id = ?').bind(u.id, from).first();
+    if (m && m.role !== 'dueno' && !quedan.n) await db.prepare('DELETE FROM memberships WHERE user_id = ? AND company_id = ?').bind(u.id, from).run();
+  }
+  return c.json({ ...out, company_id: co.id, run: true, ok: true });
+});
+
 /* ---------- Agenda de demos (página pública + Panel) ---------- */
 
 r.get('/agenda', async (c) => {

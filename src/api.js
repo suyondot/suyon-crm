@@ -52,7 +52,7 @@ function publicStore(s) {
   const out = {
     id: s.id, company_id: s.company_id, name: s.name, color: s.color, phone_display: s.phone_display,
     status: s.status, verified_name: s.verified_name, role: s.role, rev: s.rev,
-    timezone: s.timezone, country: s.country, currency: s.currency, language: s.language, hour12: s.hour12, autocorrect: s.autocorrect ?? 1, canal: s.canal || 'mensajes', rubro: s.rubro || 'ropa', setup: s.setup || 0, connected_via: s.connected_via || null,
+    timezone: s.timezone, country: s.country, currency: s.currency, language: s.language, hour12: s.hour12, autocorrect: s.autocorrect ?? 1, canal: s.canal || 'mensajes', rubro: s.rubro || 'ropa', setup: s.setup || 0, connected_via: s.connected_via || null, ia_ajena: s.ia_ajena ? 1 : 0,
   };
   if (s.role === 'dueno') {
     Object.assign(out, {
