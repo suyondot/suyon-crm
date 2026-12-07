@@ -162,13 +162,15 @@ export function recognize(text, options) {
 
 /* ---------------- Datos ---------------- */
 
+export const CLAVES_SISTEMA = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'];
+
 export async function loadSettings(env, storeId) {
   const row = await env.DB.prepare('SELECT * FROM bot_settings WHERE store_id = ?').bind(storeId).first();
-  const st = await env.DB.prepare('SELECT s.timezone, s.language, s.hour12, s.order_cfg, co.plan_status FROM stores s LEFT JOIN companies co ON co.id = s.company_id WHERE s.id = ?').bind(storeId).first();
+  const st = await env.DB.prepare('SELECT s.timezone, s.language, s.hour12, s.order_cfg, s.ia_ajena, co.plan_status FROM stores s LEFT JOIN companies co ON co.id = s.company_id WHERE s.id = ?').bind(storeId).first();
   const saved = Object.fromEntries(Object.entries(row || {}).filter(([k, v]) => v != null || DEFAULT_SETTINGS[k] == null));
   // Las tiendas de Jordan (empresas sin cobro) usan su prompt «Ventas pantalón» por defecto; las de alumnos, uno genérico
   const own = !st?.plan_status || st.plan_status === 'free';
-  return { ...DEFAULT_SETTINGS, ...saved, timezone: st?.timezone || DEFAULT_TZ, language: st?.language || 'es', hour12: st?.hour12 ?? 1, store_id: storeId, __own: own, __sin: cfgOf({ order_cfg: st?.order_cfg }).sin_cobertura };
+  return { ...DEFAULT_SETTINGS, ...saved, timezone: st?.timezone || DEFAULT_TZ, language: st?.language || 'es', hour12: st?.hour12 ?? 1, store_id: storeId, __own: own, __ajena: !!st?.ia_ajena, __sin: cfgOf({ order_cfg: st?.order_cfg }).sin_cobertura };
 }
 
 export async function loadFlow(env, flowId) {
@@ -940,8 +942,11 @@ async function callModel(env, settings, system, hist) {
   // Tiendas de alumnos: siempre Anthropic con SU clave (nunca las claves ni el saldo de Jordan)
   if (!settings.__own && IA_MODELS[model].provider !== 'anthropic') model = 'claude-haiku-5-5';
   const info = IA_MODELS[model];
-  const key = settings.__own ? env[settings.ia_secret || (info.provider === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY')] : await anthropicKeyFor(env, settings.store_id);
-  if (!key) throw Object.assign(new Error(settings.__own ? `Falta la clave de IA. Ponla en Cloudflare como secreto «${settings.ia_secret}».` : 'Tu IA no está conectada. Conéctala en Configuración → Bot Suyon AI → IA Suyon.'), { noKey: true });
+  const secreto = settings.ia_secret || (info.provider === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY');
+  // Tienda de otra persona dentro de la empresa de Jordan (dueño de tienda): nunca la clave de Jordan
+  const ajenaSinClave = settings.__own && settings.__ajena && CLAVES_SISTEMA.includes(secreto);
+  const key = ajenaSinClave ? null : settings.__own ? env[secreto] : await anthropicKeyFor(env, settings.store_id);
+  if (!key) throw Object.assign(new Error(ajenaSinClave ? 'Esta tienda necesita su propia clave de IA (no usa la del dueño de la empresa).' : settings.__own ? `Falta la clave de IA. Ponla en Cloudflare como secreto «${settings.ia_secret}».` : 'Tu IA no está conectada. Conéctala en Configuración → Bot Suyon AI → IA Suyon.'), { noKey: true });
   // Solo la última foto de la clienta va como imagen (las demás como texto)
   const lastImg = [...hist].reverse().find((h) => h.imgKey);
   const imgData = lastImg ? await imageB64(env, lastImg.imgKey) : null;
@@ -1416,7 +1421,9 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   // Billetera: una tienda de alumno sin saldo no llama a la IA (pasa a la asesora)
   const allow = await iaAllowed(env, store.id);
   if (!allow.ok) {
-    await alertFor(env, store, chat, { kind: 'ia', title: 'Conecta tu IA para que tu bot responda', body: 'La IA no respondió y el chat pasó a tu asesora. Conecta tu cuenta de Anthropic en Configuración → Bot Suyon AI → IA Suyon (son 4 pasos).', dedupe: true });
+    await alertFor(env, store, chat, allow.ajena
+      ? { kind: 'ia', title: 'Esta tienda necesita su propia clave de IA', body: 'La IA no respondió y el chat pasó a la asesora. Esta tienda es de otra persona y no puede usar la clave del dueño de la empresa: hay que poner su propia clave de Anthropic.', dedupe: true }
+      : { kind: 'ia', title: 'Conecta tu IA para que tu bot responda', body: 'La IA no respondió y el chat pasó a tu asesora. Conecta tu cuenta de Anthropic en Configuración → Bot Suyon AI → IA Suyon (son 4 pasos).', dedupe: true });
     return { ok: false };
   }
   let reply = null;

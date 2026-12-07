@@ -514,6 +514,8 @@ api.post('/companies/:id/stores', async (c) => {
   if (co.role !== 'dueno') {
     const u = await requireUser(c);
     await db.prepare('INSERT OR IGNORE INTO member_stores (user_id, store_id) VALUES (?, ?)').bind(u.id, storeId).run();
+    // Tienda nueva de otra persona: nunca usa la clave de IA del dueño de la empresa
+    await db.prepare('UPDATE stores SET ia_ajena = 1 WHERE id = ?').bind(storeId).run();
     await heredarIA(db, u.id, co.id);
   }
   c.set('access', undefined);

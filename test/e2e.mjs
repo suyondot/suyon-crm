@@ -709,6 +709,9 @@ try {
     assert.equal(nueva.stores.find((s) => s.id === nueva.store_id).role, 'tienda');
     assert.equal((await call('GET', `/api/stores/${nueva.store_id}/chats`)).status, 200);
     assert.equal((await call('GET', `/api/stores/${nueva.store_id}/bot`)).settings.ia_secret, 'ANTHROPIC_API_KEY_HENRY', 'la tienda nueva usa su misma IA, no la del dueño');
+    // Y nunca la clave de IA del dueño de la empresa
+    assert.equal((await call('GET', `/api/stores/${nueva.store_id}/bot`)).ia_ajena, true);
+    assert.equal((await call('PATCH', `/api/stores/${nueva.store_id}/bot/settings`, { ia_secret: 'ANTHROPIC_API_KEY' })).status, 400, 'no puede usar la clave del dueño');
     // Su número lo conecta con su propio Facebook (Conectar con un clic), no el número que puso el dueño
     assert.equal((await call('GET', `/api/stores/${nueva.store_id}/whatsapp/signup`)).status, 200);
     assert.equal((await call('POST', `/api/stores/${store.id}/whatsapp/signup`, { code: 'x' })).status, 403, 'no reemplaza el número del dueño');

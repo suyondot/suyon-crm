@@ -845,6 +845,14 @@ export const MIGRATIONS = [
     name: 'Gestión Shalom: la clienta mandó su captura o pidió su clave (🔑)',
     sql: [`ALTER TABLE chats ADD COLUMN clave_at INTEGER`],
   },
+  {
+    id: 46,
+    name: 'Tiendas de otra persona (dueño de tienda): nunca usan la clave de IA de Jordan',
+    sql: [
+      `ALTER TABLE stores ADD COLUMN ia_ajena INTEGER NOT NULL DEFAULT 0`,
+      `UPDATE stores SET ia_ajena = 1 WHERE id IN (SELECT store_id FROM bot_settings WHERE ia_secret IS NOT NULL AND ia_secret NOT IN ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY'))`,
+    ],
+  },
 ];
 
 let ready = null;

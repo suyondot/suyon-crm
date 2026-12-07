@@ -38,7 +38,7 @@ export async function saveWallet(env, b = {}) {
 export const toSoles = (usd, w) => Math.round(usd * 1.18 * w.tc * (1 + w.margen / 100) * 10000) / 10000;
 
 async function companyOf(env, storeId) {
-  return env.DB.prepare('SELECT co.id, co.plan_status, co.ia_saldo, co.ia_key_enc FROM stores s JOIN companies co ON co.id = s.company_id WHERE s.id = ?').bind(storeId).first().catch(() => null);
+  return env.DB.prepare('SELECT co.id, co.plan_status, co.ia_saldo, co.ia_key_enc, s.ia_ajena, b.ia_secret FROM stores s JOIN companies co ON co.id = s.company_id LEFT JOIN bot_settings b ON b.store_id = s.id WHERE s.id = ?').bind(storeId).first().catch(() => null);
 }
 
 const own = (co) => !co || !co.plan_status || co.plan_status === 'free'; // las empresas de Jordan usan las claves del sistema
@@ -52,7 +52,10 @@ export async function isOwnStore(env, storeId) {
 // (desde el 4 dic 2026 cada alumno conecta su cuenta de Anthropic y paga su IA allá: ya no hay billetera).
 export async function iaAllowed(env, storeId) {
   const co = await companyOf(env, storeId);
-  if (own(co)) return { ok: true, own: true };
+  if (own(co)) {
+    if (co?.ia_ajena && (!co.ia_secret || ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'].includes(co.ia_secret))) return { ok: false, own: true, ajena: true };
+    return { ok: true, own: true };
+  }
   return { ok: !!co.ia_key_enc, own: false, propia: true, company_id: co.id };
 }
 
@@ -61,7 +64,11 @@ export async function iaAllowed(env, storeId) {
 const keyCache = new Map();
 export async function anthropicKeyFor(env, storeId) {
   const co = await companyOf(env, storeId);
-  if (own(co)) return env.ANTHROPIC_API_KEY || null;
+  if (own(co)) {
+    // Tienda de otra persona (dueño de tienda): su propia clave o nada, nunca la de Jordan
+    if (co?.ia_ajena) return co.ia_secret && !['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'].includes(co.ia_secret) ? env[co.ia_secret] || null : null;
+    return env.ANTHROPIC_API_KEY || null;
+  }
   if (!co.ia_key_enc) return null;
   if (!keyCache.has(co.ia_key_enc)) keyCache.set(co.ia_key_enc, await openText(env, co.ia_key_enc).catch(() => null));
   return keyCache.get(co.ia_key_enc);

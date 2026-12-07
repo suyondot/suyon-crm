@@ -84,7 +84,9 @@ r.get('/stores/:id/bot', async (c) => {
     ).map(([key, desc]) => ({ key, desc, ok: assets.some((a) => a.key === key) })),
     rubro: st.rubro || 'ropa',
     asistente: !!st.asistente,
-    secrets: Object.fromEntries(secretNames.map((n) => [n, !!c.env[n]])),
+    // Tienda de otra persona: la clave del dueño de la empresa cuenta como «no hay clave»
+    secrets: Object.fromEntries(secretNames.map((n) => [n, !!c.env[n] && !(settings.__ajena && ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'].includes(n))])),
+    ia_ajena: !!settings.__ajena,
     usage,
     today: today(st.timezone),
     models: Object.entries(IA_MODELS).map(([id, m]) => ({ id, ...m })),
@@ -97,6 +99,9 @@ r.get('/stores/:id/bot', async (c) => {
 r.patch('/stores/:id/bot/settings', async (c) => {
   const st = await storeFor(c, c.req.param('id'), 'config');
   const b = await body(c);
+  if ('ia_secret' in b && ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'].includes(b.ia_secret) && (await loadSettings(c.env, st.id)).__ajena) {
+    fail(400, 'Esta tienda es de otra persona: no puede usar la clave de IA del dueño de la empresa. Pon el nombre de su propio secreto.');
+  }
   if ('ia_prompt' in b && [PROMPT_PANTALON.trim(), PROMPT_GENERICO.trim()].includes(String(b.ia_prompt || '').trim())) b.ia_prompt = null;
   if ('ia_knowledge' in b && String(b.ia_knowledge || '').trim() === KNOWLEDGE_PANTALON.trim()) b.ia_knowledge = null;
   const s = await saveSettings(c.env, st.id, b);
