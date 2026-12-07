@@ -3078,7 +3078,7 @@ initClientes({
   },
 });
 
-initReportes({ api, esc, $, S, store, goChat, owner });
+initReportes({ api, esc, $, S, store, goChat, owner, toast });
 initPedidos({ api, esc, toast, $, $$, S, store, owner, goChat, fmtPhone, listTime, canChats, kpiBar });
 initEnvios({ api, esc, toast, $, $$, S, store, owner, goChat, fmtPhone, canChats });
 initAlumnos({ api, esc, toast, norm: sinTildes, reloadMe: async () => {
