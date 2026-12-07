@@ -53,6 +53,34 @@ export function proximosDias(tz, n = 14) {
   }).join(' · ');
 }
 
+// El día que la clienta dice en un mensaje («lo recojo el sábado», «mañana paso», «pasado mañana», «el 12»).
+// Devuelve AAAA-MM-DD (hoy a 21 días) o null. Sin texto de día claro → null (mejor no adivinar).
+const SEM = { domingo: 0, lunes: 1, martes: 2, miercoles: 3, jueves: 4, viernes: 5, sabado: 6 };
+export function fechaDicha(texto, tz) {
+  const t = String(texto || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const hoy = localDay(now(), tz);
+  if (/\bpasado\s+manana\b/.test(t)) return sumar(hoy, 2);
+  // «mañana» = el día siguiente; «en la mañana / por la mañana» = parte del día (no cuenta)
+  if (/(^|[^a-z])manana\b/.test(t) && !/\b(la|esta|en la|por la|de la)\s+manana\b/.test(t)) return sumar(hoy, 1);
+  if (/\b(hoy|ahorita|ahora mismo|en un rato)\b/.test(t)) return hoy;
+  const w = t.match(/\b(domingo|lunes|martes|miercoles|jueves|viernes|sabado)\b/);
+  if (w) {
+    const dow = partes(hoy).dow;
+    return sumar(hoy, (SEM[w[1]] - dow + 7) % 7);
+  }
+  const n = t.match(/\b(?:el|para el|dia)\s+(\d{1,2})\b(?!\s*(?:soles|s\/|lucas|prendas|unidades))/);
+  if (n) {
+    const d = Number(n[1]);
+    const p = partes(hoy);
+    if (d >= 1 && d <= 31) {
+      for (let i = 0; i <= 21; i++) if (partes(sumar(hoy, i)).d === d) return sumar(hoy, i);
+    }
+    void p;
+  }
+  return null;
+}
+export { sumar as sumarDias };
+
 // Hora UTC de las 11 a.m. (hora de la tienda) del día f
 function a11(f, tz) {
   const p = partes(f);

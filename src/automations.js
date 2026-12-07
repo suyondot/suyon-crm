@@ -256,7 +256,9 @@ async function programarCobro(env, store, order) {
   const tz = store.timezone || 'America/Lima';
   const t = now();
   await env.DB.prepare("UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND kind IN ('cobro', 'cobro7') AND done_at IS NULL AND canceled_at IS NULL").bind(t, order.id).run();
-  const stmts = [1, 3, 5].map((d) => env.DB.prepare("INSERT INTO order_jobs (store_id, order_id, kind, run_at, created_at) VALUES (?, ?, 'cobro', ?, ?)").bind(store.id, order.id, aLaHora(t, tz, d, 10), t));
+  // Si ya dijo qué día recoge, no se le recuerda antes de ese día
+  const dia = await env.DB.prepare("SELECT MIN(run_at) AS at FROM order_jobs WHERE order_id = ? AND kind = 'cobro_dia' AND done_at IS NULL AND canceled_at IS NULL").bind(order.id).first();
+  const stmts = [1, 3, 5].filter((d) => !dia?.at || aLaHora(t, tz, d, 10) > dia.at).map((d) => env.DB.prepare("INSERT INTO order_jobs (store_id, order_id, kind, run_at, created_at) VALUES (?, ?, 'cobro', ?, ?)").bind(store.id, order.id, aLaHora(t, tz, d, 10), t));
   stmts.push(env.DB.prepare("INSERT INTO order_jobs (store_id, order_id, kind, run_at, created_at) VALUES (?, ?, 'cobro7', ?, ?)").bind(store.id, order.id, aLaHora(t, tz, 7, 10), t));
   await env.DB.batch(stmts);
 }
@@ -415,13 +417,13 @@ export async function runOrderJobs(env) {
         const o = await getOrder(env, j.order_id);
         const ok = key === 'enviado' ? ['enviado', 'en_camino'] : key === 'en_agencia' ? ['en_agencia'] : [];
         if (o && ok.includes(o.status)) await sendAuto(env, store, key, { order: o });
-      } else if (j.kind === 'cobro' || j.kind === 'cobro7') {
+      } else if (j.kind === 'cobro' || j.kind === 'cobro7' || j.kind === 'cobro_dia') {
         const o = await getOrder(env, j.order_id);
         if (!o || o.status !== 'en_agencia') continue;
         // Ya mandó su captura o pidió la clave desde que llegó: no se le recuerda
         const ch = o.chat_id ? await env.DB.prepare('SELECT clave_at FROM chats WHERE id = ?').bind(o.chat_id).first() : null;
         if (ch?.clave_at && ch.clave_at > (o.status_at || 0)) continue;
-        if (j.kind === 'cobro') await sendAuto(env, store, 'recordatorio_recojo', { order: o });
+        if (j.kind === 'cobro' || j.kind === 'cobro_dia') await sendAuto(env, store, 'recordatorio_recojo', { order: o });
         else {
           await notify(env, store.id, { kind: 'asesora', chatId: o.chat_id, title: `📞 ${o.nombre || 'Una clienta'} lleva 7 días sin recoger (pedido #${o.number})`, body: `Está en la agencia ${titulo(o.sede || '')}. Llámala para que recoja.` });
           await addEvent(env, o.id, 'nota', 'Lleva 7 días en la agencia sin recoger: se avisó al equipo para llamarla');

@@ -79,7 +79,7 @@ function draw(content) {
       return `<div class="cobrow${x.pide_clave ? ' key' : ''}">
         <div class="cobmain">
           <div class="cobtop"><b>${e(x.nombre || x.chat_name || x.celular || 'Sin nombre')}</b>${d.tiendas.length > 1 ? `<span class="cobst" style="--c:${e(t?.color || '#888')}">${e(t?.name || '')}</span>` : ''}</div>
-          <div class="cobinfo"><span class="cobpill" style="--c:${col}">${stx}${dd != null ? ` · ${dd === 0 ? 'hoy' : `${dd} día${dd === 1 ? '' : 's'}`}` : ''}</span>${x.pide_clave ? `<span class="keyb">🔑 ${x.last_dir === 'in' ? 'Pide su clave' : 'Captura'} · ${hace(x.clave_at)}</span>` : ''}${dd >= 7 ? '<span class="needb">📞 Llamar</span>' : ''}</div>
+          <div class="cobinfo"><span class="cobpill" style="--c:${col}">${stx}${dd != null ? ` · ${dd === 0 ? 'hoy' : `${dd} día${dd === 1 ? '' : 's'}`}` : ''}</span>${x.pide_clave ? `<span class="keyb">🔑 ${x.last_dir === 'in' ? 'Pide su clave' : 'Captura'} · ${hace(x.clave_at)}</span>` : ''}${x.recoge_at ? `<span class="shb">📅 Recoge ${new Date(x.recoge_at).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric' })}</span>` : ''}${dd >= 7 && !x.recoge_at ? '<span class="needb">📞 Llamar</span>' : ''}</div>
           <div class="cobsub">${e(x.sede || x.ciudad || '')}${x.guia_codigo ? ` · código <b>${e(x.guia_codigo)}</b>` : ''}${x.guia ? ` · orden ${e(x.guia)}` : ''} · pedido #${x.number}</div>
           ${x.last_preview ? `<div class="cobsub muted">${x.last_dir === 'out' ? 'Tú: ' : ''}${e(String(x.last_preview).slice(0, 90))}</div>` : ''}
         </div>

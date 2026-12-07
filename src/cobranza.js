@@ -1,7 +1,8 @@
 // Gestión Shalom (pedido de Jordan, 7 dic 2026): la clienta con guía en camino o en agencia manda la captura del saldo
 // (o pide la clave). El bot NO da la clave: le dice que una asesora se la manda enseguida, deja el chat en 🔑 amarillo
 // arriba de todo y avisa al equipo. La clave la manda la asesora a mano.
-import { now, windowOpen, titulo } from './util.js';
+import { now, windowOpen, titulo, localDay, localParts, tzOffset } from './util.js';
+import { fechaDicha, diaTexto } from './fecha.js';
 import { sendText } from './whatsapp.js';
 import { notify, cancelJobs } from './bot.js';
 import { addEvent } from './orders.js';
@@ -14,12 +15,14 @@ export async function cobranzaInbound(env, store, chat, { type, body }) {
   const clave = type === 'text' && /\bclaves?\b/i.test(String(body || ''));
   // «OK», «gracias», 👍 a la guía: abre la ventana de 24 h (los avisos que siguen salen gratis) y no necesita respuesta
   const okSolo = type === 'sticker' || (type === 'text' && TRIVIAL.test(String(body || '').trim()));
-  if (!captura && !clave && !okSolo) return false;
+  const dia = !captura && !clave && type === 'text' ? fechaDicha(body, store.timezone || 'America/Lima') : null;
+  if (!captura && !clave && !okSolo && !dia) return false;
   const o = await env.DB.prepare(
     `SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND status IN (${EN_CAMINO.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT 1`
   ).bind(chat.id, ...EN_CAMINO).first();
   if (!o) return false;
   const t = now();
+  if (dia && !captura && !clave) return await anotarDia(env, store, chat, o, dia);
   if (okSolo) {
     await env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = 0, updated_at = ? WHERE id = ?').bind(t, chat.id).run();
     await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
@@ -55,6 +58,49 @@ export async function cobranzaInbound(env, store, chat, { type, body }) {
   return true;
 }
 
+// «Lo recojo el sábado» (pedido de Jordan): se anota ese día, no se le recuerda antes y ese día a las 10 a.m.
+// le llega el recordatorio para recoger. Se le responde una vez: «Anotado…».
+async function anotarDia(env, store, chat, o, dia) {
+  const tz = store.timezone || 'America/Lima';
+  const t = now();
+  const [y, m, d] = dia.split('-').map(Number);
+  const g = Date.UTC(y, m - 1, d, 10);
+  let at = g - tzOffset(g, tz);
+  const hoy = dia === localDay(t, tz);
+  if (hoy) at = Math.max(at, t + 2 * 3600e3);
+  if (hoy && localParts(at, tz).h >= 21) at = 0; // hoy ya tarde: no hace falta recordarle
+  const stmts = [
+    env.DB.prepare("UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND kind = 'cobro_dia' AND done_at IS NULL AND canceled_at IS NULL").bind(t, o.id),
+    env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = 0, updated_at = ? WHERE id = ?').bind(t, chat.id),
+    env.DB.prepare("INSERT INTO order_events (order_id, kind, detail, created_at) VALUES (?, 'nota', ?, ?)").bind(o.id, `📅 Dijo que recoge ${diaTexto(dia)}${at ? ' · se le recuerda ese día' : ''}`, t),
+    env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id),
+  ];
+  if (at) {
+    // No se le insiste antes de su día
+    stmts.push(env.DB.prepare("UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND kind = 'cobro' AND done_at IS NULL AND canceled_at IS NULL AND run_at < ?").bind(t, o.id, at));
+    stmts.push(env.DB.prepare("INSERT INTO order_jobs (store_id, order_id, kind, run_at, created_at) VALUES (?, ?, 'cobro_dia', ?, ?)").bind(store.id, o.id, at, t));
+  }
+  await env.DB.batch(stmts);
+  const ya = await env.DB.prepare(`SELECT 1 FROM messages WHERE chat_id = ? AND direction = 'out' AND extra LIKE ? AND created_at > ? LIMIT 1`).bind(chat.id, `%"dia":"${dia}"%`, t - 2 * 864e5).first();
+  if (!ya && store.status === 'activo') {
+    const first = titulo(String(o.nombre || '').trim().split(/\s+/)[0] || '');
+    const llego = o.status === 'en_agencia';
+    const text = hoy
+      ? `¡Perfecto${first ? `, ${first}` : ''}! 🙌 Te esperamos hoy en la agencia 📦`
+      : `¡Perfecto${first ? `, ${first}` : ''}! 🙌 Anotado: ${diaTexto(dia)} te escribo para recordarte${llego ? ' que tu pedido te espera en la agencia 📦' : '. Y apenas llegue a la agencia te aviso 📦'}`;
+    try {
+      const wamid = await sendText(env, store, chat.wa_id, text);
+      await env.DB.prepare(
+        `INSERT INTO messages (chat_id, store_id, wamid, direction, sender, type, body, status, extra, created_at, updated_at) VALUES (?, ?, ?, 'out', 'bot', 'text', ?, 'sent', ?, ?, ?)`
+      ).bind(chat.id, store.id, wamid || null, text, JSON.stringify({ auto: 'recoge_dia', dia, order: o.id }), t + 1, t + 1).run();
+      await env.DB.prepare("UPDATE chats SET last_msg_at = ?, last_preview = ?, last_dir = 'out', updated_at = ? WHERE id = ?").bind(t + 1, text.slice(0, 120), t + 1, chat.id).run();
+    } catch (e) {
+      console.error('recoge_dia', e);
+    }
+  }
+  return true;
+}
+
 // Cobranzas: TODOS los WhatsApp juntos (las tiendas a las que tiene acceso quien entra): las clientas con guía
 // en camino, en agencia o que falta abonar. Primero las que mandaron captura o piden su clave (🔑).
 export async function listaCobranzas(env, stores) {
@@ -66,7 +112,8 @@ export async function listaCobranzas(env, stores) {
     `SELECT o.id, o.number, o.store_id, o.chat_id, o.nombre, o.celular, o.dni, o.sede, o.ciudad, o.status, o.status_at, o.enviado_at, o.created_at,
             o.total, o.adelanto, o.guia, o.guia_codigo, o.guia_estado, o.courier,
             c.name AS chat_name, c.wa_id, c.last_msg_at, c.last_preview, c.last_dir, c.unread, c.clave_at,
-            (SELECT m.sender FROM messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_sender
+            (SELECT m.sender FROM messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_sender,
+            (SELECT MIN(j.run_at) FROM order_jobs j WHERE j.order_id = o.id AND j.kind = 'cobro_dia' AND j.done_at IS NULL AND j.canceled_at IS NULL) AS recoge_at
      FROM orders o LEFT JOIN chats c ON c.id = o.chat_id
      WHERE o.store_id IN (${q}) AND o.modo = 'agencia' AND o.status IN (${st})
      ORDER BY o.id DESC LIMIT 3000`

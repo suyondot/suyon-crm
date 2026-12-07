@@ -1541,6 +1541,13 @@ try {
     assert.equal(cb.lista[0].chat_id, ch.id, JSON.stringify(cb.lista[0]));
     assert.equal(cb.lista[0].pide_clave, true);
     assert.ok(cb.lista[0].saldo > 0);
+    // «Lo recojo el sábado»: se anota, se responde una vez y en Cobranzas sale el día
+    const nd = toWa().length;
+    await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SHdia', timestamp: ts(), type: 'text', text: { body: 'lo recojo pasado mañana' } }] }));
+    const an = await until(async () => toWa().slice(nd).find((x) => /Anotado/.test(x.body.text?.body || '')));
+    assert.match(an.body.text.body, /te escribo para recordarte/);
+    const cb2 = await call('GET', '/api/cobranzas');
+    assert.ok(cb2.lista.find((x) => x.chat_id === ch.id)?.recoge_at > Date.now(), 'Cobranzas muestra el día');
     // Una segunda foto no repite la respuesta
     const nr = toWa().length;
     await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH3', timestamp: ts(), type: 'image', image: { id: 'MEDIA_IMG1', mime_type: 'image/jpeg' } }] }));
