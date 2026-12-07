@@ -321,7 +321,7 @@ r.post('/admin/tiendas/:id/mover', async (c) => {
 
 // Apartar tiendas a la empresa propia de un alumno (7 dic: D´Loire y D' Loire Short → James): crea su empresa
 // (sin cobro, como estaba), lo deja de dueño y le pasa las tiendas. Sin run solo muestra qué haría.
-r.post('/admin/empresas/apartar', async (c) => {
+r.post('/admin/apartar-tiendas', async (c) => {
   await requireAdmin(c);
   const db = c.env.DB;
   const b = await body(c);
