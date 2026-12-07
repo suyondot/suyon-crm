@@ -63,3 +63,20 @@ export async function sendReset(env, origin, email) {
     text: `Para cambiar tu contraseña de Control Total abre: ${link} (vale 2 horas).`,
   });
 }
+
+// Aviso de seguridad (7 dic 2026): alguien entró a la cuenta desde un equipo nuevo
+export async function avisoNuevoEquipo(env, user, { equipo, lugar }) {
+  if (!mailReady(env) || !user?.email) return;
+  const cuando = new Date().toLocaleString('es-PE', { timeZone: 'America/Lima', dateStyle: 'long', timeStyle: 'short' });
+  const esc = (t) => String(t || '').replace(/[<>&"]/g, (ch) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[ch]);
+  await sendMail(env, {
+    to: user.email,
+    subject: 'Entraron a tu cuenta desde un equipo nuevo',
+    text: `Alguien entró a tu cuenta de Control Total desde ${equipo}${lugar ? ` (${lugar})` : ''} el ${cuando}. Si no fuiste tú, cambia tu contraseña en Mi cuenta: se cerrará la sesión en todos los demás equipos.`,
+    html: `<div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#1f1a1d">
+      <h2 style="color:#7A1F35;margin:0 0 12px">Control Total</h2><h3 style="margin:0 0 12px">Entraron a tu cuenta desde un equipo nuevo</h3>
+      <p><b>${esc(equipo)}</b>${lugar ? ` · ${esc(lugar)}` : ''}<br>${esc(cuando)}</p>
+      <p>Si fuiste tú, no tienes que hacer nada.</p>
+      <p><b>Si no fuiste tú:</b> entra a Control Total → Mi cuenta → cambia tu contraseña. Se cerrará la sesión en todos los demás equipos.</p></div>`,
+  });
+}

@@ -26,6 +26,11 @@
     }
   ],
 
+  // Freno a intentos repetidos de entrar / crear cuenta / recuperar clave (10 por minuto por conexión)
+  "ratelimits": [
+    { "name": "AUTH_LIMIT", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }
+  ],
+
   // Fotos, audios y videos de los chats
   "r2_buckets": [
     { "binding": "MEDIA", "bucket_name": "suyon-crm-media" }

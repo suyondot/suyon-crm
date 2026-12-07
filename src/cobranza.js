@@ -115,12 +115,13 @@ export async function listaCobranzas(env, stores) {
             (SELECT m.sender FROM messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_sender,
             (SELECT MIN(j.run_at) FROM order_jobs j WHERE j.order_id = o.id AND j.kind = 'cobro_dia' AND j.done_at IS NULL AND j.canceled_at IS NULL) AS recoge_at
      FROM orders o LEFT JOIN chats c ON c.id = o.chat_id
-     WHERE o.store_id IN (${q}) AND o.modo = 'agencia' AND o.status IN (${st})
+     WHERE o.store_id IN (${q}) AND o.modo = 'agencia'
+       AND (o.status IN (${st}, 'validado') OR (o.status IN ('recogido', 'no_recogido') AND o.status_at > ?))
      ORDER BY o.id DESC LIMIT 3000`
-  ).bind(...ids, ...EN_CAMINO).all();
+  ).bind(...ids, ...EN_CAMINO, now() - 15 * 864e5).all();
   return results.map((x) => ({
     ...x,
     saldo: Math.max(0, (x.total || 0) - (x.adelanto || 0)),
-    pide_clave: !!(x.clave_at && !['ase', 'cel'].includes(x.last_sender) && now() - x.clave_at < 7 * 864e5),
+    pide_clave: EN_CAMINO.includes(x.status) && !!(x.clave_at && !['ase', 'cel'].includes(x.last_sender) && now() - x.clave_at < 7 * 864e5),
   }));
 }

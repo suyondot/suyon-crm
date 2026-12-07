@@ -354,6 +354,40 @@ r.post('/admin/apartar-tiendas', async (c) => {
   return c.json({ ...out, company_id: co.id, run: true, ok: true });
 });
 
+// Cuánto ocupa todo (7 dic): base de datos (D1, tope 10 GB por base) y archivos (R2, sin tope)
+r.get('/admin/almacenamiento', async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const tablas = ['messages', 'chats', 'orders', 'order_events', 'bot_jobs', 'order_jobs', 'notifications', 'ia_usage', 'webhook_log', 'sessions', 'chat_labels', 'shalom_agencies', 'olva_agencies'];
+  const filas = {};
+  let size = null;
+  for (const t of tablas) {
+    const r = await db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).all().catch(() => null);
+    if (!r) continue;
+    filas[t] = r.results[0].n;
+    if (r.meta?.size_after) size = r.meta.size_after;
+  }
+  // Archivos: se cuentan por partes (1000 por vuelta), como mucho 150 vueltas
+  let objs = 0;
+  let bytes = 0;
+  let cursor;
+  let completo = true;
+  const porCarpeta = {};
+  for (let i = 0; i < 150; i++) {
+    const l = await c.env.MEDIA.list({ limit: 1000, cursor });
+    for (const o of l.objects) {
+      objs++;
+      bytes += o.size;
+      const k = o.key.split('/')[0];
+      porCarpeta[k] = (porCarpeta[k] || 0) + o.size;
+    }
+    if (!l.truncated) break;
+    cursor = l.cursor;
+    if (i === 149) completo = false;
+  }
+  return c.json({ base: { bytes: size, tope: 10 * 1024 ** 3, filas }, archivos: { objetos: objs, bytes, completo, por_carpeta: porCarpeta } });
+});
+
 /* ---------- Agenda de demos (página pública + Panel) ---------- */
 
 r.get('/agenda', async (c) => {

@@ -1,0 +1,9 @@
+# Seguridad de la app (7 dic 2026): nadie puede meter la app dentro de otra página para engañar clics,
+# el navegador siempre usa https y no adivina tipos de archivo.
+/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Frame-Options: SAMEORIGIN
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: same-origin
+  Permissions-Policy: camera=(self), microphone=(self), geolocation=(), payment=(), usb=()
+  Content-Security-Policy: frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'

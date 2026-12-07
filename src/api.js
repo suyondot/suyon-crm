@@ -5,7 +5,7 @@ import {
   now, fail, randomToken, sha256hex, hashPassword, safeEqual, cleanEmail, validEmail, clip,
   ROLES, DEFAULT_LABELS, LABEL_COLORS, RUBROS, insertStore, HttpError, windowOpen, GENERAL, localDay,
 } from './util.js';
-import { createSession, destroySession, currentUser, requireUser, checkPassword, loadAccess, storeFor, companyFor, chatFor } from './auth.js';
+import { createSession, destroySession, currentUser, requireUser, checkPassword, loadAccess, storeFor, companyFor, chatFor, equipoDe } from './auth.js';
 import { sendText, uploadMedia, sendMediaById, listTemplates, sendTemplateFull, markRead, getPhoneInfo, subscribeApp, findWaba, tokenInfo, probeFields, registerNumber, nameInfo, kindForMime, SEND_RULES, getProfile, setProfile, setProfilePhoto, VERTICALS } from './whatsapp.js';
 import { preview, mediaKey, fetchMediaToR2 } from './webhook.js';
 import botApi, { pauseForHuman, pendingCounts } from './api-bot.js';
@@ -225,6 +225,30 @@ api.post('/me/password', async (c) => {
   ]);
   await createSession(c, u.id);
   return c.json({ ok: true });
+});
+
+// Seguridad (7 dic): en qué equipos está abierta mi cuenta, y cerrar los que no reconozco
+api.get('/me/sesiones', async (c) => {
+  const u = await requireUser(c);
+  const { results } = await c.env.DB.prepare('SELECT id, created_at, last_seen, user_agent, place FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY COALESCE(last_seen, created_at) DESC LIMIT 30')
+    .bind(u.id, now()).all();
+  return c.json({
+    sesiones: results.map((x) => ({ id: x.id.slice(0, 12), equipo: equipoDe(x.user_agent), lugar: x.place, desde: x.created_at, uso: x.last_seen || x.created_at, actual: x.id === u.sid })),
+  });
+});
+
+api.post('/me/sesiones/cerrar', async (c) => {
+  const u = await requireUser(c);
+  const b = await body(c);
+  if (b.otras) {
+    const r = await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').bind(u.id, u.sid).run();
+    return c.json({ ok: true, cerradas: r.meta.changes || 0 });
+  }
+  const pre = String(b.id || '').replace(/[^a-f0-9]/g, '').slice(0, 12);
+  if (pre.length !== 12) fail(400, 'Elige un equipo.');
+  if (u.sid.startsWith(pre)) fail(400, 'Ese es este equipo: para salir usa «Salir de la cuenta».');
+  const r = await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND substr(id, 1, 12) = ?').bind(u.id, pre).run();
+  return c.json({ ok: true, cerradas: r.meta.changes || 0 });
 });
 
 /* ---------------- Invitaciones y cambio de contraseña por enlace ---------------- */
@@ -923,6 +947,7 @@ async function attachLabels(db, chats) {
 const CHAT_COLS = `id, store_id, wa_id, name, profile_name, handler, unread, last_msg_at, last_preview, last_dir, last_inbound_at,
   ad_id, ad_headline, ad_source_url, referral_at, first_reply_at, notes, created_at, updated_at, bot_flow_id, bot_node, bot_wait, bot_paused, bot_vars, listo_at, pin_visto, clave_at,
   (SELECT o.status FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') ORDER BY o.id DESC LIMIT 1) AS shalom,
+  (SELECT o.status FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar', 'recogido', 'no_recogido') ORDER BY o.id DESC LIMIT 1) AS prov,
   (SELECT COUNT(*) FROM orders o WHERE o.chat_id = chats.id AND o.status IN ('nuevo', 'por_pagar')) AS por_confirmar,
   EXISTS(SELECT 1 FROM orders o WHERE o.chat_id = chats.id AND o.source = 'shopify') AS shop_lead,
   EXISTS(SELECT 1 FROM orders o JOIN order_events e ON e.order_id = o.id WHERE o.chat_id = chats.id AND o.status IN ('nuevo', 'por_pagar') AND e.detail LIKE 'La clienta confirmó por WhatsApp%') AS dijo_si,
@@ -970,6 +995,12 @@ api.get('/stores/:id/chats', async (c) => {
     }
     if (q.filter === 'unread') where.push('unread > 0');
     if (q.filter === 'pending') where.push("last_dir = 'in'");
+    // 🟢 Provincia (7 dic): las que tienen ✅ PROVINCIA o un pedido de agencia agendado (por enviar guía, en camino,
+    // en agencia, falta abonar, recogido o no recogido)
+    if (q.filter === 'provincia') {
+      where.push(`(id IN (SELECT cl.chat_id FROM chat_labels cl JOIN labels l ON l.id = cl.label_id WHERE l.store_id = chats.store_id AND l.name LIKE '%PROVINCIA%' AND l.name NOT LIKE '%PENDIENTE%')
+        OR id IN (SELECT chat_id FROM orders WHERE store_id = chats.store_id AND chat_id IS NOT NULL AND modo = 'agencia' AND status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar', 'recogido', 'no_recogido')))`);
+    }
     if (q.filter === 'shalom') where.push("id IN (SELECT chat_id FROM orders WHERE store_id = chats.store_id AND chat_id IS NOT NULL AND modo = 'agencia' AND status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar'))");
     if (q.filter === 'confirmar') where.push("id IN (SELECT chat_id FROM orders WHERE store_id = chats.store_id AND chat_id IS NOT NULL AND status IN ('nuevo', 'por_pagar'))");
     const lab = ids(String(q.labels || '').split(','));
@@ -979,8 +1010,8 @@ api.get('/stores/:id/chats', async (c) => {
     }
   }
   const { results } = await db.prepare(`SELECT ${CHAT_COLS} FROM chats WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ?`)
-    .bind(...vals, q.after ? 500 : limit).all();
-  const more = !q.after && results.length === limit;
+    .bind(...vals, q.after ? 500 : q.filter === 'provincia' && !q.limit ? 200 : limit).all();
+  const more = !q.after && results.length === (q.filter === 'provincia' && !q.limit ? 200 : limit);
   // Primera carga: también las que están por agendar (LIMA/YAPE PENDIENTE) y las de 🟡 Terminar de agendar (pedido de la IA
   // sin confirmar) de los últimos 7 días, aunque sean más antiguas, porque la lista las pone arriba
   if (!q.after && !q.before && !q.q && !q.filter && !q.labels) {

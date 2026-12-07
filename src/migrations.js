@@ -853,6 +853,15 @@ export const MIGRATIONS = [
       `UPDATE stores SET ia_ajena = 1 WHERE id IN (SELECT store_id FROM bot_settings WHERE ia_secret IS NOT NULL AND ia_secret NOT IN ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY'))`,
     ],
   },
+  {
+    id: 47,
+    name: 'Seguridad: equipos con la cuenta abierta (último uso y lugar)',
+    sql: [
+      `ALTER TABLE sessions ADD COLUMN last_seen INTEGER`,
+      `ALTER TABLE sessions ADD COLUMN place TEXT`,
+      `CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id)`,
+    ],
+  },
 ];
 
 let ready = null;

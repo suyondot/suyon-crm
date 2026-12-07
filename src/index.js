@@ -20,12 +20,57 @@ import { notify } from './bot.js';
 
 const app = new Hono();
 
+// Seguridad (7 dic 2026): cabeceras en todo lo que responde el Worker
+const SEC = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'same-origin',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'X-Frame-Options': 'SAMEORIGIN',
+  'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=(), payment=(), usb=()',
+  'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+};
+// Archivos que mandan las clientas (o que se suben): nunca se abren como página dentro de la app. Un HTML, SVG o
+// script se descarga, y todo lo demás va en una caja cerrada (sandbox) sin poder correr código ni leer la sesión.
+const PELIGROSO = /html|svg|xml|javascript|ecmascript/i;
+function protegerArchivo(res) {
+  const ct = res.headers.get('content-type') || '';
+  if (!ct || /json/i.test(ct)) return;
+  if (PELIGROSO.test(ct)) {
+    res.headers.set('Content-Type', 'application/octet-stream');
+    res.headers.set('Content-Disposition', 'attachment');
+  }
+  // El visor de PDF de Chrome no abre con sandbox: el PDF solo lleva lo demás
+  if (!/pdf/i.test(ct)) res.headers.set('Content-Security-Policy', "sandbox; default-src 'none'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'unsafe-inline'");
+}
+
 app.use('*', async (c, next) => {
   const p = new URL(c.req.url).pathname;
+  const t0 = Date.now();
   if (p.startsWith('/api/') || p === '/webhook' || p.startsWith('/shopify/') || p.startsWith('/pagos/')) await ensureSchema(c.env.DB);
   await next();
-  c.header('X-Content-Type-Options', 'nosniff');
-  c.header('Referrer-Policy', 'same-origin');
+  try {
+    for (const [k, v] of Object.entries(SEC)) c.res.headers.set(k, v);
+    if (p.startsWith('/api/') || p.startsWith('/inicio/media/')) protegerArchivo(c.res);
+    c.res.headers.set('Server-Timing', `app;dur=${Date.now() - t0}`);
+  } catch {
+    // Respuestas con cabeceras fijas (no se pueden tocar): van como están
+  }
+});
+
+// Freno a los intentos repetidos (7 dic): entrar, crear cuenta, recuperar la clave y códigos por correo.
+// Máximo 10 por minuto desde la misma conexión en cada una; así nadie puede probar contraseñas a montones.
+const FRENO = /^\/api\/(login|recover|setup|registro|correo\/|invites\/[^/]+\/accept|resets\/|agenda$)/;
+app.use('/api/*', async (c, next) => {
+  if (c.req.method === 'POST' && c.env.AUTH_LIMIT && !c.env.TEST_MODE) {
+    const p = new URL(c.req.url).pathname;
+    const m = p.match(FRENO);
+    if (m) {
+      const ip = c.req.header('cf-connecting-ip') || 'x';
+      const { success } = await c.env.AUTH_LIMIT.limit({ key: `${m[1]}:${ip}` }).catch(() => ({ success: true }));
+      if (!success) return c.json({ error: 'Demasiados intentos seguidos. Espera un minuto y vuelve a intentar.' }, 429);
+    }
+  }
+  await next();
 });
 
 // Protección contra pedidos de otras páginas: la app manda siempre este encabezado

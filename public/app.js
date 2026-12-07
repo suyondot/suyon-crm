@@ -184,6 +184,7 @@ const S = {
   chatsLoading: false,
   labels: [],
   filter: 'todos',
+  provf: 'todo',
   tagf: [],
   q: '',
   tagMenu: false,
@@ -242,6 +243,12 @@ async function boot() {
   if (inv) return showInvite(inv[1]);
   if (rst) return showReset(rst[1]);
   if (path === '/registro') return showRegister();
+  // Mientras se revisa la sesión, ya se piden los chats de la última tienda (se usan si sigue siendo la misma)
+  const saved = pref.get('store');
+  if (saved) {
+    S.pre = { sid: saved, p: api('GET', `/stores/${saved}/chats?`) };
+    S.pre.p.catch(() => {});
+  }
   let st;
   try {
     st = await api('GET', '/state');
@@ -521,7 +528,26 @@ function setMe(me) {
   for (const s of me.stores) if (S.revs[s.id] === undefined) S.revs[s.id] = s.rev;
 }
 
+// Fluidez (7 dic): al cambiar de tienda se guarda lo que ya estaba cargado (chats, mensajes, etiquetas). Al volver,
+// la lista sale al instante y solo se pide lo nuevo desde la última vez.
+const SNAP = new Map();
+function snapSave() {
+  if (!S.chatsStore || !S.chats.size || S.tagf.length || S.q) return;
+  SNAP.delete(S.chatsStore);
+  SNAP.set(S.chatsStore, { chats: S.chats, msgs: S.msgs, labels: S.labels, cursor: S.chatCursor, more: S.chatsMore, filter: S.filter, at: Date.now() });
+  while (SNAP.size > 8) SNAP.delete(SNAP.keys().next().value);
+}
+function snapTake(sid) {
+  const x = SNAP.get(sid);
+  SNAP.delete(sid);
+  if (!x || x.filter !== S.filter || !x.cursor || Date.now() - x.at > 30 * 60e3) return null;
+  for (const ms of x.msgs.values()) ms.stale = true;
+  return x;
+}
+
 function enterStore() {
+  snapSave();
+  S.chatsStore = S.storeId;
   S.chats = new Map();
   S.msgs = new Map();
   S.openId = null;
@@ -542,12 +568,21 @@ function enterStore() {
   resetPagos();
   if (S.storeId) pref.set('store', S.storeId);
   if (S.view === 'chats' && store() && !canChats()) S.view = 'pedidos';
+  const snap = S.storeId && canChats() && !planBlocked() ? snapTake(S.storeId) : null;
+  if (snap) {
+    S.chats = snap.chats;
+    S.msgs = snap.msgs;
+    S.labels = snap.labels;
+    S.chatCursor = snap.cursor;
+    S.chatsMore = snap.more;
+  }
   render();
   S.calls = [];
   S.callsOpen = false;
   if (S.storeId && canChats() && !planBlocked()) {
     loadLabels();
-    loadChats();
+    if (snap) refreshStore(false).catch(() => loadChats());
+    else loadChats();
     loadCalls();
   }
 }
@@ -585,7 +620,7 @@ function navItems() {
   if (store() && canChats()) items.push(['pagos', 'Pagos', ICON.wallet, (S.pagosN || {})[S.storeId] || 0]);
   if (store()?.canal === 'shopify' && canChats()) items.push(['carritos', 'Carritos', ICON.cart, 0]);
   if (store()) items.push(['envios', 'Envíos', ICON.truck, 0]);
-  if (S.me.stores.some((s) => ['dueno', 'asesora', 'tienda'].includes(s.role))) items.push(['cobranzas', 'Cobranzas', ICON.wallet, S.cobN || 0]);
+  if (S.me.stores.some((s) => ['dueno', 'asesora', 'tienda'].includes(s.role))) items.push(['cobranzas', 'Provincia', ICON.wallet, S.cobN || 0]);
   if (store() && canChats()) items.push(['avisos', 'Avisos', ICON.bell, S.avisos[S.storeId] || 0]);
   if (owner() || (!S.me.stores.length && S.me.companies.some((c) => c.role === 'dueno'))) items.push(['config', 'Configuración', ICON.gear, 0]);
   else items.push(['config', 'Mi cuenta', ICON.user, 0]);
@@ -651,7 +686,7 @@ function render() {
     S.view = 'config';
     S.cfgTab = co.role === 'dueno' ? 'miplan' : 'cuenta';
   }
-  const titles = { chats: 'Chats', clientes: 'Clientes', reportes: 'Reportes', avisos: 'Avisos', pedidos: 'Pedidos', envios: 'Envíos provincia', cobranzas: 'Cobranzas · todas tus tiendas', carritos: 'Carritos abandonados', pagos: 'Validación de pagos', panel: 'Panel Suyon', config: owner() || !st ? 'Configuración' : 'Mi cuenta' };
+  const titles = { chats: 'Chats', clientes: 'Clientes', reportes: 'Reportes', avisos: 'Avisos', pedidos: 'Pedidos', envios: 'Envíos provincia', cobranzas: 'Provincia · todas tus tiendas', carritos: 'Carritos abandonados', pagos: 'Validación de pagos', panel: 'Panel Suyon', config: owner() || !st ? 'Configuración' : 'Mi cuenta' };
   const roleName = st ? S.me.roles[st.role] : '';
   root().innerHTML = `
   <nav class="side" aria-label="Principal">
@@ -855,7 +890,7 @@ function layoutChats() {
 }
 
 const matchChat = (c) =>
-  (S.filter === 'todos' || (S.filter === 'unread' && c.unread > 0) || (S.filter === 'pending' && c.last_dir === 'in') || (S.filter === 'confirmar' && c.por_confirmar > 0) || (S.filter === 'shalom' && !!c.shalom)) &&
+  (S.filter === 'todos' || (S.filter === 'unread' && c.unread > 0) || (S.filter === 'pending' && c.last_dir === 'in') || (S.filter === 'confirmar' && c.por_confirmar > 0) || (S.filter === 'shalom' && !!c.shalom) || (S.filter === 'provincia' && provDe(c) && (S.provf === 'todo' ? !['recogido', 'no_recogido'].includes(provDe(c)) : provDe(c) === S.provf))) &&
   S.tagf.every((t) => c.labels.includes(t)) &&
   (!S.q || matchQ(c));
 // Sin tildes ni mayúsculas, palabra por palabra; lo que encontró el servidor (nombre del formulario o del pedido) también vale
@@ -897,6 +932,15 @@ const teNecesita = (c) => {
 // 🔑 Pide su clave (7 dic): guía en camino o en agencia, mandó su captura o pidió la clave y el equipo todavía no le escribió.
 // Va arriba de todo, en amarillo, hasta que alguien del equipo le responda.
 const pideClave = (c) => !!(c && c.clave_at && !['ase', 'cel'].includes(c.last_sender) && Date.now() - c.clave_at < 7 * 864e5);
+// 🟢 Provincia (7 dic): en qué va cada clienta de provincia. ✅ PROVINCIA sin pedido de agencia = falta enviar su guía
+const PROV_TXT = { clave: '🔑 Piden su clave', guia: '📝 Por enviar guía', camino: '🚚 En camino', agencia: '📦 En agencia', abonar: '💰 Falta abonar', recogido: '✅ Recogió', no_recogido: '↩️ No recogió' };
+function provDe(c) {
+  if (!c) return null;
+  if (pideClave(c)) return 'clave';
+  const m = { validado: 'guia', enviado: 'camino', en_camino: 'camino', en_agencia: 'agencia', falta_abonar: 'abonar', recogido: 'recogido', no_recogido: 'no_recogido' };
+  if (c.prov && m[c.prov]) return m[c.prov];
+  return c.labels?.some((id) => /✅\s*PROVINCIA/i.test(labelById(id)?.name || '')) ? 'guia' : null;
+}
 const SHALOM_TXT = { enviado: '🚚 Guía enviada', en_camino: '🚚 En camino', en_agencia: '📦 En agencia', falta_abonar: '💰 Falta abonar' };
 const hace = (t) => {
   const m = Math.max(0, Math.round((Date.now() - t) / 60000));
@@ -918,7 +962,7 @@ function renderListHead() {
   const list = $('#list');
   if (!list) return;
   const all = [...S.chats.values()];
-  list.innerHTML = `${storeBanner()}<div id="kpibar"></div><div id="wabar"></div><div id="callbar"></div><div class="list-head">
+  list.innerHTML = `${storeBanner()}${S.fromProv && S.filter === 'provincia' ? '<button class="provback" data-nav="cobranzas">← Volver a Provincia (todas tus tiendas)</button>' : ''}<div id="kpibar"></div><div id="wabar"></div><div id="callbar"></div><div class="list-head">
       <div class="searchrow">
         <div class="search"><span aria-hidden="true">⌕</span><input id="q" type="search" placeholder="Buscar nombre o número" value="${esc(S.q)}" aria-label="Buscar chats" autocomplete="off"></div>
         <button class="filterbtn ${S.tagf.length ? 'on' : ''}" data-act="tagmenu" aria-expanded="${S.tagMenu}">${ICON.filter}Etiqueta${S.tagf.length ? ` · ${S.tagf.length}` : ''}</button>
@@ -931,8 +975,9 @@ function renderListHead() {
       })() : ''}
       ${S.tagf.length ? `<div class="activef">${S.tagf.map((id) => `<button data-tagf="${id}" aria-label="Quitar filtro">${esc(labelById(id)?.name || '')} ×</button>`).join('')}</div>` : ''}
       <div class="chips" role="group" aria-label="Estado">
-        ${[['todos', 'Todos'], ['unread', 'Sin leer'], ['pending', 'Por responder'], ['confirmar', '🟡 Terminar de agendar'], ['shalom', '🚚 Gestión Shalom']].map(([k, l]) => `<button class="chip${k === 'confirmar' ? ' pcchip' : k === 'shalom' ? ' shchip' : ''}" data-filter="${k}" aria-pressed="${S.filter === k}">${l}${k === 'unread' ? `<span class="n" id="unreadchip">${S.unread[S.storeId] || ''}</span>` : k === 'confirmar' ? `<span class="n" id="pcchip">${all.filter((x) => x.por_confirmar > 0).length || ''}</span>` : k === 'shalom' ? `<span class="n" id="shchip">${all.filter(pideClave).length ? `🔑 ${all.filter(pideClave).length}` : ''}</span>` : ''}</button>`).join('')}
+        ${[['todos', 'Todos'], ['unread', 'Sin leer'], ['pending', 'Por responder'], ['confirmar', '🟡 Terminar de agendar'], ['provincia', '🟢 Provincia']].map(([k, l]) => `<button class="chip${k === 'confirmar' ? ' pcchip' : k === 'provincia' ? ' shchip' : ''}" data-filter="${k}" aria-pressed="${S.filter === k}">${l}${k === 'unread' ? `<span class="n" id="unreadchip">${S.unread[S.storeId] || ''}</span>` : k === 'confirmar' ? `<span class="n" id="pcchip">${all.filter((x) => x.por_confirmar > 0).length || ''}</span>` : k === 'provincia' ? `<span class="n" id="shchip">${all.filter(pideClave).length ? `🔑 ${all.filter(pideClave).length}` : ''}</span>` : ''}</button>`).join('')}
       </div>
+      ${S.filter === 'provincia' ? `<div class="chips provchips" role="group" aria-label="Provincia" id="provchips">${provChips(all)}</div>` : ''}
     </div>
     <div class="items" id="items"></div>`;
   renderCallbar();
@@ -948,9 +993,16 @@ function renderListHead() {
   });
 }
 
+function provChips(all) {
+  const n = (k) => all.filter((c) => (k === 'todo' ? provDe(c) && !['recogido', 'no_recogido'].includes(provDe(c)) : provDe(c) === k)).length;
+  return [['todo', 'En proceso'], ...Object.entries(PROV_TXT)].map(([k, l]) => `<button class="chip${k === 'clave' ? ' keychip' : ''}" data-provf="${k}" aria-pressed="${S.provf === k}">${l}<span class="n">${n(k) || ''}</span></button>`).join('');
+}
+
 function renderItems() {
   const box = $('#items');
   if (!box) return;
+  const pch = $('#provchips');
+  if (pch) pch.innerHTML = provChips([...S.chats.values()]);
   const list = visibleChats();
   const sc = box.scrollTop;
   const pcc = $('#pcchip');
@@ -983,6 +1035,7 @@ function renderItems() {
     const chips = [
       key ? `<span class="keyb">🔑 Pide su clave · ${hace(x.clave_at)}</span>` : '',
       x.shalom && !key ? `<span class="shb">${SHALOM_TXT[x.shalom] || '🚚 Shalom'}</span>` : '',
+      !x.shalom && !key && S.filter === 'provincia' && provDe(x) ? `<span class="shb">${PROV_TXT[provDe(x)]}</span>` : '',
       need ? `<span class="needb">🙋 Te necesita · ${hace(x.last_inbound_at || x.last_msg_at || x.created_at)}</span>` : '',
       shop ? `<span class="shopb">${SHOP_ICON} LEAD SHOPIFY</span>` : '',
       pin && !pc ? '<span class="pinb">📌 Por agendar</span>' : '',
@@ -1028,7 +1081,9 @@ async function loadChats({ more = false, search = false } = {}) {
   S.chatsLoading = true;
   if (!more && !search) renderItems();
   try {
-    const r = await api('GET', `/stores/${sid}/chats?${p}`);
+    const pre = !more && !search && !String(p) && S.pre?.sid === sid ? S.pre.p : null;
+    S.pre = null;
+    const r = (pre && (await pre.catch(() => null))) || (await api('GET', `/stores/${sid}/chats?${p}`));
     if (sid !== S.storeId) return;
     if (search) S.qHits = { q: p.get('q'), ids: new Set(r.chats.map((x) => x.id)) };
     mergeChats(r.chats);
@@ -2753,6 +2808,8 @@ function cfgCuenta() {
         <div class="fields"><div class="field"><label for="p1">Actual</label><input id="p1" name="current" type="password" required autocomplete="current-password"></div>
         <div class="field"><label for="p2">Nueva (mínimo 8)</label><input id="p2" name="password" type="password" minlength="8" required autocomplete="new-password"></div></div>
         <div class="err" hidden></div><div><button class="send" type="submit">Cambiar</button></div></form></div>
+      <div class="card"><h3>Equipos con tu cuenta abierta</h3><p class="sub">Si ves uno que no reconoces, ciérralo y cambia tu contraseña. Cuando alguien entra desde un equipo nuevo te llega un correo.</p>
+        <div id="sesl"><span class="spin"></span></div></div>
       <div class="card"><h3>Instalar en el celular</h3><p class="sub" style="margin:0">Android (Chrome): menú ⋮ → «Instalar app». iPhone (Safari): botón Compartir → «Agregar a inicio».</p></div>
       <div><button class="iconbtn" data-act="logout">Salir de la cuenta</button></div>
     </div>`;
@@ -2774,11 +2831,56 @@ function cfgCuenta() {
     toast('Contraseña cambiada. Se cerró la sesión en tus otros equipos.');
   });
   $('#snd').onchange = (e) => pref.set('sound', e.target.checked);
+  loadSesiones();
+}
+
+async function loadSesiones() {
+  const box = $('#sesl');
+  if (!box) return;
+  try {
+    const { sesiones } = await api('GET', '/me/sesiones');
+    const cuando = (t) => new Date(t).toLocaleString('es-PE', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    box.innerHTML = `<div class="seslist">${sesiones.map((x) => `<div class="sesrow"><span><b>${esc(x.equipo)}</b>${x.actual ? ' <span class="pillst st-on">Este equipo</span>' : ''}<small>${x.lugar ? `${esc(x.lugar)} · ` : ''}usado ${cuando(x.uso)} · desde ${cuando(x.desde)}</small></span>${x.actual ? '' : `<button class="iconbtn" data-sesout="${esc(x.id)}">Cerrar</button>`}</div>`).join('')}</div>
+      ${sesiones.length > 1 ? '<button class="iconbtn" data-sesout="otras" style="margin-top:8px">Cerrar todos los demás</button>' : ''}`;
+    box.onclick = async (ev) => {
+      const b = ev.target.closest('[data-sesout]');
+      if (!b) return;
+      const otras = b.dataset.sesout === 'otras';
+      if (otras && !confirm('¿Cerrar tu cuenta en todos los demás equipos? Tendrán que volver a entrar con tu contraseña.')) return;
+      b.disabled = true;
+      try {
+        const r = await api('POST', '/me/sesiones/cerrar', otras ? { otras: true } : { id: b.dataset.sesout });
+        toast(r.cerradas ? `Listo: se cerró en ${r.cerradas} equipo${r.cerradas === 1 ? '' : 's'}` : 'Ya estaba cerrado');
+        loadSesiones();
+      } catch (er) {
+        toast(er.message);
+        b.disabled = false;
+      }
+    };
+  } catch (er) {
+    box.innerHTML = `<p class="note">${esc(er.message)}</p>`;
+  }
 }
 
 /* =================== Eventos =================== */
+// Fluidez: los mensajes de un chat se piden apenas lo tocas (o pasas el mouse encima), antes de soltar el dedo
+function precargar(ev) {
+  const it = ev.target.closest?.('#items .item[data-open]');
+  if (!it) return;
+  const id = Number(it.dataset.open);
+  const ms = msgState(id);
+  if (!ms.loaded && !ms.loading) loadMessages(id);
+}
+let hoverT;
+document.addEventListener('pointerdown', precargar, { passive: true });
+document.addEventListener('pointerover', (ev) => {
+  if (ev.pointerType !== 'mouse') return;
+  clearTimeout(hoverT);
+  hoverT = setTimeout(() => precargar(ev), 120);
+}, { passive: true });
+/* =================== Eventos =================== */
 document.addEventListener('click', async (e) => {
-  const t = e.target.closest('[data-act],[data-nav],[data-store],[data-open],[data-filter],[data-tagf],[data-tag],[data-cfg],[data-copy],[data-reply],[data-retry],[data-refetch],[data-zoom],[data-close],[data-ldel],[data-medit],[data-mreset],[data-mdel],[data-idel]');
+  const t = e.target.closest('[data-act],[data-nav],[data-store],[data-open],[data-filter],[data-provf],[data-tagf],[data-tag],[data-cfg],[data-copy],[data-reply],[data-retry],[data-refetch],[data-zoom],[data-close],[data-ldel],[data-medit],[data-mreset],[data-mdel],[data-idel]');
   if (!t) {
     if (S.tagMenu && !e.target.closest('.tagmenu')) {
       S.tagMenu = false;
@@ -2812,8 +2914,16 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (d.open) return S.chats.has(Number(d.open)) ? openChat(Number(d.open)) : goChat(Number(d.open));
+  if (d.provf) {
+    S.provf = d.provf;
+    $$('#provchips [data-provf]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.provf === S.provf)));
+    renderItems();
+    return;
+  }
   if (d.filter) {
     S.filter = d.filter;
+    S.fromProv = false;
+    if (d.filter === 'provincia' && !S.provf) S.provf = 'todo';
     renderListHead();
     renderItems();
     if (S.filter !== 'todos') loadChats();
@@ -3108,12 +3218,21 @@ function setCobCount(n) {
   if (!c) b.insertAdjacentHTML('beforeend', '<span class="cnt"></span>'), (c = b.querySelector('.cnt'));
   c.textContent = n > 99 ? '99+' : n;
 }
-initCobranzas({ api, esc, toast, S, sinTildes, setCount: setCobCount, async openIn(storeId, chatId) {
+// Desde Provincia: abre el chat en su tienda con el filtro 🟢 Provincia puesto (la lista de la izquierda = sus clientas
+// de provincia en ese mismo estado) y una franja para volver
+initCobranzas({ api, esc, toast, S, sinTildes, setCount: setCobCount, async openIn(storeId, chatId, estado) {
+  S.filter = 'provincia';
+  S.provf = ['recogido', 'no_recogido'].includes(estado) ? estado : 'todo';
+  S.fromProv = true;
   if (storeId !== S.storeId && S.me.stores.some((s) => s.id === storeId)) {
     S.storeId = storeId;
     S.view = 'chats';
     enterStore();
-  }
+  } else if (S.view !== 'chats') {
+    S.view = 'chats';
+    render();
+    loadChats();
+  } else loadChats();
   goChat(chatId);
 } });
 setInterval(async () => !document.hidden && S.me && setCobCount(await cobranzasCount()), 90e3);

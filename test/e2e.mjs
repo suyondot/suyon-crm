@@ -1498,6 +1498,19 @@ try {
     assert.equal((await call('GET', `/api/stores/${store.id}/ganancia?desde=${hoy}&hasta=${hoy}`)).totales.gasto, 0);
     assert.equal((await call('DELETE', `/api/pedidos/${o.pedido.id}`)).ok, true);
   });
+  await step('Seguridad: equipos con la cuenta abierta, cabeceras y archivos protegidos', async () => {
+    const se = await call('GET', '/api/me/sesiones');
+    assert.ok(se.sesiones.length >= 1 && se.sesiones.some((x) => x.actual), JSON.stringify(se));
+    assert.ok(!JSON.stringify(se).includes('sc_sess'));
+    const r = await fetch(`${BASE}/api/state`, { headers: { cookie } });
+    assert.match(r.headers.get('strict-transport-security') || '', /max-age/);
+    assert.equal(r.headers.get('x-frame-options'), 'SAMEORIGIN');
+    assert.ok(r.headers.get('server-timing'));
+    // No se puede cerrar este mismo equipo por esa vía
+    const yo = se.sesiones.find((x) => x.actual);
+    const er = await fetch(`${BASE}/api/me/sesiones/cerrar`, { method: 'POST', headers: { cookie, 'x-crm': '1', 'content-type': 'application/json' }, body: JSON.stringify({ id: yo.id }) });
+    assert.equal(er.status, 400);
+  });
   await step('Gestión Shalom: guía en fila, llegó a la agencia, captura → 🔑 para la asesora', async () => {
     const WA = '51916666666';
     const toWa = () => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body.to === WA);
@@ -1541,6 +1554,10 @@ try {
     assert.equal(cb.lista[0].chat_id, ch.id, JSON.stringify(cb.lista[0]));
     assert.equal(cb.lista[0].pide_clave, true);
     assert.ok(cb.lista[0].saldo > 0);
+    // 🟢 Provincia en Chats: la clienta sale con su estado (prov) y el filtro la encuentra
+    const pv = await call('GET', `/api/stores/${store.id}/chats?filter=provincia`);
+    const pvc = pv.chats.find((x) => x.id === ch.id);
+    assert.ok(pvc && ['enviado', 'en_camino', 'en_agencia'].includes(pvc.prov), JSON.stringify(pvc && pvc.prov));
     // «Lo recojo el sábado»: se anota, se responde una vez y en Cobranzas sale el día
     const nd = toWa().length;
     await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SHdia', timestamp: ts(), type: 'text', text: { body: 'lo recojo pasado mañana' } }] }));

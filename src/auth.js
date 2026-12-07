@@ -6,13 +6,35 @@ import { now, randomToken, sha256hex, hashPassword, safeEqual, fail } from './ut
 const COOKIE = 'sc_sess';
 const SESSION_DAYS = 30;
 
+// «Chrome en Mac», «Safari en iPhone»… para que la persona reconozca sus equipos
+export function equipoDe(ua) {
+  ua = String(ua || '');
+  const so = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : 'otro equipo';
+  const nav = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'navegador';
+  return `${nav} en ${so}`;
+}
+const lugarDe = (c) => {
+  const cf = c.req.raw.cf || {};
+  return [cf.city, cf.country].filter(Boolean).join(', ').slice(0, 80) || null;
+};
+
 export async function createSession(c, userId) {
   const token = randomToken(32);
   const id = await sha256hex(token);
   const exp = now() + SESSION_DAYS * 864e5;
-  await c.env.DB.prepare('INSERT INTO sessions (id, user_id, expires_at, created_at, user_agent) VALUES (?, ?, ?, ?, ?)')
-    .bind(id, userId, exp, now(), (c.req.header('user-agent') || '').slice(0, 200))
+  const ua = (c.req.header('user-agent') || '').slice(0, 200);
+  const lugar = lugarDe(c);
+  // ¿Ya había entrado antes con este mismo equipo? Si no (y tenía otros), se le avisa por correo
+  const { results: prev } = await c.env.DB.prepare('SELECT user_agent FROM sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT 30').bind(userId).all();
+  await c.env.DB.prepare('INSERT INTO sessions (id, user_id, expires_at, created_at, user_agent, last_seen, place) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, userId, exp, now(), ua, now(), lugar)
     .run();
+  if (prev.length && !prev.some((x) => equipoDe(x.user_agent) === equipoDe(ua))) {
+    const { avisoNuevoEquipo } = await import('./correo.js');
+    const u = await c.env.DB.prepare('SELECT email FROM users WHERE id = ?').bind(userId).first();
+    const p = avisoNuevoEquipo(c.env, u, { equipo: equipoDe(ua), lugar }).catch(() => {});
+    if (c.executionCtx?.waitUntil) c.executionCtx.waitUntil(p);
+  }
   const secure = new URL(c.req.url).protocol === 'https:';
   setCookie(c, COOKIE, token, { httpOnly: true, secure, sameSite: 'Lax', path: '/', maxAge: SESSION_DAYS * 86400 });
   // El resto de este pedido ya cuenta como sesión iniciada
@@ -33,12 +55,19 @@ export async function currentUser(c) {
   if (token) {
     const id = await sha256hex(token);
     user = await c.env.DB.prepare(
-      `SELECT u.id, u.email, u.name, u.is_admin, u.email_ok, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
+      `SELECT u.id, u.email, u.name, u.is_admin, u.email_ok, s.expires_at, s.last_seen FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.id = ? AND s.expires_at > ? AND u.disabled = 0`
     ).bind(id, now()).first();
-    // Renueva la sesión si le quedan menos de 15 días
-    if (user && user.expires_at - now() < 15 * 864e5) {
-      await c.env.DB.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').bind(now() + SESSION_DAYS * 864e5, id).run();
+    // Renueva la sesión si le quedan menos de 15 días; anota el último uso (como mucho una vez por hora)
+    if (user && (user.expires_at - now() < 15 * 864e5 || !user.last_seen || now() - user.last_seen > 3600e3)) {
+      const p = c.env.DB.prepare('UPDATE sessions SET expires_at = MAX(expires_at, ?), last_seen = ?, place = COALESCE(?, place) WHERE id = ?')
+        .bind(user.expires_at - now() < 15 * 864e5 ? now() + SESSION_DAYS * 864e5 : 0, now(), lugarDe(c), id).run().catch(() => {});
+      if (c.executionCtx?.waitUntil) c.executionCtx.waitUntil(p);
+      else await p;
+    }
+    if (user) {
+      user.sid = id;
+      delete user.last_seen;
     }
   }
   c.set('user', user);
