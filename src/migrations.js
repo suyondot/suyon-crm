@@ -829,6 +829,17 @@ export const MIGRATIONS = [
       `UPDATE stores SET capi_auto = 2 WHERE capi_on = 1`,
     ],
   },
+  {
+    id: 44,
+    name: 'Gasto publicitario por día (Meta/TikTok) y costos para la ganancia',
+    sql: [
+      `CREATE TABLE IF NOT EXISTS ad_spend (
+        store_id INTEGER NOT NULL, day TEXT NOT NULL, platform TEXT NOT NULL, producto TEXT NOT NULL DEFAULT '',
+        amount REAL NOT NULL, moneda TEXT NOT NULL DEFAULT 'PEN', original REAL, user_id INTEGER, updated_at INTEGER NOT NULL,
+        PRIMARY KEY (store_id, day, platform, producto))`,
+      `ALTER TABLE stores ADD COLUMN ganancia_cfg TEXT`,
+    ],
+  },
 ];
 
 let ready = null;

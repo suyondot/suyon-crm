@@ -2,6 +2,7 @@
 import { Hono } from 'hono';
 import { now, fail, tzOffset, localDay, localParts } from './util.js';
 import { storeFor } from './auth.js';
+import { gastoKpi } from './api-ganancia.js';
 
 const r = new Hono();
 const DAY = 864e5;
@@ -324,7 +325,7 @@ r.get('/stores/:id/kpi', async (c) => {
   const st = await storeFor(c, c.req.param('id'), 'any');
   const tz = st.timezone || 'America/Lima';
   const p = ['hoy', 'ayer', '7d'].includes(c.req.query('p')) ? c.req.query('p') : 'hoy';
-  const key = `${st.id}:${p}`;
+  const key = `${st.id}:${p}:${st.role === 'dueno' || st.role === 'tienda' ? 'o' : 'a'}`;
   const hit = KPI_CACHE.get(key);
   if (hit && hit.t > Date.now() - 30e3) return c.json(hit.v);
   const today = dayStart(localDay(now(), tz), tz);
@@ -333,6 +334,16 @@ r.get('/stores/:id/kpi', async (c) => {
   const t0 = p === 'ayer' ? today - DAY : p === '7d' ? today - 6 * DAY : today;
   const [cur, prev] = await Promise.all([kpiOf(c.env.DB, st, t0, t1), kpiOf(c.env.DB, st, t0 - len, t0 - len + (t1 - t0))]);
   const v = { p, canal: st.canal || 'mensajes', ...cur, antes: { leads: prev.leads, confirmados: prev.confirmados, tasa: prev.tasa } };
+  // Gasto publicitario anotado y CPA por agendado: solo para quien maneja la tienda (la asesora no ve gastos)
+  if (st.role === 'dueno' || st.role === 'tienda') {
+    const d1 = localDay(p === 'ayer' ? today - DAY + 3600e3 : today + 3600e3, tz);
+    const d0 = p === '7d' ? localDay(today - 6 * DAY + 3600e3, tz) : d1;
+    const gasto = await gastoKpi(c.env.DB, st, d0, d1);
+    if (gasto > 0) {
+      v.gasto = gasto;
+      v.cpa = cur.confirmados ? Math.round((gasto / cur.confirmados) * 100) / 100 : null;
+    }
+  }
   KPI_CACHE.set(key, { t: Date.now(), v });
   if (KPI_CACHE.size > 500) KPI_CACHE.clear();
   return c.json(v);

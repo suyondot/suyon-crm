@@ -16,6 +16,7 @@ import { retryAutoTemplate } from './automations.js';
 import pagosApi from './api-pagos.js';
 import gastoApi from './api-gasto.js';
 import reportesApi from './api-reportes.js';
+import gananciaApi from './api-ganancia.js';
 import pedidosApi from './api-pedidos.js';
 import billingApi from './api-billing.js';
 import enviosApi from './api-envios.js';
@@ -1554,6 +1555,7 @@ api.get('/media/:id', async (c) => {
 
 api.route('/', botApi);
 api.route('/', reportesApi);
+api.route('/', gananciaApi);
 api.route('/', pedidosApi);
 api.route('/', billingApi);
 api.route('/', enviosApi);

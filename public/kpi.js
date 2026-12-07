@@ -40,6 +40,7 @@ function draw(el, v, esc) {
       <div class="kp"><b>${v.leads}</b><span>${shop ? 'Leads (pedidos web)' : 'Leads (chats nuevos)'}</span></div>
       <div class="kp"><b>${v.confirmados}</b><span>Agendados (✅)</span></div>
       <div class="kp kp-t ${low ? 'low' : v.tasa != null && v.tasa >= 0.55 ? 'ok' : ''}"><b>${pct(v.tasa)}</b><span>${shop ? 'Tasa de confirmación' : 'Tasa de cierre'}</span></div>
+      ${v.gasto ? `<div class="kp" title="Gasto en publicidad anotado: S/${v.gasto}"><b>${v.cpa != null ? `S/${Math.round(v.cpa * 100) / 100}` : '—'}</b><span>CPA agendado · gasto S/${Math.round(v.gasto)}</span></div>` : ''}
     </div>
     <div class="kp-sub">${[v.dijo_si ? `👍 ${v.dijo_si} dijeron Sí` : '', v.por_confirmar ? `⏳ ${v.por_confirmar} por agendar` : '', v.confirmados ? `Lima ${v.lima} · Provincia ${v.provincia}` : '', v.cancelados ? `${v.cancelados} cancelado${v.cancelados > 1 ? 's' : ''}` : ''].filter(Boolean).map(esc).join(' · ')}${trend ? ` ${trend}` : ''}</div>
   </div>`;

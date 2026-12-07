@@ -1460,6 +1460,33 @@ try {
     for (const id of [r.pedido.id, r2.pedido.id]) assert.equal((await call('DELETE', `/api/pedidos/${id}`)).ok, true);
     assert.equal((await call('PATCH', `/api/stores/${store.id}/capi`, { on: false })).capi.on, false);
   });
+  await step('Publicidad y ganancia: gasto de Meta/TikTok, CPA y ganancia estimada', async () => {
+    const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    assert.equal((await call('PUT', `/api/stores/${store.id}/gasto-ads`, { day: hoy, platform: 'google', monto: 5 })).status, 400);
+    let r = await call('PATCH', `/api/stores/${store.id}/costos`, { productos: { 'Pantalón formal': 30 }, packaging: 1, envio_lima: 12, envio_prov: 13, tc: 3.8 });
+    assert.equal(r.costos.productos['Pantalón formal'], 30);
+    r = await call('PUT', `/api/stores/${store.id}/gasto-ads`, { day: hoy, filas: [{ platform: 'meta', monto: '50' }, { platform: 'tiktok', moneda: 'USD', monto: '10' }] });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const o = await call('POST', `/api/stores/${store.id}/pedidos`, { chat_id: botChat.id, modo: 'lima', nombre: 'Prueba CPA', distrito: 'Lince', direccion: 'Av. 3', items: [{ talla: 'S', color: 'Negro', cantidad: 2 }], forzar: true });
+    await call('PATCH', `/api/pedidos/${o.pedido.id}`, { status: 'entregado' });
+    const g = await call('GET', `/api/stores/${store.id}/ganancia?desde=${hoy}&hasta=${hoy}`);
+    assert.equal(g.totales.gasto, 88, JSON.stringify(g.totales));
+    assert.equal(g.totales.meta, 50);
+    assert.equal(g.totales.tiktok, 38);
+    assert.ok(g.totales.agendados >= 1 && g.totales.entregados >= 1, JSON.stringify(g.totales));
+    assert.equal(g.totales.cpa_agendado, Math.round((88 / g.totales.agendados) * 100) / 100);
+    const total = (await call('GET', `/api/pedidos/${o.pedido.id}`)).pedido?.total ?? o.pedido.total;
+    assert.ok(Math.abs(g.totales.ganancia_real - g.totales.ganancia_est) < 1e-6 || g.totales.pendientes > 0);
+    assert.ok(g.dias.length === 1 && g.dias[0].day === hoy);
+    assert.ok(total > 0);
+    // la franja de arriba muestra el CPA al dueño
+    const k = await call('GET', `/api/stores/${store.id}/kpi?p=7d`);
+    assert.equal(k.gasto, 88, JSON.stringify(k));
+    // borrar el gasto: monto vacío
+    await call('PUT', `/api/stores/${store.id}/gasto-ads`, { day: hoy, filas: [{ platform: 'meta', monto: '' }, { platform: 'tiktok', monto: '' }] });
+    assert.equal((await call('GET', `/api/stores/${store.id}/ganancia?desde=${hoy}&hasta=${hoy}`)).totales.gasto, 0);
+    assert.equal((await call('DELETE', `/api/pedidos/${o.pedido.id}`)).ok, true);
+  });
   await step('mensajes por estado: apagados no salen; encendidos salen gratis en la ventana', async () => {
     const before = calls.filter((x) => x.path === `${PHONE_ID}/messages`).length;
     await call('PATCH', `/api/pedidos/${limaOrder.id}`, { status: 'confirmado' });

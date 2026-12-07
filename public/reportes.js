@@ -30,7 +30,7 @@ export function resetReportes() {
 }
 
 // Vistas: Resumen · Embudo (solo mensajes) · Dinero (solo quien maneja la tienda)
-const views = () => [['resumen', 'Resumen'], ...(web() ? [] : [['embudo', 'Embudo']]), ...(H.owner?.() ? [['dinero', '💰 Dinero']] : [])];
+const views = () => [['resumen', 'Resumen'], ...(web() ? [] : [['embudo', 'Embudo']]), ...(H.owner?.() ? [['dinero', '💰 Dinero'], ['ganancia', '📣 Publicidad y ganancia']] : [])];
 
 export async function renderReportes(content) {
   if (!views().some(([k]) => k === R.view)) R.view = 'resumen';
@@ -78,11 +78,13 @@ async function load() {
   try {
     const emb = !web() && R.view === 'embudo';
     const din = R.view === 'dinero';
+    const gan = R.view === 'ganancia';
     const extra = emb ? `&ad=${encodeURIComponent(R.ad)}&zona=${R.zona}` : '';
-    R.data = await H.api('GET', `/stores/${H.S.storeId}/${din ? 'dinero' : web() ? 'reporte-web' : emb ? 'embudo' : 'reporte'}?desde=${desde}&hasta=${hasta}${extra}`);
+    R.data = await H.api('GET', `/stores/${H.S.storeId}/${gan ? 'ganancia' : din ? 'dinero' : web() ? 'reporte-web' : emb ? 'embudo' : 'reporte'}?desde=${desde}&hasta=${hasta}${extra}`);
     R.data._web = web();
     R.data._embudo = emb;
     R.data._dinero = din;
+    R.data._ganancia = gan;
   } catch (er) {
     const b = H.$('#repbody');
     if (b) b.innerHTML = `<div class="err">${e(er.message)}</div>`;
@@ -126,6 +128,7 @@ function draw() {
   const box = H.$('#repbody');
   const d = R.data;
   if (!box || !d) return;
+  if (d._ganancia) return drawGanancia(box, d);
   if (d._dinero) return drawDinero(box, d);
   if (d._web) return drawWeb(box, d);
   if (d._embudo) return drawEmbudo(box, d);
@@ -366,4 +369,129 @@ function drawDinero(box, d) {
     drawDinero(box, d);
   };
   chartTips(box);
+}
+
+/* ---------------- Publicidad y ganancia: gasto de Meta/TikTok por día, CPA real y ganancia estimada ---------------- */
+const soles = (n) => (n == null ? '—' : `S/${Number(n).toLocaleString('es-PE', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`);
+const signo = (n) => `<b class="${n >= 0 ? 'gpos' : 'gneg'}">${n < 0 ? '−' : ''}${soles(Math.abs(n))}</b>`;
+const ddmm = (d) => `${d.slice(8)}/${d.slice(5, 7)}`;
+
+function drawGanancia(box, d) {
+  const t = d.totales;
+  const co = d.costos;
+  const when = H.$('#repwhen');
+  if (when) when.textContent = d.desde === d.hasta ? new Date(d.desde + 'T12:00').toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' }) : `${ddmm(d.desde)} al ${ddmm(d.hasta)}`;
+  const tz = H.store()?.timezone || 'America/Lima';
+  if (!R.gday || R.gday < d.desde || R.gday > d.hasta) R.gday = d.hasta > localDay(0, tz) ? localDay(0, tz) : d.hasta;
+  const varios = d.nombres.length > 1;
+  const sinCostos = !Object.keys(co.productos || {}).length;
+  const pctTasa = (x) => `${Math.round(x.v * 100)} %${x.real ? '' : ' (supuesto)'}`;
+  const filas = d.dias.slice().reverse();
+  box.innerHTML = `
+    <section class="rcard rwide gform"><div class="rch"><h3>Anotar gasto en publicidad</h3></div>
+      <p class="rsub">Copia lo gastado en el Administrador de anuncios de Meta y en TikTok Ads para ese día${varios ? ' (por producto si lo separas)' : ''}. Si cambias un monto, se reemplaza.</p>
+      <div class="gfields">
+        <label>Día<input type="date" id="g-day" value="${e(R.gday)}" max="${e(localDay(0, tz))}"></label>
+        ${varios ? `<label>Producto<select id="g-prod"><option value="">Toda la tienda</option>${d.nombres.map((n) => `<option ${R.gprod === n ? 'selected' : ''}>${e(n)}</option>`).join('')}</select></label>` : ''}
+        <label>Meta<div class="gmoney"><select id="g-mm"><option value="PEN">S/</option><option value="USD">US$</option></select><input id="g-meta" inputmode="decimal" placeholder="0.00"></div></label>
+        <label>TikTok<div class="gmoney"><select id="g-tm"><option value="PEN">S/</option><option value="USD">US$</option></select><input id="g-tiktok" inputmode="decimal" placeholder="0.00"></div></label>
+        <button class="send" id="g-save">Guardar gasto</button>
+      </div>
+      <p class="note" id="g-msg" style="margin:6px 0 0">Los montos en dólares se pasan a soles con ${soles(co.tc)} por dólar (lo cambias en Tus costos).</p></section>
+    ${sinCostos || d.faltan_costos.length ? `<div class="warnbox" style="margin:0 0 12px">${sinCostos ? '<b>Pon el costo de tus prendas</b> en «Tus costos» (abajo) para calcular la ganancia.' : `Falta el costo de: <b>${d.faltan_costos.map(e).join(', ')}</b>. Ponlo en «Tus costos» (abajo).`}</div>` : ''}
+    ${!d.hay_gasto ? '<div class="infobox" style="margin:0 0 12px">Todavía no anotas gasto en publicidad para estas fechas. Anótalo arriba y aquí salen el CPA y la ganancia.</div>' : ''}
+    <div class="rtiles">
+      ${tile('Gasto en publicidad', soles(t.gasto), `Meta ${soles(t.meta)} · TikTok ${soles(t.tiktok)}`, 'hi')}
+      ${tile(web() ? 'Leads (pedidos web)' : 'Leads (chats nuevos)', fmt(t.leads), t.cpa_lead != null ? `${soles(t.cpa_lead)} por lead` : '—')}
+      ${tile('Agendados (✅)', fmt(t.agendados), t.cpa_agendado != null ? `CPA agendado: <b>${soles(t.cpa_agendado)}</b>` : 'CPA agendado: —', 'hi')}
+      ${tile('Entregados / recogidos', fmt(t.entregados), `CPA entregado: <b>${soles(t.cpa_entregado)}</b>${t.cpa_entregado_est != null && t.pendientes ? ` · estimado ${soles(t.cpa_entregado_est)}` : ''}`)}
+      ${tile('Vendido (agendados)', soles(t.ventas), t.roas != null ? `ROAS ${t.roas.toFixed(2)} (vendes ${soles(t.roas)} por cada S/1)` : '—')}
+      ${tile('Ganancia estimada', signo(t.ganancia_est), `con ${fmt(t.pendientes)} por entregar al ${pctTasa(d.tasa.lima)} Lima · ${pctTasa(d.tasa.prov)} provincia`, 'hi')}
+      ${tile('Ganancia ya segura', signo(t.ganancia_real), `solo entregados${t.caidos ? ` · ${fmt(t.caidos)} se cayeron` : ''}, menos todo el gasto`)}
+      ${tile('Tasa de cierre', t.cierre != null ? pct(t.cierre) : '—', 'agendados ÷ leads')}
+    </div>
+    <section class="rcard rwide"><h3>Día por día</h3><p class="rsub">Toca un día para corregir su gasto</p>
+      <div class="rtable"><table><thead><tr><th>Día</th><th class="r">Meta</th><th class="r">TikTok</th><th class="r">Leads</th><th class="r">Agend.</th><th class="r">CPA agend.</th><th class="r">Entreg.</th><th class="r">CPA entreg.</th><th class="r">Vendido</th><th class="r">Ganancia est.</th></tr></thead><tbody>
+      ${filas.map((x) => `<tr class="gday${x.day === R.gday ? ' best' : ''}" data-gd="${x.day}" tabindex="0"><td>${e(ddmm(x.day))}</td><td class="r mono">${x.meta ? soles(x.meta) : '—'}</td><td class="r mono">${x.tiktok ? soles(x.tiktok) : '—'}</td><td class="r mono">${fmt(x.leads)}</td><td class="r mono">${fmt(x.agendados)}</td><td class="r mono">${soles(x.cpa_agendado)}</td><td class="r mono">${fmt(x.entregados)}${x.pendientes ? `<small>${x.pendientes} en camino</small>` : ''}</td><td class="r mono">${soles(x.cpa_entregado)}</td><td class="r mono">${soles(x.ventas)}</td><td class="r mono">${x.gasto || x.agendados ? signo(x.ganancia_est) : '—'}</td></tr>`).join('')}
+      </tbody></table></div></section>
+    ${d.productos.length > 1 ? `<section class="rcard rwide"><h3>Por producto</h3><p class="rsub">El gasto anotado «para toda la tienda» se reparte según los pedidos de cada producto</p>
+      <div class="rtable"><table><thead><tr><th>Producto</th><th class="r">Gasto</th><th class="r">Agend.</th><th class="r">CPA agend.</th><th class="r">Entreg.</th><th class="r">Prendas</th><th class="r">Vendido</th><th class="r">Ganancia est.</th></tr></thead><tbody>
+      ${d.productos.map((x) => `<tr><td>${e(x.name)}${x.costo == null ? '<small>sin costo</small>' : `<small>costo ${soles(x.costo)}</small>`}</td><td class="r mono">${soles(x.gasto)}</td><td class="r mono">${fmt(x.agendados)}</td><td class="r mono">${soles(x.cpa_agendado)}</td><td class="r mono">${fmt(x.entregados)}</td><td class="r mono">${fmt(x.unidades)}</td><td class="r mono">${soles(x.ventas)}</td><td class="r mono">${signo(x.ganancia_est)}</td></tr>`).join('')}
+      </tbody></table></div></section>` : ''}
+    <form class="rcard rwide" id="g-costos"><h3>Tus costos</h3><p class="rsub">Lo que te cuesta cada prenda y cada envío. Con esto se calcula la ganancia.</p>
+      <div class="gcost">
+        ${(d.nombres.length ? d.nombres : ['Mi producto']).map((n) => `<label>Costo por prenda · ${e(n)}<div class="gmoney"><span>S/</span><input data-cp="${e(n)}" inputmode="decimal" value="${co.productos[n] ?? ''}" placeholder="0.00"></div></label>`).join('')}
+        <label>Empaque por pedido<div class="gmoney"><span>S/</span><input name="packaging" inputmode="decimal" value="${co.packaging}"></div></label>
+        <label>Envío Lima (motorizado)<div class="gmoney"><span>S/</span><input name="envio_lima" inputmode="decimal" value="${co.envio_lima}"></div></label>
+        <label>Envío provincia (Shalom)<div class="gmoney"><span>S/</span><input name="envio_prov" inputmode="decimal" value="${co.envio_prov}"></div></label>
+        <label>Dólar a soles<div class="gmoney"><span>S/</span><input name="tc" inputmode="decimal" value="${co.tc}"></div></label>
+        <label>Entrega Lima si no hay datos<div class="gmoney"><input name="tasa_lima" inputmode="decimal" value="${Math.round(co.tasa_lima * 100)}"><span>%</span></div></label>
+        <label>Recojo provincia si no hay datos<div class="gmoney"><input name="tasa_prov" inputmode="decimal" value="${Math.round(co.tasa_prov * 100)}"><span>%</span></div></label>
+      </div>
+      <p class="note" style="margin:8px 0">Tu tasa real (últimos 60 días): Lima ${d.tasa.lima.real ? `<b>${Math.round(d.tasa.lima.v * 100)} %</b> de ${fmt(d.tasa.lima.n)} pedidos` : 'todavía pocos pedidos terminados'} · Provincia ${d.tasa.prov.real ? `<b>${Math.round(d.tasa.prov.v * 100)} %</b> de ${fmt(d.tasa.prov.n)} pedidos` : 'todavía pocos pedidos terminados'}. Con 10 o más pedidos terminados se usa la real.</p>
+      <div class="err" hidden></div><div><button class="send" type="submit">Guardar costos</button></div></form>
+    <p class="note rnote">Cómo se calcula: <b>CPA agendado</b> = gasto ÷ pedidos agendados (✅). <b>CPA entregado</b> = gasto ÷ pedidos ya entregados o recogidos (sube mientras los demás siguen en camino; el «estimado» usa tu tasa de entrega). <b>Ganancia de un pedido entregado</b> = total − costo de las prendas − empaque − envío. Si se cae (rechazado o no recogido), la prenda vuelve pero pierdes el envío y el empaque. Los que siguen en camino se cuentan con tu tasa de entrega. A todo se le resta el gasto en publicidad del día. Se cuentan los pedidos creados en cada día.</p>`;
+
+  const fill = () => {
+    const day = H.$('#g-day').value;
+    const prod = H.$('#g-prod')?.value || '';
+    H.$('#g-meta').value = '';
+    H.$('#g-tiktok').value = '';
+    H.api('GET', `/stores/${H.S.storeId}/gasto-ads?desde=${day}&hasta=${day}`).then((r) => {
+      for (const g of r.gastos.filter((x) => x.producto === prod)) {
+        const k = g.platform === 'meta' ? 'meta' : 'tiktok';
+        H.$('#g-' + k).value = g.original ?? g.amount;
+        H.$(k === 'meta' ? '#g-mm' : '#g-tm').value = g.moneda;
+      }
+    }).catch(() => {});
+  };
+  fill();
+  H.$('#g-day').onchange = () => { R.gday = H.$('#g-day').value; fill(); };
+  if (H.$('#g-prod')) H.$('#g-prod').onchange = () => { R.gprod = H.$('#g-prod').value; fill(); };
+  H.$('#g-save').onclick = async () => {
+    const btn = H.$('#g-save');
+    const day = H.$('#g-day').value;
+    if (!day) return H.toast('Elige el día');
+    btn.disabled = true;
+    try {
+      const producto = H.$('#g-prod')?.value || '';
+      await H.api('PUT', `/stores/${H.S.storeId}/gasto-ads`, { day, filas: [
+        { platform: 'meta', producto, moneda: H.$('#g-mm').value, monto: H.$('#g-meta').value.trim() },
+        { platform: 'tiktok', producto, moneda: H.$('#g-tm').value, monto: H.$('#g-tiktok').value.trim() },
+      ] });
+      R.gday = day;
+      H.toast('Gasto guardado');
+      await load();
+    } catch (er) {
+      H.toast(er.message, 5000);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  box.querySelector('tbody')?.addEventListener('click', (ev) => {
+    const tr = ev.target.closest('[data-gd]');
+    if (!tr) return;
+    R.gday = tr.dataset.gd;
+    H.$('#g-day').value = R.gday;
+    fill();
+    H.$('.gform').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  H.$('#g-costos').onsubmit = async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const productos = {};
+    for (const i of f.querySelectorAll('[data-cp]')) if (i.value.trim() !== '') productos[i.dataset.cp] = i.value.trim().replace(',', '.');
+    const b = { productos };
+    for (const k of ['packaging', 'envio_lima', 'envio_prov', 'tc', 'tasa_lima', 'tasa_prov']) b[k] = f[k].value.trim().replace(',', '.');
+    const er = f.querySelector('.err');
+    er.hidden = true;
+    try {
+      await H.api('PATCH', `/stores/${H.S.storeId}/costos`, b);
+      H.toast('Costos guardados');
+      await load();
+    } catch (x) {
+      er.textContent = x.message;
+      er.hidden = false;
+    }
+  };
 }

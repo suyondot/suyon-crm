@@ -1603,3 +1603,18 @@ body[data-rubro="simple"] .pit{grid-template-columns:minmax(0,1fr) 64px auto}
 .alcard.aldesc{opacity:.75}
 .altiendas{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 .alt-row{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px;flex-wrap:wrap}
+
+/* Publicidad y ganancia */
+.gpos{color:var(--ok)}.gneg{color:var(--bad)}
+.gfields{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+.gfields label,.gcost label{display:grid;gap:4px;font-size:12px;color:var(--muted);font-weight:600}
+.gfields input[type=date],.gfields select{height:38px}
+.gmoney{display:flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:0 8px;height:38px}
+.gmoney input{border:0;outline:0;background:transparent;width:96px;font:inherit;color:var(--fg);padding:0}
+.gmoney select{border:0;background:transparent;font:inherit;color:var(--fg);height:auto;padding:0}
+.gmoney span{color:var(--muted);font-size:13px}
+.gcost{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.gcost .gmoney input{width:100%}
+tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accent) 4%,transparent)}
+.rtile .rts b{color:var(--fg)}
+.infobox{border-radius:10px;padding:10px 12px;font-size:13px;background:var(--surface);border:1px dashed var(--line)}
