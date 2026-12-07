@@ -1521,6 +1521,11 @@ try {
     assert.ok(c2 && c2.clave_at && c2.shalom === 'en_agencia', JSON.stringify(c2));
     const av = await call('GET', `/api/stores/${store.id}/avisos`);
     assert.ok(JSON.stringify(av).includes('mandó su captura'), 'aviso para el equipo');
+    // Cobranzas: todas las tiendas juntas, la que pide clave arriba
+    const cb = await call('GET', '/api/cobranzas');
+    assert.equal(cb.lista[0].chat_id, ch.id, JSON.stringify(cb.lista[0]));
+    assert.equal(cb.lista[0].pide_clave, true);
+    assert.ok(cb.lista[0].saldo > 0);
     // Una segunda foto no repite la respuesta
     const nr = toWa().length;
     await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH3', timestamp: ts(), type: 'image', image: { id: 'MEDIA_IMG1', mime_type: 'image/jpeg' } }] }));

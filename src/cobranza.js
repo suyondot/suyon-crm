@@ -46,3 +46,26 @@ export async function cobranzaInbound(env, store, chat, { type, body }) {
   await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
   return true;
 }
+
+// Cobranzas: TODOS los WhatsApp juntos (las tiendas a las que tiene acceso quien entra): las clientas con guía
+// en camino, en agencia o que falta abonar. Primero las que mandaron captura o piden su clave (🔑).
+export async function listaCobranzas(env, stores) {
+  const ids = stores.map((s) => s.id);
+  if (!ids.length) return [];
+  const q = ids.map(() => '?').join(', ');
+  const st = EN_CAMINO.map(() => '?').join(', ');
+  const { results } = await env.DB.prepare(
+    `SELECT o.id, o.number, o.store_id, o.chat_id, o.nombre, o.celular, o.dni, o.sede, o.ciudad, o.status, o.status_at, o.enviado_at, o.created_at,
+            o.total, o.adelanto, o.guia, o.guia_codigo, o.guia_estado, o.courier,
+            c.name AS chat_name, c.wa_id, c.last_msg_at, c.last_preview, c.last_dir, c.unread, c.clave_at,
+            (SELECT m.sender FROM messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_sender
+     FROM orders o LEFT JOIN chats c ON c.id = o.chat_id
+     WHERE o.store_id IN (${q}) AND o.modo = 'agencia' AND o.status IN (${st})
+     ORDER BY o.id DESC LIMIT 3000`
+  ).bind(...ids, ...EN_CAMINO).all();
+  return results.map((x) => ({
+    ...x,
+    saldo: Math.max(0, (x.total || 0) - (x.adelanto || 0)),
+    pide_clave: !!(x.clave_at && !['ase', 'cel'].includes(x.last_sender) && now() - x.clave_at < 7 * 864e5),
+  }));
+}

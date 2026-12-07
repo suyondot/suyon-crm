@@ -6,6 +6,7 @@ import { storeFor, requireUser, loadAccess } from './auth.js';
 import { getOrder, addEvent, shape } from './orders.js';
 import { setOrderStatus } from './automations.js';
 import { trackOrder } from './rastreo.js';
+import { listaCobranzas } from './cobranza.js';
 import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
 
 const r = new Hono();
@@ -32,6 +33,14 @@ async function crossAny(c, st, g, userId) {
   return { ...res, store: st, text: `${res.text} Busqué en todas tus tiendas.` };
 }
 const sinStore = ({ store, ...x }) => x;
+
+// Cobranzas: todas las tiendas juntas (quien puede ver chats)
+r.get('/cobranzas', async (c) => {
+  const { stores } = await loadAccess(c);
+  const mias = stores.filter((s) => !s.company_blocked && ['dueno', 'asesora', 'tienda'].includes(s.role));
+  const lista = await listaCobranzas(c.env, mias);
+  return c.json({ lista, tiendas: mias.map((s) => ({ id: s.id, name: s.name, color: s.color })), t: Date.now() });
+});
 
 r.get('/stores/:id/envios', async (c) => {
   const st = await storeFor(c, c.req.param('id'), 'any');

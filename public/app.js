@@ -9,6 +9,7 @@ const LOGO = '<img src="/logo-mark.png" alt="" width="128" height="128">';
 import { kpiBar } from './kpi.js';
 import { initPedidos, renderPedidos, resetPedidos, fichaPedidos, renderPedidosConfig } from './pedidos.js';
 import { initEnvios, renderEnvios, resetEnvios } from './envios.js';
+import { initCobranzas, renderCobranzas, cobranzasCount } from './cobranzas.js';
 import { initAsistente, renderAsistente, resetAsistente, rubroPicker } from './asistente.js';
 import { initCarritos, renderCarritos, resetCarritos } from './carritos.js';
 import { initPagos, renderPagos, resetPagos } from './pagos.js';
@@ -584,6 +585,7 @@ function navItems() {
   if (store() && canChats()) items.push(['pagos', 'Pagos', ICON.wallet, (S.pagosN || {})[S.storeId] || 0]);
   if (store()?.canal === 'shopify' && canChats()) items.push(['carritos', 'Carritos', ICON.cart, 0]);
   if (store()) items.push(['envios', 'Envíos', ICON.truck, 0]);
+  if (S.me.stores.some((s) => ['dueno', 'asesora', 'tienda'].includes(s.role))) items.push(['cobranzas', 'Cobranzas', ICON.wallet, S.cobN || 0]);
   if (store() && canChats()) items.push(['avisos', 'Avisos', ICON.bell, S.avisos[S.storeId] || 0]);
   if (owner() || (!S.me.stores.length && S.me.companies.some((c) => c.role === 'dueno'))) items.push(['config', 'Configuración', ICON.gear, 0]);
   else items.push(['config', 'Mi cuenta', ICON.user, 0]);
@@ -649,7 +651,7 @@ function render() {
     S.view = 'config';
     S.cfgTab = co.role === 'dueno' ? 'miplan' : 'cuenta';
   }
-  const titles = { chats: 'Chats', clientes: 'Clientes', reportes: 'Reportes', avisos: 'Avisos', pedidos: 'Pedidos', envios: 'Envíos provincia', carritos: 'Carritos abandonados', pagos: 'Validación de pagos', panel: 'Panel Suyon', config: owner() || !st ? 'Configuración' : 'Mi cuenta' };
+  const titles = { chats: 'Chats', clientes: 'Clientes', reportes: 'Reportes', avisos: 'Avisos', pedidos: 'Pedidos', envios: 'Envíos provincia', cobranzas: 'Cobranzas · todas tus tiendas', carritos: 'Carritos abandonados', pagos: 'Validación de pagos', panel: 'Panel Suyon', config: owner() || !st ? 'Configuración' : 'Mi cuenta' };
   const roleName = st ? S.me.roles[st.role] : '';
   root().innerHTML = `
   <nav class="side" aria-label="Principal">
@@ -677,6 +679,7 @@ function render() {
   else if (S.view === 'reportes') renderReportes(content);
   else if (S.view === 'pedidos') renderPedidos(content);
   else if (S.view === 'envios') renderEnvios(content);
+  else if (S.view === 'cobranzas') renderCobranzas(content);
   else if (S.view === 'carritos') renderCarritos(content);
   else if (S.view === 'pagos') renderPagos(content);
   else if (S.view === 'panel' && S.me.user.is_admin) renderPanel(content);
@@ -3093,6 +3096,26 @@ initClientes({
 initReportes({ api, esc, $, S, store, goChat, owner, toast });
 initPedidos({ api, esc, toast, $, $$, S, store, owner, goChat, fmtPhone, listTime, canChats, kpiBar });
 initEnvios({ api, esc, toast, $, $$, S, store, owner, goChat, fmtPhone, canChats });
+// Cobranzas: todas las tiendas juntas; «Abrir chat» cambia a la tienda de esa clienta
+function setCobCount(n) {
+  S.cobN = n;
+  const b = document.querySelector('.navbtn[data-nav="cobranzas"]');
+  if (!b) return;
+  let c = b.querySelector('.cnt');
+  if (!n) return c?.remove();
+  if (!c) b.insertAdjacentHTML('beforeend', '<span class="cnt"></span>'), (c = b.querySelector('.cnt'));
+  c.textContent = n > 99 ? '99+' : n;
+}
+initCobranzas({ api, esc, toast, S, sinTildes, setCount: setCobCount, async openIn(storeId, chatId) {
+  if (storeId !== S.storeId && S.me.stores.some((s) => s.id === storeId)) {
+    S.storeId = storeId;
+    S.view = 'chats';
+    enterStore();
+  }
+  goChat(chatId);
+} });
+setInterval(async () => !document.hidden && S.me && setCobCount(await cobranzasCount()), 90e3);
+setTimeout(async () => S.me && setCobCount(await cobranzasCount()), 4000);
 initAlumnos({ api, esc, toast, norm: sinTildes, reloadMe: async () => {
   try {
     setMe(await api('GET', '/me'));
