@@ -21,7 +21,7 @@ export const AUTOS = [
   { key: 'en_ruta', title: 'En ruta', when: 'El pedido pasa a En ruta (sale con el motorizado).', cat: 'UTILITY',
     text: '{nombre}, tu pedido #{pedido} ya está en camino 🛵 Llega hoy {horario}. Ten listo {total} para pagar al recibir 💕' },
   { key: 'enviado', title: 'Guía enviada (agencia)', when: 'Se registra la guía en Envíos (el pedido pasa a Enviado). Sale desde el número de la tienda, uno por minuto.', cat: 'UTILITY',
-    text: 'Hola {nombre} 👋 ¡Tu pedido #{pedido} fue enviado con éxito por {courier}! 🚚✨\n\n📍 Destino: {sede}\n\nTe avisaremos apenas llegue a la agencia 📦, con el saldo que te falta abonar y el día en que ya puedes recogerlo.\n\n¡Gracias por tu compra! 💕' },
+    text: 'Hola {nombre} 👋 ¡Tu pedido #{pedido} fue enviado con éxito por {courier}! 🚚✨\n\n📍 Destino: {sede}\n\nTe avisaremos apenas llegue a la agencia 📦, con el saldo que te falta abonar y el día en que ya puedes recogerlo.\n\n👉 Respóndeme *OK* para avisarte por aquí apenas llegue. ¡Gracias por tu compra! 💕' },
   { key: 'en_agencia', title: 'Llegó a la agencia', when: 'El rastreo de Shalom dice que llegó a la agencia de destino. Sale desde el número de la tienda, uno por minuto.', cat: 'UTILITY',
     text: 'Hola {nombre}, {saludo} 👋\n\n{courier} nos notifica que tu pedido #{pedido} ya se encuentra en la agencia *{sede}*, listo para recoger 📦✅\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
   { key: 'recordatorio_recojo', title: 'Recordatorio para recoger', when: 'Al día 1, 3 y 5 de llegar a la agencia (10 a.m.), si todavía no mandó su captura ni pidió la clave.', cat: 'UTILITY',

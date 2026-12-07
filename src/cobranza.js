@@ -6,17 +6,25 @@ import { sendText } from './whatsapp.js';
 import { notify, cancelJobs } from './bot.js';
 import { addEvent } from './orders.js';
 
+export const TRIVIAL = /^(ok+|okey|okay|oki|ok gracias|gracias|muchas gracias|mil gracias|listo|perfecto|genial|ya|ya ok|sí|si|dale|de acuerdo|entendido|bendiciones|gracias a ti|👍|👌|🙏|❤️|😊|🥰|🙌|✅|💕)[\s.!👍🙏❤️😊🥰🙌✨💕]*$/i;
 export const EN_CAMINO = ['enviado', 'en_camino', 'en_agencia', 'falta_abonar'];
 
 export async function cobranzaInbound(env, store, chat, { type, body }) {
   const captura = type === 'image' || type === 'document';
   const clave = type === 'text' && /\bclaves?\b/i.test(String(body || ''));
-  if (!captura && !clave) return false;
+  // «OK», «gracias», 👍 a la guía: abre la ventana de 24 h (los avisos que siguen salen gratis) y no necesita respuesta
+  const okSolo = type === 'sticker' || (type === 'text' && TRIVIAL.test(String(body || '').trim()));
+  if (!captura && !clave && !okSolo) return false;
   const o = await env.DB.prepare(
     `SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND status IN (${EN_CAMINO.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT 1`
   ).bind(chat.id, ...EN_CAMINO).first();
   if (!o) return false;
   const t = now();
+  if (okSolo) {
+    await env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = 0, updated_at = ? WHERE id = ?').bind(t, chat.id).run();
+    await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+    return true;
+  }
   await env.DB.prepare("UPDATE chats SET clave_at = ?, bot_paused = 1, unread = MAX(unread, 1), updated_at = ? WHERE id = ?").bind(t, t, chat.id).run();
   await cancelJobs(env, chat.id).catch(() => {});
   const nombre = titulo(o.nombre || '') || 'Una clienta';

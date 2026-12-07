@@ -890,6 +890,8 @@ const teNecesita = (c) => {
   if (['ase', 'cel'].includes(c.last_sender)) return false;
   if (Date.now() - (c.last_msg_at || c.created_at) > 3 * 864e5) return false;
   if (porAgendar(c) || c.por_confirmar > 0 || pideClave(c)) return false; // esas ya tienen su marca (📌 / 🟡 / 🔑)
+  // «OK» / «gracias» a la guía o al aviso de llegada: no necesita respuesta
+  if (c.shalom && /^(ok+|okey|okay|oki|gracias|muchas gracias|listo|perfecto|genial|ya|s[ií]|dale|de acuerdo|entendido|bendiciones|👍|👌|🙏|❤️|😊|🥰|🙌|✅|💕)[\s.!👍🙏❤️😊🥰🙌✨💕]*$/i.test(String(c.last_preview || '').trim())) return false;
   return !c.labels.some((id) => /✅\s*(LIMA|PROVINCIA)/i.test(labelById(id)?.name || ''));
 };
 // 🔑 Pide su clave (7 dic): guía en camino o en agencia, mandó su captura o pidió la clave y el equipo todavía no le escribió.

@@ -1506,6 +1506,13 @@ try {
     const g = await until(async () => toWa().length > n0 && toWa().pop());
     assert.match(g.body.text.body, /enviado con éxito por Shalom/);
     assert.match(g.body.text.body, /Trujillo Av España/);
+    assert.match(g.body.text.body, /Respóndeme \*OK\*/);
+    // Responde «OK»: abre la ventana, no se le contesta y no queda como «te necesita»
+    const nOk = toWa().length;
+    await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SHok', timestamp: ts(), type: 'text', text: { body: 'Ok gracias 👍' } }] }));
+    await until(async () => (await call('GET', `/api/stores/${store.id}/chats?filter=shalom`)).chats.find((x) => x.id === ch.id && x.unread === 0 && /Ok gracias/.test(x.last_preview || '')));
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(toWa().length, nOk, 'al OK no se le responde');
     await call('PATCH', `/api/pedidos/${p.id}`, { status: 'en_agencia' });
     await call('POST', '/__test/jobs?shift=' + 2 * 60e3);
     const a = await until(async () => toWa().find((x) => /listo para recoger/.test(x.body.text?.body || '')));
