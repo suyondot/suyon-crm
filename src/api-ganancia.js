@@ -23,7 +23,7 @@ const ENTREGADO = ['entregado', 'recogido', 'falta_abonar'];
 const CAIDO = ['rechazado', 'no_recogido'];
 export const PLATAFORMAS = { meta: 'Meta', tiktok: 'TikTok' };
 
-export const DEFAULT_COSTOS = { productos: {}, packaging: 1, envio_lima: 12, envio_prov: 13, tc: 3.8, tasa_lima: 0.85, tasa_prov: 0.85 };
+export const DEFAULT_COSTOS = { costo: null, costo_de: '', productos: {}, packaging: 1, envio_lima: 12, envio_prov: 13, tc: 3.8, tasa_lima: 0.85, tasa_prov: 0.85 };
 
 export function costosOf(store) {
   let c = {};
@@ -39,8 +39,9 @@ function dayStart(s, tz) {
 
 const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 
-// Costo de una prenda: por nombre de producto (sin tildes ni mayúsculas); si la tienda tiene uno solo, sirve para todo
+// Costo de una prenda: el de la tienda (se pregunta una vez); si no hay, los nombres viejos por producto
 function costoDe(costos, producto) {
+  if (costos.costo != null && Number.isFinite(Number(costos.costo))) return Number(costos.costo);
   const P = Object.entries(costos.productos || {});
   if (!P.length) return null;
   const n = norm(producto);
@@ -70,7 +71,7 @@ function margenDe(o, cfg, costos, faltan) {
   return { items, total, prendas, envio, pack: costos.packaging, margen: total - prendas - costos.packaging - envio };
 }
 
-/* ---------- Gasto publicitario: anotar por día, plataforma y (opcional) producto ---------- */
+/* ---------- Gasto publicitario: anotar por día y plataforma (toda la tienda) ---------- */
 r.get('/stores/:id/gasto-ads', async (c) => {
   const st = await storeFor(c, c.req.param('id'), 'config');
   const desde = String(c.req.query('desde') || '');
@@ -94,7 +95,7 @@ r.put('/stores/:id/gasto-ads', async (c) => {
   for (const f of filas.slice(0, 20)) {
     const platform = PLATAFORMAS[f.platform] ? f.platform : null;
     if (!platform) fail(400, 'La plataforma debe ser Meta o TikTok.');
-    const producto = clip(String(f.producto || '').trim(), 80);
+    const producto = '';
     const moneda = f.moneda === 'USD' ? 'USD' : 'PEN';
     const raw = f.monto === '' || f.monto == null ? null : Number(String(f.monto).replace(',', '.'));
     if (raw == null) {
@@ -120,6 +121,12 @@ r.patch('/stores/:id/costos', async (c) => {
   const b = await body(c);
   const cur = costosOf(st);
   const num = (v, d, max = 10000) => (v === '' || v == null || !Number.isFinite(Number(v)) ? d : Math.min(Math.max(Number(v), 0), max));
+  if ('costo' in b) {
+    const v = b.costo === '' || b.costo == null ? null : Number(String(b.costo).replace(',', '.'));
+    if (v != null && (!Number.isFinite(v) || v < 0 || v > 10000)) fail(400, 'Escribe el costo con números, por ejemplo 25.50');
+    cur.costo = v == null ? null : r2(v);
+    cur.costo_de = v == null ? '' : clip(String(cfgOf(st).producto || '').trim(), 80);
+  }
   if (b.productos && typeof b.productos === 'object') {
     const p = {};
     for (const [k, v] of Object.entries(b.productos).slice(0, 40)) {
@@ -157,7 +164,7 @@ r.get('/stores/:id/ganancia', async (c) => {
   const [ord, gas, leads] = await Promise.all([
     db.prepare('SELECT id, modo, status, items, unidades, total, created_at FROM orders WHERE store_id = ? AND created_at >= ? AND created_at < ? LIMIT 50000')
       .bind(st.id, h0, t1).all(),
-    db.prepare('SELECT day, platform, producto, amount FROM ad_spend WHERE store_id = ? AND day >= ? AND day <= ?').bind(st.id, desde, hasta).all(),
+    db.prepare('SELECT day, platform, amount FROM ad_spend WHERE store_id = ? AND day >= ? AND day <= ?').bind(st.id, desde, hasta).all(),
     shop ? Promise.resolve({ results: [] })
       : db.prepare('SELECT created_at FROM chats WHERE store_id = ? AND sim = 0 AND created_at >= ? AND created_at < ? LIMIT 100000').bind(st.id, t0, t1).all(),
   ]);
@@ -181,19 +188,11 @@ r.get('/stores/:id/ganancia', async (c) => {
       ventas: 0, ventas_entregadas: 0, ganancia_real: 0, ganancia_est: 0 });
   }
   const D = new Map(dias.map((d) => [d.day, d]));
-  const prod = new Map();
-  const P = (name) => {
-    let x = prod.get(name);
-    if (!x) prod.set(name, (x = { name, gasto: 0, agendados: 0, entregados: 0, unidades: 0, ventas: 0, ganancia_est: 0 }));
-    return x;
-  };
-  const prodGasto = new Map();
   for (const g of gas.results) {
     const d = D.get(g.day);
     if (!d) continue;
     d[g.platform] = r2(d[g.platform] + g.amount);
     d.gasto = r2(d.gasto + g.amount);
-    if (g.producto) prodGasto.set(title(g.producto), (prodGasto.get(title(g.producto)) || 0) + g.amount);
   }
   for (const ch of leads.results) {
     const d = D.get(localDay(ch.created_at, tz));
@@ -230,20 +229,6 @@ r.get('/stores/:id/ganancia', async (c) => {
     }
     d.ganancia_real += real;
     d.ganancia_est += est;
-    const qty = m.items.reduce((a, it) => a + it.cantidad, 0) || 1;
-    const seen = new Set();
-    for (const it of m.items) {
-      const x = P(it.producto);
-      const share = it.cantidad / qty;
-      x.unidades += it.cantidad;
-      x.ventas += m.total * share;
-      x.ganancia_est += est * share;
-      if (!seen.has(it.producto)) {
-        seen.add(it.producto);
-        x.agendados++;
-        if (ENTREGADO.includes(o.status)) x.entregados++;
-      }
-    }
   }
   const T = { meta: 0, tiktok: 0, gasto: 0, leads: 0, agendados: 0, entregados: 0, caidos: 0, pendientes: 0, sin_agendar: 0, ventas: 0, ventas_entregadas: 0, ganancia_real: 0, ganancia_est: 0 };
   for (const d of dias) {
@@ -266,28 +251,14 @@ r.get('/stores/:id/ganancia', async (c) => {
   T.roas = T.gasto ? r2(T.ventas / T.gasto) : null;
   T.cierre = T.leads ? T.agendados / T.leads : null;
 
-  // Por producto: gasto anotado para ese producto, o repartido por pedidos si se anotó para toda la tienda
-  const sinProducto = T.gasto - [...prodGasto.values()].reduce((a, x) => a + x, 0);
-  const totAg = [...prod.values()].reduce((a, x) => a + x.agendados, 0);
-  for (const [n, g] of prodGasto) P(n).gasto += g;
-  const productos = [...prod.values()].map((x) => {
-    const gasto = r2(x.gasto + (totAg ? (sinProducto * x.agendados) / totAg : 0));
-    const costo = costoDe(costos, x.name);
-    return {
-      name: x.name, unidades: x.unidades, agendados: x.agendados, entregados: x.entregados, ventas: r2(x.ventas), gasto, costo,
-      cpa_agendado: x.agendados && gasto ? r2(gasto / x.agendados) : null,
-      ganancia_est: r2(x.ganancia_est - gasto),
-    };
-  }).sort((a, b) => b.ventas - a.ventas);
-
-  // Nombres de producto para la tarjeta de costos (los de la tienda + los que salieron en pedidos)
-  const nombres = new Set([title(cfg.producto || '')].filter(Boolean));
-  for (const o of ord.results.slice(-400)) for (const it of itemsOf(o, cfg)) nombres.add(it.producto);
-  for (const k of Object.keys(costos.productos)) nombres.add(k);
+  // Costo de la prenda: se pregunta una vez por tienda (y otra vez si la tienda cambió de producto)
+  const producto = title(cfg.producto || '') || '';
+  const pedir_costo = costos.costo == null ? 'nuevo'
+    : (costos.costo_de && producto && norm(costos.costo_de) !== norm(producto) ? 'cambio' : false);
   return c.json({
-    desde, hasta, canal: st.canal || 'mensajes', dias, totales: T, productos, costos,
+    desde, hasta, canal: st.canal || 'mensajes', tienda: st.name, producto, pedir_costo, dias, totales: T,
+    costos: { ...costos, costo: costoDe(costos, producto) },
     tasa: { lima: { ...tasa.lima, v: r2(tasa.lima.v) }, prov: { ...tasa.prov, v: r2(tasa.prov.v) } },
-    faltan_costos: [...faltan], nombres: [...nombres].filter((x) => x && x !== 'Sin nombre').slice(0, 30),
     hay_gasto: T.gasto > 0,
   });
 });

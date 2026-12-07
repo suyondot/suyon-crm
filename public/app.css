@@ -1618,3 +1618,9 @@ body[data-rubro="simple"] .pit{grid-template-columns:minmax(0,1fr) 64px auto}
 tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accent) 4%,transparent)}
 .rtile .rts b{color:var(--fg)}
 .infobox{border-radius:10px;padding:10px 12px;font-size:13px;background:var(--surface);border:1px dashed var(--line)}
+.gask{max-width:560px}
+.gask .gq{display:grid;gap:8px;font-size:15px;font-weight:700;color:var(--fg);margin:10px 0 4px}
+.gask .gq .gmoney{max-width:220px;height:44px}
+.gask .gq .gmoney input{width:100%;font-size:17px}
+.gmore{margin:10px 0}
+.gmore summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--muted);margin-bottom:8px}

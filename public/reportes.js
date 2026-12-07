@@ -382,23 +382,53 @@ function drawGanancia(box, d) {
   const when = H.$('#repwhen');
   if (when) when.textContent = d.desde === d.hasta ? new Date(d.desde + 'T12:00').toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' }) : `${ddmm(d.desde)} al ${ddmm(d.hasta)}`;
   const tz = H.store()?.timezone || 'America/Lima';
+  const prod = d.producto || 'tu producto';
+
+  // Antes de empezar: una sola pregunta por tienda (y otra vez si la tienda cambió de producto)
+  if (d.pedir_costo) {
+    box.innerHTML = `
+      <form class="rcard rwide gask" id="g-ask">
+        <h3>${d.pedir_costo === 'cambio' ? `Esta tienda ahora vende ${e(prod)}` : 'Antes de empezar, una pregunta'}</h3>
+        <p class="rsub">${d.pedir_costo === 'cambio' ? `Antes el costo era de ${e(co.costo_de)}. ` : ''}Para sacarte la ganancia de <b>${e(d.tienda || 'esta tienda')}</b> necesito saber:</p>
+        <label class="gq">¿Cuánto te cuesta cada ${e(prod)}?<div class="gmoney"><span>S/</span><input name="costo" inputmode="decimal" placeholder="Ej. 25.50" autofocus></div></label>
+        <p class="note" style="margin:8px 0">Lo que pagas por cada prenda (a tu proveedor o lo que te cuesta hacerla). El empaque (${soles(co.packaging)}) y el envío (Lima ${soles(co.envio_lima)}, provincia ${soles(co.envio_prov)}) ya están puestos; los cambias después si quieres.</p>
+        <div class="err" hidden></div><div><button class="send" type="submit">Guardar y ver mi reporte</button></div>
+      </form>`;
+    H.$('#g-ask').onsubmit = async (ev) => {
+      ev.preventDefault();
+      const v = ev.target.costo.value.trim().replace(',', '.');
+      const er = ev.target.querySelector('.err');
+      er.hidden = true;
+      if (v === '' || !Number.isFinite(Number(v))) {
+        er.textContent = 'Escribe el costo con números, por ejemplo 25.50';
+        er.hidden = false;
+        return;
+      }
+      try {
+        await H.api('PATCH', `/stores/${H.S.storeId}/costos`, { costo: v });
+        H.toast('Listo, costo guardado');
+        await load();
+      } catch (x) {
+        er.textContent = x.message;
+        er.hidden = false;
+      }
+    };
+    return;
+  }
+
   if (!R.gday || R.gday < d.desde || R.gday > d.hasta) R.gday = d.hasta > localDay(0, tz) ? localDay(0, tz) : d.hasta;
-  const varios = d.nombres.length > 1;
-  const sinCostos = !Object.keys(co.productos || {}).length;
   const pctTasa = (x) => `${Math.round(x.v * 100)} %${x.real ? '' : ' (supuesto)'}`;
   const filas = d.dias.slice().reverse();
   box.innerHTML = `
-    <section class="rcard rwide gform"><div class="rch"><h3>Anotar gasto en publicidad</h3></div>
-      <p class="rsub">Copia lo gastado en el Administrador de anuncios de Meta y en TikTok Ads para ese día${varios ? ' (por producto si lo separas)' : ''}. Si cambias un monto, se reemplaza.</p>
+    <section class="rcard rwide gform"><div class="rch"><h3>Anotar gasto en publicidad · ${e(d.tienda || '')}</h3></div>
+      <p class="rsub">Copia lo que gastaste ese día en el Administrador de anuncios de Meta y en TikTok Ads para esta tienda. Si cambias un monto, se reemplaza.</p>
       <div class="gfields">
         <label>Día<input type="date" id="g-day" value="${e(R.gday)}" max="${e(localDay(0, tz))}"></label>
-        ${varios ? `<label>Producto<select id="g-prod"><option value="">Toda la tienda</option>${d.nombres.map((n) => `<option ${R.gprod === n ? 'selected' : ''}>${e(n)}</option>`).join('')}</select></label>` : ''}
         <label>Meta<div class="gmoney"><select id="g-mm"><option value="PEN">S/</option><option value="USD">US$</option></select><input id="g-meta" inputmode="decimal" placeholder="0.00"></div></label>
         <label>TikTok<div class="gmoney"><select id="g-tm"><option value="PEN">S/</option><option value="USD">US$</option></select><input id="g-tiktok" inputmode="decimal" placeholder="0.00"></div></label>
         <button class="send" id="g-save">Guardar gasto</button>
       </div>
-      <p class="note" id="g-msg" style="margin:6px 0 0">Los montos en dólares se pasan a soles con ${soles(co.tc)} por dólar (lo cambias en Tus costos).</p></section>
-    ${sinCostos || d.faltan_costos.length ? `<div class="warnbox" style="margin:0 0 12px">${sinCostos ? '<b>Pon el costo de tus prendas</b> en «Tus costos» (abajo) para calcular la ganancia.' : `Falta el costo de: <b>${d.faltan_costos.map(e).join(', ')}</b>. Ponlo en «Tus costos» (abajo).`}</div>` : ''}
+      <p class="note" id="g-msg" style="margin:6px 0 0">Los montos en dólares se pasan a soles con ${soles(co.tc)} por dólar.</p></section>
     ${!d.hay_gasto ? '<div class="infobox" style="margin:0 0 12px">Todavía no anotas gasto en publicidad para estas fechas. Anótalo arriba y aquí salen el CPA y la ganancia.</div>' : ''}
     <div class="rtiles">
       ${tile('Gasto en publicidad', soles(t.gasto), `Meta ${soles(t.meta)} · TikTok ${soles(t.tiktok)}`, 'hi')}
@@ -414,13 +444,12 @@ function drawGanancia(box, d) {
       <div class="rtable"><table><thead><tr><th>Día</th><th class="r">Meta</th><th class="r">TikTok</th><th class="r">Leads</th><th class="r">Agend.</th><th class="r">CPA agend.</th><th class="r">Entreg.</th><th class="r">CPA entreg.</th><th class="r">Vendido</th><th class="r">Ganancia est.</th></tr></thead><tbody>
       ${filas.map((x) => `<tr class="gday${x.day === R.gday ? ' best' : ''}" data-gd="${x.day}" tabindex="0"><td>${e(ddmm(x.day))}</td><td class="r mono">${x.meta ? soles(x.meta) : '—'}</td><td class="r mono">${x.tiktok ? soles(x.tiktok) : '—'}</td><td class="r mono">${fmt(x.leads)}</td><td class="r mono">${fmt(x.agendados)}</td><td class="r mono">${soles(x.cpa_agendado)}</td><td class="r mono">${fmt(x.entregados)}${x.pendientes ? `<small>${x.pendientes} en camino</small>` : ''}</td><td class="r mono">${soles(x.cpa_entregado)}</td><td class="r mono">${soles(x.ventas)}</td><td class="r mono">${x.gasto || x.agendados ? signo(x.ganancia_est) : '—'}</td></tr>`).join('')}
       </tbody></table></div></section>
-    ${d.productos.length > 1 ? `<section class="rcard rwide"><h3>Por producto</h3><p class="rsub">El gasto anotado «para toda la tienda» se reparte según los pedidos de cada producto</p>
-      <div class="rtable"><table><thead><tr><th>Producto</th><th class="r">Gasto</th><th class="r">Agend.</th><th class="r">CPA agend.</th><th class="r">Entreg.</th><th class="r">Prendas</th><th class="r">Vendido</th><th class="r">Ganancia est.</th></tr></thead><tbody>
-      ${d.productos.map((x) => `<tr><td>${e(x.name)}${x.costo == null ? '<small>sin costo</small>' : `<small>costo ${soles(x.costo)}</small>`}</td><td class="r mono">${soles(x.gasto)}</td><td class="r mono">${fmt(x.agendados)}</td><td class="r mono">${soles(x.cpa_agendado)}</td><td class="r mono">${fmt(x.entregados)}</td><td class="r mono">${fmt(x.unidades)}</td><td class="r mono">${soles(x.ventas)}</td><td class="r mono">${signo(x.ganancia_est)}</td></tr>`).join('')}
-      </tbody></table></div></section>` : ''}
-    <form class="rcard rwide" id="g-costos"><h3>Tus costos</h3><p class="rsub">Lo que te cuesta cada prenda y cada envío. Con esto se calcula la ganancia.</p>
+    <form class="rcard rwide" id="g-costos"><h3>Tus costos</h3><p class="rsub">Con esto se calcula la ganancia de esta tienda.</p>
       <div class="gcost">
-        ${(d.nombres.length ? d.nombres : ['Mi producto']).map((n) => `<label>Costo por prenda · ${e(n)}<div class="gmoney"><span>S/</span><input data-cp="${e(n)}" inputmode="decimal" value="${co.productos[n] ?? ''}" placeholder="0.00"></div></label>`).join('')}
+        <label>Costo de cada ${e(prod)}<div class="gmoney"><span>S/</span><input name="costo" inputmode="decimal" value="${co.costo ?? ''}" placeholder="0.00"></div></label>
+      </div>
+      <details class="gmore"><summary>Envío, empaque y otros</summary>
+      <div class="gcost">
         <label>Empaque por pedido<div class="gmoney"><span>S/</span><input name="packaging" inputmode="decimal" value="${co.packaging}"></div></label>
         <label>Envío Lima (motorizado)<div class="gmoney"><span>S/</span><input name="envio_lima" inputmode="decimal" value="${co.envio_lima}"></div></label>
         <label>Envío provincia (Shalom)<div class="gmoney"><span>S/</span><input name="envio_prov" inputmode="decimal" value="${co.envio_prov}"></div></label>
@@ -429,35 +458,43 @@ function drawGanancia(box, d) {
         <label>Recojo provincia si no hay datos<div class="gmoney"><input name="tasa_prov" inputmode="decimal" value="${Math.round(co.tasa_prov * 100)}"><span>%</span></div></label>
       </div>
       <p class="note" style="margin:8px 0">Tu tasa real (últimos 60 días): Lima ${d.tasa.lima.real ? `<b>${Math.round(d.tasa.lima.v * 100)} %</b> de ${fmt(d.tasa.lima.n)} pedidos` : 'todavía pocos pedidos terminados'} · Provincia ${d.tasa.prov.real ? `<b>${Math.round(d.tasa.prov.v * 100)} %</b> de ${fmt(d.tasa.prov.n)} pedidos` : 'todavía pocos pedidos terminados'}. Con 10 o más pedidos terminados se usa la real.</p>
+      </details>
       <div class="err" hidden></div><div><button class="send" type="submit">Guardar costos</button></div></form>
     <p class="note rnote">Cómo se calcula: <b>CPA agendado</b> = gasto ÷ pedidos agendados (✅). <b>CPA entregado</b> = gasto ÷ pedidos ya entregados o recogidos (sube mientras los demás siguen en camino; el «estimado» usa tu tasa de entrega). <b>Ganancia de un pedido entregado</b> = total − costo de las prendas − empaque − envío. Si se cae (rechazado o no recogido), la prenda vuelve pero pierdes el envío y el empaque. Los que siguen en camino se cuentan con tu tasa de entrega. A todo se le resta el gasto en publicidad del día. Se cuentan los pedidos creados en cada día.</p>`;
 
   const fill = () => {
     const day = H.$('#g-day').value;
-    const prod = H.$('#g-prod')?.value || '';
     H.$('#g-meta').value = '';
     H.$('#g-tiktok').value = '';
     H.api('GET', `/stores/${H.S.storeId}/gasto-ads?desde=${day}&hasta=${day}`).then((r) => {
-      for (const g of r.gastos.filter((x) => x.producto === prod)) {
+      // Si quedó gasto viejo anotado por producto, se suma al de la tienda
+      const sum = { meta: null, tiktok: null };
+      for (const g of r.gastos) {
         const k = g.platform === 'meta' ? 'meta' : 'tiktok';
-        H.$('#g-' + k).value = g.original ?? g.amount;
-        H.$(k === 'meta' ? '#g-mm' : '#g-tm').value = g.moneda;
+        if (sum[k] == null) {
+          sum[k] = { v: Number(g.original ?? g.amount), m: g.moneda };
+        } else {
+          sum[k] = { v: (sum[k].m === 'PEN' ? sum[k].v : sum[k].v * co.tc) + Number(g.amount), m: 'PEN' };
+        }
+      }
+      for (const k of ['meta', 'tiktok']) {
+        if (!sum[k]) continue;
+        H.$('#g-' + k).value = Math.round(sum[k].v * 100) / 100;
+        H.$(k === 'meta' ? '#g-mm' : '#g-tm').value = sum[k].m;
       }
     }).catch(() => {});
   };
   fill();
   H.$('#g-day').onchange = () => { R.gday = H.$('#g-day').value; fill(); };
-  if (H.$('#g-prod')) H.$('#g-prod').onchange = () => { R.gprod = H.$('#g-prod').value; fill(); };
   H.$('#g-save').onclick = async () => {
     const btn = H.$('#g-save');
     const day = H.$('#g-day').value;
     if (!day) return H.toast('Elige el día');
     btn.disabled = true;
     try {
-      const producto = H.$('#g-prod')?.value || '';
       await H.api('PUT', `/stores/${H.S.storeId}/gasto-ads`, { day, filas: [
-        { platform: 'meta', producto, moneda: H.$('#g-mm').value, monto: H.$('#g-meta').value.trim() },
-        { platform: 'tiktok', producto, moneda: H.$('#g-tm').value, monto: H.$('#g-tiktok').value.trim() },
+        { platform: 'meta', moneda: H.$('#g-mm').value, monto: H.$('#g-meta').value.trim() },
+        { platform: 'tiktok', moneda: H.$('#g-tm').value, monto: H.$('#g-tiktok').value.trim() },
       ] });
       R.gday = day;
       H.toast('Gasto guardado');
@@ -479,12 +516,15 @@ function drawGanancia(box, d) {
   H.$('#g-costos').onsubmit = async (ev) => {
     ev.preventDefault();
     const f = ev.target;
-    const productos = {};
-    for (const i of f.querySelectorAll('[data-cp]')) if (i.value.trim() !== '') productos[i.dataset.cp] = i.value.trim().replace(',', '.');
-    const b = { productos };
+    const b = { costo: f.costo.value.trim().replace(',', '.') };
     for (const k of ['packaging', 'envio_lima', 'envio_prov', 'tc', 'tasa_lima', 'tasa_prov']) b[k] = f[k].value.trim().replace(',', '.');
     const er = f.querySelector('.err');
     er.hidden = true;
+    if (b.costo === '') {
+      er.textContent = `Escribe cuánto te cuesta cada ${prod}.`;
+      er.hidden = false;
+      return;
+    }
     try {
       await H.api('PATCH', `/stores/${H.S.storeId}/costos`, b);
       H.toast('Costos guardados');

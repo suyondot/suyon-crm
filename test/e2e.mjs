@@ -1463,8 +1463,11 @@ try {
   await step('Publicidad y ganancia: gasto de Meta/TikTok, CPA y ganancia estimada', async () => {
     const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
     assert.equal((await call('PUT', `/api/stores/${store.id}/gasto-ads`, { day: hoy, platform: 'google', monto: 5 })).status, 400);
-    let r = await call('PATCH', `/api/stores/${store.id}/costos`, { productos: { 'Pantalón formal': 30 }, packaging: 1, envio_lima: 12, envio_prov: 13, tc: 3.8 });
-    assert.equal(r.costos.productos['Pantalón formal'], 30);
+    // antes de empezar pregunta el costo de la prenda (una vez por tienda)
+    assert.equal((await call('GET', `/api/stores/${store.id}/ganancia?desde=${hoy}&hasta=${hoy}`)).pedir_costo, 'nuevo');
+    let r = await call('PATCH', `/api/stores/${store.id}/costos`, { costo: '30', packaging: 1, envio_lima: 12, envio_prov: 13, tc: 3.8 });
+    assert.equal(r.costos.costo, 30);
+    assert.equal((await call('GET', `/api/stores/${store.id}/ganancia?desde=${hoy}&hasta=${hoy}`)).pedir_costo, false);
     r = await call('PUT', `/api/stores/${store.id}/gasto-ads`, { day: hoy, filas: [{ platform: 'meta', monto: '50' }, { platform: 'tiktok', moneda: 'USD', monto: '10' }] });
     assert.equal(r.ok, true, JSON.stringify(r));
     const o = await call('POST', `/api/stores/${store.id}/pedidos`, { chat_id: botChat.id, modo: 'lima', nombre: 'Prueba CPA', distrito: 'Lince', direccion: 'Av. 3', items: [{ talla: 'S', color: 'Negro', cantidad: 2 }], forzar: true });
