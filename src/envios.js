@@ -314,7 +314,7 @@ export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, co
     if (!d && !isOlva) return { ok: false, text: `Guía ${code || ord}: no se leyó el DNI. Escríbelo a mano.` };
     const g = d ? await env.DB.prepare(`SELECT number, guia, guia_codigo FROM orders WHERE store_id = ? AND modo = 'agencia' AND dni = ? AND ${OPEN_ANY} AND status NOT IN ('por_pagar','validado')`).bind(store.id, d).first() : null;
     if (g) return { ok: false, text: `El DNI ${d} ya tiene guía ${g.guia_codigo || g.guia} (pedido #${g.number}).` };
-    return { ok: false, text: isOlva ? `Olva ${ord} (${nombre || '?'} · ${destino || '?'}): no encontré a quién corresponde. Crúzala a mano con el DNI.` : `Guía ${code || ord}${d ? ` · DNI ${d}` : ''}: no hay ningún pedido en Registro con ese DNI.` };
+    return { ok: false, nf: true, text: isOlva ? `Olva ${ord} (${nombre || '?'} · ${destino || '?'}): no encontré a quién corresponde. Crúzala a mano con el DNI.` : `Guía ${code || ord}${d ? ` · DNI ${d}` : ''}: no hay ningún pedido en Registro con ese DNI.` };
   }
   const t = Date.parse(fecha || '') || now();
   await env.DB.prepare('UPDATE orders SET guia = ?, guia_codigo = ?, guia_qr = COALESCE(?, guia_qr), courier = ?, enviado_at = ?, updated_at = ? WHERE id = ?')

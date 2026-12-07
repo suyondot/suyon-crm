@@ -852,7 +852,7 @@ function layoutChats() {
 }
 
 const matchChat = (c) =>
-  (S.filter === 'todos' || (S.filter === 'unread' && c.unread > 0) || (S.filter === 'pending' && c.last_dir === 'in') || (S.filter === 'confirmar' && c.por_confirmar > 0)) &&
+  (S.filter === 'todos' || (S.filter === 'unread' && c.unread > 0) || (S.filter === 'pending' && c.last_dir === 'in') || (S.filter === 'confirmar' && c.por_confirmar > 0) || (S.filter === 'shalom' && !!c.shalom)) &&
   S.tagf.every((t) => c.labels.includes(t)) &&
   (!S.q || matchQ(c));
 // Sin tildes ni mayúsculas, palabra por palabra; lo que encontró el servidor (nombre del formulario o del pedido) también vale
@@ -886,15 +886,19 @@ const teNecesita = (c) => {
   if (!c || !c.bot_paused || store()?.canal === 'shopify') return false;
   if (['ase', 'cel'].includes(c.last_sender)) return false;
   if (Date.now() - (c.last_msg_at || c.created_at) > 3 * 864e5) return false;
-  if (porAgendar(c) || c.por_confirmar > 0) return false; // esas ya tienen su marca (📌 / 🟡)
+  if (porAgendar(c) || c.por_confirmar > 0 || pideClave(c)) return false; // esas ya tienen su marca (📌 / 🟡 / 🔑)
   return !c.labels.some((id) => /✅\s*(LIMA|PROVINCIA)/i.test(labelById(id)?.name || ''));
 };
+// 🔑 Pide su clave (7 dic): guía en camino o en agencia, mandó su captura o pidió la clave y el equipo todavía no le escribió.
+// Va arriba de todo, en amarillo, hasta que alguien del equipo le responda.
+const pideClave = (c) => !!(c && c.clave_at && !['ase', 'cel'].includes(c.last_sender) && Date.now() - c.clave_at < 7 * 864e5);
+const SHALOM_TXT = { enviado: '🚚 Guía enviada', en_camino: '🚚 En camino', en_agencia: '📦 En agencia', falta_abonar: '💰 Falta abonar' };
 const hace = (t) => {
   const m = Math.max(0, Math.round((Date.now() - t) / 60000));
   return m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
 };
 // Orden: 🙋 Te necesita → 📌 Por agendar → el resto por fecha
-const prio = (c) => (teNecesita(c) ? 2 : porAgendar(c) ? 1 : 0);
+const prio = (c) => (pideClave(c) ? 3 : teNecesita(c) ? 2 : porAgendar(c) ? 1 : 0);
 function visibleChats() {
   return [...S.chats.values()].filter(matchChat).sort((a, b) => (prio(b) - prio(a)) || (sortKey(b) - sortKey(a)));
 }
@@ -922,7 +926,7 @@ function renderListHead() {
       })() : ''}
       ${S.tagf.length ? `<div class="activef">${S.tagf.map((id) => `<button data-tagf="${id}" aria-label="Quitar filtro">${esc(labelById(id)?.name || '')} ×</button>`).join('')}</div>` : ''}
       <div class="chips" role="group" aria-label="Estado">
-        ${[['todos', 'Todos'], ['unread', 'Sin leer'], ['pending', 'Por responder'], ['confirmar', '🟡 Terminar de agendar']].map(([k, l]) => `<button class="chip${k === 'confirmar' ? ' pcchip' : ''}" data-filter="${k}" aria-pressed="${S.filter === k}">${l}${k === 'unread' ? `<span class="n" id="unreadchip">${S.unread[S.storeId] || ''}</span>` : k === 'confirmar' ? `<span class="n" id="pcchip">${all.filter((x) => x.por_confirmar > 0).length || ''}</span>` : ''}</button>`).join('')}
+        ${[['todos', 'Todos'], ['unread', 'Sin leer'], ['pending', 'Por responder'], ['confirmar', '🟡 Terminar de agendar'], ['shalom', '🚚 Gestión Shalom']].map(([k, l]) => `<button class="chip${k === 'confirmar' ? ' pcchip' : k === 'shalom' ? ' shchip' : ''}" data-filter="${k}" aria-pressed="${S.filter === k}">${l}${k === 'unread' ? `<span class="n" id="unreadchip">${S.unread[S.storeId] || ''}</span>` : k === 'confirmar' ? `<span class="n" id="pcchip">${all.filter((x) => x.por_confirmar > 0).length || ''}</span>` : k === 'shalom' ? `<span class="n" id="shchip">${all.filter(pideClave).length ? `🔑 ${all.filter(pideClave).length}` : ''}</span>` : ''}</button>`).join('')}
       </div>
     </div>
     <div class="items" id="items"></div>`;
@@ -946,6 +950,11 @@ function renderItems() {
   const sc = box.scrollTop;
   const pcc = $('#pcchip');
   if (pcc) pcc.textContent = [...S.chats.values()].filter((x) => x.por_confirmar > 0).length || '';
+  const shc = $('#shchip');
+  if (shc) {
+    const n = [...S.chats.values()].filter(pideClave).length;
+    shc.textContent = n ? `🔑 ${n}` : '';
+  }
   if (!list.length) {
     box.innerHTML = S.chatsLoading
       ? '<div class="empty"><span class="spin"></span></div>'
@@ -962,10 +971,13 @@ function renderItems() {
     const pc = x.por_confirmar > 0 && !done;
     const pin = porAgendar(x);
     const need = teNecesita(x);
+    const key = pideClave(x);
     // Lead de Shopify (pedido de la web): etiqueta amarilla fija + bolsita a la derecha. Agendado = solo con ✅ LIMA / ✅ PROVINCIA
     const shop = !!x.shop_lead;
     const si = !!x.dijo_si && !done;
     const chips = [
+      key ? `<span class="keyb">🔑 Pide su clave · ${hace(x.clave_at)}</span>` : '',
+      x.shalom && !key ? `<span class="shb">${SHALOM_TXT[x.shalom] || '🚚 Shalom'}</span>` : '',
       need ? `<span class="needb">🙋 Te necesita · ${hace(x.last_inbound_at || x.last_msg_at || x.created_at)}</span>` : '',
       shop ? `<span class="shopb">${SHOP_ICON} LEAD SHOPIFY</span>` : '',
       pin && !pc ? '<span class="pinb">📌 Por agendar</span>' : '',
@@ -974,7 +986,7 @@ function renderItems() {
       !need && x.bot_paused && x.last_dir !== 'out' && store()?.canal !== 'shopify' ? '<span class="bpz">⏸️ Bot en pausa</span>' : '',
       ...labs.map(tagHTML),
     ].filter(Boolean).join('');
-    return `<button class="item${pc ? ' pc' : ''}${done ? ' done' : ''}${pin ? ' pin' : ''}${need ? ' need' : ''}" data-open="${x.id}" aria-current="${x.id === S.openId}">${pc ? '<i class="pcdot" aria-hidden="true"></i>' : ''}
+    return `<button class="item${pc ? ' pc' : ''}${done ? ' done' : ''}${pin ? ' pin' : ''}${need ? ' need' : ''}${key ? ' key' : ''}" data-open="${x.id}" aria-current="${x.id === S.openId}">${pc ? '<i class="pcdot" aria-hidden="true"></i>' : ''}
       <span class="av" style="background:${avColor(x.id)}">${esc(initials(chatName(x)))}</span>
       <span style="min-width:0"><span class="nm">${esc(chatName(x))}</span>
         <span class="lm">${x.last_dir === 'out' ? 'Tú: ' : ''}${esc(x.last_preview || '')}</span>

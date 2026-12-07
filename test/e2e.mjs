@@ -1490,6 +1490,46 @@ try {
     assert.equal((await call('GET', `/api/stores/${store.id}/ganancia?desde=${hoy}&hasta=${hoy}`)).totales.gasto, 0);
     assert.equal((await call('DELETE', `/api/pedidos/${o.pedido.id}`)).ok, true);
   });
+  await step('Gestión Shalom: guía en fila, llegó a la agencia, captura → 🔑 para la asesora', async () => {
+    const WA = '51916666666';
+    const toWa = () => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body.to === WA);
+    await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH1', timestamp: ts(), type: 'text', text: { body: 'hola' } }] }));
+    const ch = await until(async () => (await call('GET', `/api/stores/${store.id}/chats?q=916666666`)).chats[0]);
+    await call('PATCH', `/api/stores/${store.id}/autos/enviado`, { on: true });
+    await call('PATCH', `/api/stores/${store.id}/autos/en_agencia`, { on: true });
+    const p = (await call('POST', `/api/stores/${store.id}/pedidos`, { chat_id: ch.id, modo: 'agencia', nombre: 'Lucía Pérez', celular: '916666666', dni: '45678911', ciudad: 'Trujillo', sede: 'TRUJILLO AV ESPAÑA', items: [{ talla: 'M', color: 'Negro', cantidad: 2 }], adelanto: 30, forzar: true })).pedido;
+    await call('PATCH', `/api/pedidos/${p.id}`, { status: 'validado' });
+    const n0 = toWa().length;
+    await call('PATCH', `/api/pedidos/${p.id}`, { status: 'enviado' });
+    assert.equal(toWa().length, n0, 'la guía va en fila, no sale al instante');
+    await call('POST', '/__test/jobs');
+    const g = await until(async () => toWa().length > n0 && toWa().pop());
+    assert.match(g.body.text.body, /enviado con éxito por Shalom/);
+    assert.match(g.body.text.body, /Trujillo Av España/);
+    await call('PATCH', `/api/pedidos/${p.id}`, { status: 'en_agencia' });
+    await call('POST', '/__test/jobs?shift=' + 2 * 60e3);
+    const a = await until(async () => toWa().find((x) => /listo para recoger/.test(x.body.text?.body || '')));
+    assert.match(a.body.text.body, /buenos días|buenas tardes|buenas noches/);
+    assert.match(a.body.text.body, /monto restante de \*S\/\d+/);
+    assert.match(a.body.text.body, /te pasamos la clave enseguida/);
+    // Manda la captura del saldo: el bot no da la clave, dice que la asesora se la manda y queda 🔑 arriba
+    await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH2', timestamp: ts(), type: 'image', image: { id: 'MEDIA_IMG1', mime_type: 'image/jpeg' } }] }));
+    const rep = await until(async () => toWa().find((x) => /te mandará la clave enseguida/.test(x.body.text?.body || '')));
+    assert.ok(rep);
+    const sh = await call('GET', `/api/stores/${store.id}/chats?filter=shalom`);
+    const c2 = sh.chats.find((x) => x.id === ch.id);
+    assert.ok(c2 && c2.clave_at && c2.shalom === 'en_agencia', JSON.stringify(c2));
+    const av = await call('GET', `/api/stores/${store.id}/avisos`);
+    assert.ok(JSON.stringify(av).includes('mandó su captura'), 'aviso para el equipo');
+    // Una segunda foto no repite la respuesta
+    const nr = toWa().length;
+    await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH3', timestamp: ts(), type: 'image', image: { id: 'MEDIA_IMG1', mime_type: 'image/jpeg' } }] }));
+    await new Promise((r) => setTimeout(r, 800));
+    assert.equal(toWa().length, nr);
+    await call('PATCH', `/api/stores/${store.id}/autos/enviado`, { on: false });
+    await call('PATCH', `/api/stores/${store.id}/autos/en_agencia`, { on: false });
+    assert.equal((await call('DELETE', `/api/pedidos/${p.id}`)).ok, true);
+  });
   await step('mensajes por estado: apagados no salen; encendidos salen gratis en la ventana', async () => {
     const before = calls.filter((x) => x.path === `${PHONE_ID}/messages`).length;
     await call('PATCH', `/api/pedidos/${limaOrder.id}`, { status: 'confirmado' });

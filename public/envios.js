@@ -423,7 +423,7 @@ function drawReg() {
     </div>
     <div class="gcard" style="--sc:#2e8b57;margin-bottom:10px"><div class="gnm" style="margin-bottom:6px">🎫 Cruzar guía con su pedido</div>
       <div class="gline"><input id="cgC" placeholder="Código (ej. 7KJ9)" maxlength="8" style="width:120px;text-transform:uppercase"><input id="cgD" inputmode="numeric" placeholder="DNI de la guía" style="width:130px"><input id="cgO" inputmode="numeric" placeholder="Nro. orden (opcional)" style="width:160px"><select id="cgK" aria-label="Courier"><option value="shalom">Shalom</option><option value="olva">Olva</option></select><button class="gchip" data-ea="cruzar">Cruzar</button></div>
-      <div class="gline"><label class="gchip" style="cursor:pointer">📷 Subir fotos de guías<input type="file" id="cgF" accept="image/*" multiple hidden></label> <small class="gsmall">Shalom u Olva · hasta 10 por vez${EV.data.ia ? '' : ' · falta la clave de la IA'}</small></div>
+      <div class="gline"><label class="gchip" style="cursor:pointer">📷 Subir fotos de guías<input type="file" id="cgF" accept="image/*" multiple hidden></label> <small class="gsmall">Shalom u Olva · hasta 10 por vez · busca en todas tus tiendas${EV.data.ia ? '' : ' · falta la clave de la IA'}</small></div>
       ${EV.fotos.length ? `<div class="gline"><b>${EV.fotos.length} foto(s) listas</b> <button class="gchip on" data-ea="leer">▶️ Leer y cruzar</button></div>` : ''}
       ${EV.cruceOut ? `<div class="gmsg">${EV.cruceOut}</div>` : ''}${EV.fotoOut ? `<div class="gmsg">${EV.fotoOut}</div>` : ''}
     </div>

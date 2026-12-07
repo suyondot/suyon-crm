@@ -1624,3 +1624,7 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .gask .gq .gmoney input{width:100%;font-size:17px}
 .gmore{margin:10px 0}
 .gmore summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--muted);margin-bottom:8px}
+.item.key{box-shadow:inset 4px 0 0 #E0A800;background:color-mix(in srgb,#F5C518 18%,transparent)}
+.keyb{font-size:11px;font-weight:700;color:#5a4300;background:#F5C518;border-radius:10px;padding:1px 7px;white-space:nowrap}
+.shb{font-size:11px;font-weight:600;color:#1d4f7a;background:color-mix(in srgb,#2f80c8 14%,transparent);border-radius:10px;padding:1px 7px;white-space:nowrap}
+.chip.shchip .n:empty{display:none}

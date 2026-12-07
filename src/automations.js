@@ -1,5 +1,5 @@
 // Mensajes automáticos por estado del pedido (sirven para Shopify y para los pedidos de WhatsApp)
-import { now, clip, windowOpen, localDay, titulo } from './util.js';
+import { now, clip, windowOpen, localDay, titulo, localParts, tzOffset } from './util.js';
 import { sendText, sendButtons, sendTemplate, createTemplate, templateStatus } from './whatsapp.js';
 import { notify, loadSettings, addLabel, cancelJobs } from './bot.js';
 import { sendPurchase } from './capi.js';
@@ -20,10 +20,12 @@ export const AUTOS = [
     text: '¡Listo, {nombre}! ✅ Tu pedido #{pedido} quedó agendado. {cuando}' },
   { key: 'en_ruta', title: 'En ruta', when: 'El pedido pasa a En ruta (sale con el motorizado).', cat: 'UTILITY',
     text: '{nombre}, tu pedido #{pedido} ya está en camino 🛵 Llega hoy {horario}. Ten listo {total} para pagar al recibir 💕' },
-  { key: 'enviado', title: 'Enviado por agencia', when: 'El pedido pasa a Enviado.', cat: 'UTILITY',
-    text: '{nombre}, tu pedido #{pedido} ya salió por Shalom 🚚 hacia {sede}. Te avisamos cuando llegue.' },
-  { key: 'en_agencia', title: 'Llegó a la agencia', when: 'El pedido pasa a En agencia.', cat: 'UTILITY',
-    text: '¡Tu pedido #{pedido} ya llegó a Shalom {sede}! 📦 Acércate con tu DNI. Saldo a pagar: {saldo}.' },
+  { key: 'enviado', title: 'Guía enviada (agencia)', when: 'Se registra la guía en Envíos (el pedido pasa a Enviado). Sale desde el número de la tienda, uno por minuto.', cat: 'UTILITY',
+    text: 'Hola {nombre} 👋 ¡Tu pedido #{pedido} fue enviado con éxito por {courier}! 🚚✨\n\n📍 Destino: {sede}\n\nTe avisaremos apenas llegue a la agencia 📦, con el saldo que te falta abonar y el día en que ya puedes recogerlo.\n\n¡Gracias por tu compra! 💕' },
+  { key: 'en_agencia', title: 'Llegó a la agencia', when: 'El rastreo de Shalom dice que llegó a la agencia de destino. Sale desde el número de la tienda, uno por minuto.', cat: 'UTILITY',
+    text: 'Hola {nombre}, {saludo} 👋\n\n{courier} nos notifica que tu pedido #{pedido} ya se encuentra en la agencia *{sede}*, listo para recoger 📦✅\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
+  { key: 'recordatorio_recojo', title: 'Recordatorio para recoger', when: 'Al día 1, 3 y 5 de llegar a la agencia (10 a.m.), si todavía no mandó su captura ni pidió la clave.', cat: 'UTILITY',
+    text: 'Hola {nombre}, {saludo} 👋\n\nTe recordamos que tu pedido #{pedido} te espera en la agencia *{sede}* 📦\n\nLleva tu DNI 🪪 y {pago}' },
   { key: 'entregado', title: 'Gracias por tu compra', when: 'El pedido pasa a Entregado o Recogido.', cat: 'UTILITY',
     text: 'Gracias por tu compra, {nombre} 💕 Esperamos que te encante. Cualquier duda, escríbenos por aquí.' },
   { key: 'recompra', title: 'Volver a comprar', when: 'Días después de entregado, si no volvió a pedir.', cat: 'MARKETING', delay: 20 * 1440,
@@ -32,7 +34,7 @@ export const AUTOS = [
     text: 'Hola {nombre} 👋 Vimos que dejaste tu pedido a medio camino:\n{productos}\n¿Te ayudo a terminarlo? Pagas al recibir 😊' },
 ];
 const BY = Object.fromEntries(AUTOS.map((a) => [a.key, a]));
-export const AUTO_VARS = ['nombre', 'cliente', 'celular', 'direccion', 'dni', 'promo', 'colores', 'pedido', 'tienda', 'productos', 'total', 'adelanto', 'saldo', 'entrega', 'horario', 'cuando', 'sede', 'ciudad', 'yape', 'titular', 'link'];
+export const AUTO_VARS = ['saludo', 'courier', 'pago', 'nombre', 'cliente', 'celular', 'direccion', 'dni', 'promo', 'colores', 'pedido', 'tienda', 'productos', 'total', 'adelanto', 'saldo', 'entrega', 'horario', 'cuando', 'sede', 'ciudad', 'yape', 'titular', 'link'];
 
 export async function loadAutos(env, storeId) {
   const { results } = await env.DB.prepare('SELECT * FROM automations WHERE store_id = ?').bind(storeId).all();
@@ -91,8 +93,17 @@ async function varsFor(env, store, { order, cart }) {
   const today = localDay(now(), tz);
   const tomorrow = localDay(now() + 864e5, tz);
   const entrega = !o.entrega ? 'pronto' : o.entrega === today ? 'HOY' : o.entrega === tomorrow ? 'MAÑANA' : `el ${o.entrega.split('-').reverse().slice(0, 2).join('/')}`;
+  // Saludo según la hora de la tienda; lo que falta pagar para recoger (en una sola línea: Meta no acepta saltos en las variables)
+  const hr = localParts(now(), tz).h;
+  const saludo = hr >= 5 && hr < 12 ? 'buenos días' : hr < 19 && hr >= 12 ? 'buenas tardes' : 'buenas noches';
+  const courier = o.courier === 'olva' ? 'Olva' : 'Shalom';
+  const yapeTxt = s.pay_yape ? ` al Yape/Plin *${s.pay_yape}*${s.pay_titular ? ` a nombre de *${s.pay_titular}*` : ''}` : '';
+  const pago = o.saldo > 0
+    ? `abonar el monto restante de *${money(o.saldo)}*${yapeTxt} 📲 Mándanos la captura por aquí y te pasamos la clave enseguida 🔑`
+    : 'escríbenos por aquí: tu pedido ya está pagado ✅ y te pasamos la clave enseguida 🔑';
   const cuando = o.modo === 'agencia' ? `Sale por Shalom hacia ${o.sede ? titulo(o.sede) : 'tu sede'} y te avisamos cuando llegue 🚚` : `Te llega ${entrega}, ${s.entrega_horario} 🛵`;
   return {
+    saludo, courier, pago,
     cliente: dash(titulo(o.nombre || '')), celular: dash(cel.length === 9 ? cel.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3') : cel), direccion: dash([o.direccion, o.distrito].filter(Boolean).map(titulo).join(', ')),
     dni: dash(o.dni), promo, colores: dash(colores),
     nombre: first(titulo(o.nombre || '')), pedido: String(o.number), tienda: store.name, productos: itemsText(o.items), total: money(o.total), adelanto: money(o.adelanto), saldo: money(o.saldo),
@@ -207,7 +218,10 @@ export async function onOrderStatus(env, store, order, prev) {
   if (order.status === prev) return;
   const key = STATUS_AUTO[order.status];
   // Con el mensaje de ✅ LIMA / ✅ PROVINCIA prendido, el «Pedido confirmado» no se manda (sería doble)
-  if (key && !(key === 'agendado' && cfgOf(store).al_agendar?.on)) await sendAuto(env, store, key, { order });
+  if (key && EN_FILA.includes(key)) await queueAuto(env, store, order, key);
+  else if (key && !(key === 'agendado' && cfgOf(store).al_agendar?.on)) await sendAuto(env, store, key, { order });
+  // Llegó a la agencia: recordatorios de recojo (día 1, 3 y 5 a las 10 a.m.) y aviso al equipo el día 7
+  if (order.status === 'en_agencia' && prev !== 'en_agencia') await programarCobro(env, store, order);
   // Agendado (✅) → Compra a Meta por WhatsApp (una vez por pedido; sendPurchase revisa el estado)
   await sendPurchase(env, store, order);
   // 100% confirmado (Lima dijo «Sí» / provincia con el adelanto validado) → compra confirmada a los píxeles
@@ -219,6 +233,32 @@ export async function onOrderStatus(env, store, order, prev) {
   } else if (['cancelado', 'rechazado', 'no_recogido'].includes(order.status)) {
     await env.DB.prepare('UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND done_at IS NULL AND canceled_at IS NULL').bind(now(), order.id).run();
   }
+}
+
+// Guías y «llegó a la agencia»: no salen todas de golpe (pueden ser 70 al día); van en fila, una por minuto por número
+const EN_FILA = ['enviado', 'en_agencia'];
+async function queueAuto(env, store, order, key) {
+  const a = (await loadAutos(env, store.id)).find((x) => x.key === key);
+  if (!a?.on) return;
+  const t = now();
+  const last = await env.DB.prepare("SELECT MAX(run_at) AS m FROM order_jobs WHERE store_id = ? AND kind LIKE 'auto:%' AND canceled_at IS NULL AND run_at > ?").bind(store.id, t - 60e3).first();
+  const at = Math.max(t, (last?.m || 0) + 60e3);
+  await env.DB.prepare('INSERT INTO order_jobs (store_id, order_id, kind, run_at, created_at) VALUES (?, ?, ?, ?, ?)').bind(store.id, order.id, `auto:${key}`, at, t).run();
+}
+
+// Hora local de la tienda → milisegundos (día que sea + N días, a la hora h)
+function aLaHora(t, tz, dias, h) {
+  const p = localParts(t + dias * 864e5, tz);
+  const guess = Date.UTC(p.y, p.mo - 1, p.d, h);
+  return guess - tzOffset(guess, tz);
+}
+async function programarCobro(env, store, order) {
+  const tz = store.timezone || 'America/Lima';
+  const t = now();
+  await env.DB.prepare("UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND kind IN ('cobro', 'cobro7') AND done_at IS NULL AND canceled_at IS NULL").bind(t, order.id).run();
+  const stmts = [1, 3, 5].map((d) => env.DB.prepare("INSERT INTO order_jobs (store_id, order_id, kind, run_at, created_at) VALUES (?, ?, 'cobro', ?, ?)").bind(store.id, order.id, aLaHora(t, tz, d, 10), t));
+  stmts.push(env.DB.prepare("INSERT INTO order_jobs (store_id, order_id, kind, run_at, created_at) VALUES (?, ?, 'cobro7', ?, ?)").bind(store.id, order.id, aLaHora(t, tz, 7, 10), t));
+  await env.DB.batch(stmts);
 }
 
 export async function setOrderStatus(env, store, order, status, userId, why) {
@@ -331,7 +371,7 @@ export function templateFrom(a, example) {
   return { body, vars, example: vars.map((k) => example[k] || k) };
 }
 
-const SAMPLE = { nombre: 'María', pedido: '128', tienda: 'Porte Perú', productos: '2 × Pantalón formal · talla M · Negro', total: 'S/139', adelanto: 'S/30', saldo: 'S/109', entrega: 'HOY', horario: 'entre 2 y 8 p.m.', cuando: 'Te llega HOY, entre 2 y 8 p.m.', sede: 'Arequipa Av. Ejército', ciudad: 'Arequipa', cliente: 'María López', celular: '987 654 321', direccion: 'Av. Perú 123, Los Olivos', dni: '41085894', promo: '3 Leggings Cargo', colores: 'talla M · Negro, Beige, Azul noche', yape: '999 999 999', titular: 'Porte Perú', link: 'https://porte.pe' };
+const SAMPLE = { saludo: 'buenas tardes', courier: 'Shalom', pago: 'abonar el monto restante de S/109 al Yape 999 999 999 a nombre de Porte Perú. Mándanos la captura y te pasamos la clave enseguida', nombre: 'María', pedido: '128', tienda: 'Porte Perú', productos: '2 × Pantalón formal · talla M · Negro', total: 'S/139', adelanto: 'S/30', saldo: 'S/109', entrega: 'HOY', horario: 'entre 2 y 8 p.m.', cuando: 'Te llega HOY, entre 2 y 8 p.m.', sede: 'Arequipa Av. Ejército', ciudad: 'Arequipa', cliente: 'María López', celular: '987 654 321', direccion: 'Av. Perú 123, Los Olivos', dni: '41085894', promo: '3 Leggings Cargo', colores: 'talla M · Negro, Beige, Azul noche', yape: '999 999 999', titular: 'Porte Perú', link: 'https://porte.pe' };
 
 export async function submitTemplate(env, store, key) {
   const a = (await loadAutos(env, store.id)).find((x) => x.key === key);
@@ -362,7 +402,31 @@ export async function runOrderJobs(env) {
     try {
       const store = await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(j.store_id).first();
       if (!store) continue;
-      if (j.kind === 'recompra') {
+      if (j.kind.startsWith('auto:')) {
+        // Aviso en fila: solo si el pedido sigue en ese paso (si ya avanzó, ese aviso ya no tiene sentido)
+        const key = j.kind.slice(5);
+        // De noche no: pasa a las 8 a.m. (hora de la tienda)
+        const tz = store.timezone || 'America/Lima';
+        const hr = localParts(now(), tz).h;
+        if ((hr < 8 || hr >= 22) && !env.TEST_MODE) {
+          await env.DB.prepare('UPDATE order_jobs SET done_at = NULL, run_at = ? WHERE id = ?').bind(aLaHora(now(), tz, hr >= 22 ? 1 : 0, 8) + (j.id % 60) * 60e3, j.id).run();
+          continue;
+        }
+        const o = await getOrder(env, j.order_id);
+        const ok = key === 'enviado' ? ['enviado', 'en_camino'] : key === 'en_agencia' ? ['en_agencia'] : [];
+        if (o && ok.includes(o.status)) await sendAuto(env, store, key, { order: o });
+      } else if (j.kind === 'cobro' || j.kind === 'cobro7') {
+        const o = await getOrder(env, j.order_id);
+        if (!o || o.status !== 'en_agencia') continue;
+        // Ya mandó su captura o pidió la clave desde que llegó: no se le recuerda
+        const ch = o.chat_id ? await env.DB.prepare('SELECT clave_at FROM chats WHERE id = ?').bind(o.chat_id).first() : null;
+        if (ch?.clave_at && ch.clave_at > (o.status_at || 0)) continue;
+        if (j.kind === 'cobro') await sendAuto(env, store, 'recordatorio_recojo', { order: o });
+        else {
+          await notify(env, store.id, { kind: 'asesora', chatId: o.chat_id, title: `📞 ${o.nombre || 'Una clienta'} lleva 7 días sin recoger (pedido #${o.number})`, body: `Está en la agencia ${titulo(o.sede || '')}. Llámala para que recoja.` });
+          await addEvent(env, o.id, 'nota', 'Lleva 7 días en la agencia sin recoger: se avisó al equipo para llamarla');
+        }
+      } else if (j.kind === 'recompra') {
         const o = await getOrder(env, j.order_id);
         if (!o || !VENDIDO.includes(o.status)) continue;
         const newer = await env.DB.prepare('SELECT id FROM orders WHERE store_id = ? AND celular = ? AND id > ? LIMIT 1').bind(store.id, o.celular, o.id).first();

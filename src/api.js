@@ -902,7 +902,8 @@ async function attachLabels(db, chats) {
 }
 
 const CHAT_COLS = `id, store_id, wa_id, name, profile_name, handler, unread, last_msg_at, last_preview, last_dir, last_inbound_at,
-  ad_id, ad_headline, ad_source_url, referral_at, first_reply_at, notes, created_at, updated_at, bot_flow_id, bot_node, bot_wait, bot_paused, bot_vars, listo_at, pin_visto,
+  ad_id, ad_headline, ad_source_url, referral_at, first_reply_at, notes, created_at, updated_at, bot_flow_id, bot_node, bot_wait, bot_paused, bot_vars, listo_at, pin_visto, clave_at,
+  (SELECT o.status FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') ORDER BY o.id DESC LIMIT 1) AS shalom,
   (SELECT COUNT(*) FROM orders o WHERE o.chat_id = chats.id AND o.status IN ('nuevo', 'por_pagar')) AS por_confirmar,
   EXISTS(SELECT 1 FROM orders o WHERE o.chat_id = chats.id AND o.source = 'shopify') AS shop_lead,
   EXISTS(SELECT 1 FROM orders o JOIN order_events e ON e.order_id = o.id WHERE o.chat_id = chats.id AND o.status IN ('nuevo', 'por_pagar') AND e.detail LIKE 'La clienta confirmó por WhatsApp%') AS dijo_si,
@@ -950,6 +951,7 @@ api.get('/stores/:id/chats', async (c) => {
     }
     if (q.filter === 'unread') where.push('unread > 0');
     if (q.filter === 'pending') where.push("last_dir = 'in'");
+    if (q.filter === 'shalom') where.push("id IN (SELECT chat_id FROM orders WHERE store_id = chats.store_id AND chat_id IS NOT NULL AND modo = 'agencia' AND status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar'))");
     if (q.filter === 'confirmar') where.push("id IN (SELECT chat_id FROM orders WHERE store_id = chats.store_id AND chat_id IS NOT NULL AND status IN ('nuevo', 'por_pagar'))");
     const lab = ids(String(q.labels || '').split(','));
     if (lab.length) {
@@ -968,9 +970,10 @@ api.get('/stores/:id/chats', async (c) => {
       `SELECT ${CHAT_COLS} FROM chats WHERE store_id = ? AND sim = 0 AND COALESCE(last_msg_at, created_at) > ?
          AND ((listo_at > COALESCE(pin_visto, 0) AND listo_at > ?)
            OR (bot_paused = 1 AND COALESCE(last_msg_at, created_at) > ?)
+           OR clave_at > ?
            OR id IN (SELECT chat_id FROM orders WHERE store_id = ? AND chat_id IS NOT NULL AND status IN ('nuevo', 'por_pagar')))
        ORDER BY COALESCE(last_msg_at, created_at) DESC LIMIT 60`
-    ).bind(st.id, t - 7 * 864e5, t - 3 * 864e5, t - 3 * 864e5, st.id).all();
+    ).bind(st.id, t - 7 * 864e5, t - 3 * 864e5, t - 3 * 864e5, t - 3 * 864e5, st.id).all();
     for (const x of pin) if (!have.has(x.id)) results.push(x);
   }
   return c.json({ t, chats: await attachLabels(db, results), more });

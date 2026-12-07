@@ -840,6 +840,11 @@ export const MIGRATIONS = [
       `ALTER TABLE stores ADD COLUMN ganancia_cfg TEXT`,
     ],
   },
+  {
+    id: 45,
+    name: 'Gestión Shalom: la clienta mandó su captura o pidió su clave (🔑)',
+    sql: [`ALTER TABLE chats ADD COLUMN clave_at INTEGER`],
+  },
 ];
 
 let ready = null;

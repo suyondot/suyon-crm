@@ -2,7 +2,7 @@
 import { Hono } from 'hono';
 import { anthropicKeyFor } from './billetera.js';
 import { now, fail, localDay } from './util.js';
-import { storeFor, requireUser } from './auth.js';
+import { storeFor, requireUser, loadAccess } from './auth.js';
 import { getOrder, addEvent, shape } from './orders.js';
 import { setOrderStatus } from './automations.js';
 import { trackOrder } from './rastreo.js';
@@ -17,6 +17,21 @@ const body = async (c) => {
   }
 };
 const bump = (env, id) => env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(id).run();
+
+// Las guías llegan en manada (de todas las tiendas juntas): si no es de esta tienda, se busca en las demás tiendas
+// de la misma empresa a las que tiene acceso quien sube la foto
+async function crossAny(c, st, g, userId) {
+  const res = await crossGuide(c.env, st, g, userId);
+  if (res.ok || !res.nf) return { ...res, store: st };
+  const { stores } = await loadAccess(c);
+  for (const o of stores.filter((x) => x.id !== st.id && x.company_id === st.company_id && !x.company_blocked)) {
+    const r2 = await crossGuide(c.env, o, g, userId);
+    if (r2.ok) return { ...r2, store: o, text: `${r2.text} · tienda ${o.name}`, otra: o.name };
+    if (!r2.nf) return { ...r2, store: o, text: `${r2.text} (tienda ${o.name})` };
+  }
+  return { ...res, store: st, text: `${res.text} Busqué en todas tus tiendas.` };
+}
+const sinStore = ({ store, ...x }) => x;
 
 r.get('/stores/:id/envios', async (c) => {
   const st = await storeFor(c, c.req.param('id'), 'any');
@@ -52,11 +67,11 @@ r.post('/stores/:id/envios/cruzar', async (c) => {
   const st = await storeFor(c, c.req.param('id'), 'any');
   const u = await requireUser(c);
   const b = await body(c);
-  const res = await crossGuide(c.env, st, b, u.id);
+  const res = await crossAny(c, st, b, u.id);
   if (res.ok && res.track && c.env.SHALOM_API_KEY) {
-    c.executionCtx.waitUntil(getOrder(c.env, res.id).then((o) => trackOrder(c.env, st, o, u.id)).catch((e) => console.error('rastreo', e)));
+    c.executionCtx.waitUntil(getOrder(c.env, res.id).then((o) => trackOrder(c.env, res.store, o, u.id)).catch((e) => console.error('rastreo', e)));
   }
-  return c.json(res);
+  return c.json(sinStore(res));
 });
 
 // Fotos de guías: la IA lee orden, código, DNI y fecha; luego se cruzan solas
@@ -75,9 +90,10 @@ r.post('/stores/:id/envios/fotos', async (c) => {
       out.push({ ok: false, text: `${g.archivo}: no parece una guía de Shalom u Olva.` });
       continue;
     }
-    const res = await crossGuide(c.env, st, { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino }, u.id);
-    if (res.ok && res.track && c.env.SHALOM_API_KEY) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((o) => trackOrder(c.env, st, o, u.id)).catch(() => {}));
-    out.push({ ...res, leido: g });
+    const res = await crossAny(c, st, { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino }, u.id);
+    if (res.ok && res.track && c.env.SHALOM_API_KEY) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((o) => trackOrder(c.env, res.store, o, u.id)).catch(() => {}));
+    if (res.otra) await bump(c.env, res.store.id);
+    out.push({ ...sinStore(res), leido: g });
   }
   return c.json({ resultados: out });
 });
