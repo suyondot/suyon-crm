@@ -42,8 +42,16 @@ export async function createSession(c, userId) {
   c.set('access', undefined);
 }
 
+// Fluidez (7 dic): la sesión se recuerda 20 s en memoria para no consultar la base en cada pedido de la app.
+// Al salir, cambiar la clave o cerrar equipos se borra de aquí al toque.
+const SESS = new Map();
+export function olvidarSesiones(userId) {
+  for (const [k, v] of SESS) if (!userId || v.user?.id === userId) SESS.delete(k);
+}
+
 export async function destroySession(c) {
   const token = getCookie(c, COOKIE);
+  olvidarSesiones(c.get('user')?.id);
   if (token) await c.env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(await sha256hex(token)).run();
   deleteCookie(c, COOKIE, { path: '/' });
 }
@@ -54,6 +62,11 @@ export async function currentUser(c) {
   let user = null;
   if (token) {
     const id = await sha256hex(token);
+    const hit = SESS.get(id);
+    if (hit && now() - hit.t < 20000) {
+      c.set('user', hit.user ? { ...hit.user } : null);
+      return c.get('user');
+    }
     user = await c.env.DB.prepare(
       `SELECT u.id, u.email, u.name, u.is_admin, u.email_ok, s.expires_at, s.last_seen FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.id = ? AND s.expires_at > ? AND u.disabled = 0`
@@ -69,6 +82,8 @@ export async function currentUser(c) {
       user.sid = id;
       delete user.last_seen;
     }
+    SESS.set(id, { t: now(), user: user ? { ...user } : null });
+    if (SESS.size > 2000) SESS.clear();
   }
   c.set('user', user);
   return user;
@@ -90,10 +105,22 @@ export async function loadAccess(c) {
   if (c.get('access')) return c.get('access');
   const user = await requireUser(c);
   const db = c.env.DB;
-  const { results: mem } = await db.prepare(
-    `SELECT m.company_id, m.role, m.all_stores, co.name AS company_name, co.plan_status, co.trial_ends_at, co.paid_until, co.ia_saldo, co.ia_key_enc FROM memberships m
-     JOIN companies co ON co.id = m.company_id WHERE m.user_id = ? ORDER BY co.id`
-  ).bind(user.id).all();
+  // Las dos consultas van a la vez (cada viaje a la base cuesta)
+  const [{ results: mem }, { results: storeRows }] = await Promise.all([
+    db.prepare(
+      `SELECT m.company_id, m.role, m.all_stores, co.name AS company_name, co.plan_status, co.trial_ends_at, co.paid_until, co.ia_saldo, co.ia_key_enc FROM memberships m
+       JOIN companies co ON co.id = m.company_id WHERE m.user_id = ? ORDER BY co.id`
+    ).bind(user.id).all(),
+    db.prepare(
+      `SELECT s.id, s.company_id, s.name, s.color, s.phone_display, s.phone_number_id, s.waba_id, s.status, s.verified_name,
+              s.read_receipts, s.rev, s.last_webhook_at, s.connect_error, s.token_secret,
+              s.timezone, s.country, s.currency, s.language, s.hour12, s.order_cfg, s.shopify_key, s.shopify_secret, s.shopify_last_at, s.canal, s.capi_on, s.capi_dataset, s.capi_last, s.token_enc, s.connected_via, s.autocorrect, s.rubro, s.setup, s.asistente, s.token_exp, s.conv, s.conv_last, s.coex_sync, s.archivos, s.ganancia_cfg, s.ia_ajena
+       FROM stores s JOIN memberships m ON m.company_id = s.company_id AND m.user_id = ?
+       WHERE m.all_stores = 1 OR m.role = 'dueno'
+          OR s.id IN (SELECT store_id FROM member_stores WHERE user_id = ?)
+       ORDER BY s.company_id, s.id`
+    ).bind(user.id, user.id).all(),
+  ]);
   const plan = mem.some((m) => m.plan_status && m.plan_status !== 'free') ? await loadPlan(c.env) : DEFAULT_PLAN;
   const companies = mem.map((m) => {
     const b = statusOf(m, plan);
@@ -102,15 +129,7 @@ export async function loadAccess(c) {
   const blockedCo = new Set(companies.filter((x) => x.plan.blocked).map((x) => x.id));
   let stores = [];
   if (mem.length) {
-    const { results } = await db.prepare(
-      `SELECT s.id, s.company_id, s.name, s.color, s.phone_display, s.phone_number_id, s.waba_id, s.status, s.verified_name,
-              s.read_receipts, s.rev, s.last_webhook_at, s.connect_error, s.token_secret,
-              s.timezone, s.country, s.currency, s.language, s.hour12, s.order_cfg, s.shopify_key, s.shopify_secret, s.shopify_last_at, s.canal, s.capi_on, s.capi_dataset, s.capi_last, s.token_enc, s.connected_via, s.autocorrect, s.rubro, s.setup, s.asistente, s.token_exp, s.conv, s.conv_last, s.coex_sync, s.archivos, s.ganancia_cfg, s.ia_ajena
-       FROM stores s JOIN memberships m ON m.company_id = s.company_id AND m.user_id = ?
-       WHERE m.all_stores = 1 OR m.role = 'dueno'
-          OR s.id IN (SELECT store_id FROM member_stores WHERE user_id = ?)
-       ORDER BY s.company_id, s.id`
-    ).bind(user.id, user.id).all();
+    const results = storeRows;
     const roleBy = Object.fromEntries(mem.map((m) => [m.company_id, m.role]));
     stores = results.map((s) => ({ ...s, role: roleBy[s.company_id], company_blocked: blockedCo.has(s.company_id) }));
   }

@@ -5,7 +5,7 @@ import {
   now, fail, randomToken, sha256hex, hashPassword, safeEqual, cleanEmail, validEmail, clip,
   ROLES, DEFAULT_LABELS, LABEL_COLORS, RUBROS, insertStore, HttpError, windowOpen, GENERAL, localDay,
 } from './util.js';
-import { createSession, destroySession, currentUser, requireUser, checkPassword, loadAccess, storeFor, companyFor, chatFor, equipoDe } from './auth.js';
+import { createSession, destroySession, currentUser, requireUser, checkPassword, loadAccess, storeFor, companyFor, chatFor, equipoDe, olvidarSesiones } from './auth.js';
 import { sendText, uploadMedia, sendMediaById, listTemplates, sendTemplateFull, markRead, getPhoneInfo, subscribeApp, findWaba, tokenInfo, probeFields, registerNumber, nameInfo, kindForMime, SEND_RULES, getProfile, setProfile, setProfilePhoto, VERTICALS } from './whatsapp.js';
 import { preview, mediaKey, fetchMediaToR2 } from './webhook.js';
 import botApi, { pauseForHuman, pendingCounts } from './api-bot.js';
@@ -73,11 +73,13 @@ function publicStore(s) {
 
 async function mePayload(c) {
   const a = await loadAccess(c);
-  const demos = a.user.is_admin
-    ? (await c.env.DB.prepare("SELECT COUNT(*) AS n FROM demos WHERE status = 'nueva' AND starts_at > ?").bind(Date.now()).first().catch(() => null))?.n || 0
-    : 0;
-  const iaSaldo = a.user.is_admin ? await loadSaldo(c.env).catch(() => null) : null;
-  const soporte = (await loadPlan(c.env).catch(() => null))?.contact || null;
+  const [demosRow, iaSaldo, plan] = await Promise.all([
+    a.user.is_admin ? c.env.DB.prepare("SELECT COUNT(*) AS n FROM demos WHERE status = 'nueva' AND starts_at > ?").bind(Date.now()).first().catch(() => null) : null,
+    a.user.is_admin ? loadSaldo(c.env).catch(() => null) : null,
+    loadPlan(c.env).catch(() => null),
+  ]);
+  const demos = demosRow?.n || 0;
+  const soporte = plan?.contact || null;
   return {
     user: { id: a.user.id, name: a.user.name, email: a.user.email, is_admin: !!a.user.is_admin, email_ok: a.user.email_ok !== 0 },
     demos_nuevas: demos,
@@ -195,6 +197,7 @@ api.post('/recover', async (c) => {
     c.env.DB.prepare('UPDATE users SET pass_hash = ?, pass_salt = ?, failed_logins = 0, locked_until = NULL WHERE id = ?').bind(hash, salt, user.id),
     c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
   ]);
+  olvidarSesiones(user.id);
   await createSession(c, user.id);
   return c.json(await mePayload(c));
 });
@@ -223,6 +226,7 @@ api.post('/me/password', async (c) => {
     c.env.DB.prepare('UPDATE users SET pass_hash = ?, pass_salt = ? WHERE id = ?').bind(hash, salt, u.id),
     c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id),
   ]);
+  olvidarSesiones(u.id);
   await createSession(c, u.id);
   return c.json({ ok: true });
 });
@@ -242,12 +246,14 @@ api.post('/me/sesiones/cerrar', async (c) => {
   const b = await body(c);
   if (b.otras) {
     const r = await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').bind(u.id, u.sid).run();
+    olvidarSesiones(u.id);
     return c.json({ ok: true, cerradas: r.meta.changes || 0 });
   }
   const pre = String(b.id || '').replace(/[^a-f0-9]/g, '').slice(0, 12);
   if (pre.length !== 12) fail(400, 'Elige un equipo.');
   if (u.sid.startsWith(pre)) fail(400, 'Ese es este equipo: para salir usa «Salir de la cuenta».');
   const r = await c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND substr(id, 1, 12) = ?').bind(u.id, pre).run();
+  olvidarSesiones(u.id);
   return c.json({ ok: true, cerradas: r.meta.changes || 0 });
 });
 
@@ -323,6 +329,7 @@ api.post('/resets/:token', async (c) => {
     c.env.DB.prepare('UPDATE password_resets SET used_at = ? WHERE token_hash = ?').bind(now(), r.token_hash),
     c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(r.user_id),
   ]);
+  olvidarSesiones(r.user_id);
   await createSession(c, r.user_id);
   return c.json(await mePayload(c));
 });
@@ -451,6 +458,7 @@ api.delete('/companies/:id/members/:userId', async (c) => {
   ]);
   const other = await db.prepare('SELECT 1 FROM memberships WHERE user_id = ?').bind(userId).first();
   if (!other) await db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId).run();
+  olvidarSesiones(userId);
   return c.json({ ok: true });
 });
 
@@ -910,7 +918,13 @@ api.delete('/labels/:id', async (c) => {
 // Consulta liviana cada pocos segundos: si "rev" cambió, la app pide lo nuevo
 const SYNC_COUNTS = new Map();
 api.get('/sync', async (c) => {
-  const { stores } = await loadAccess(c);
+  // Una sola consulta liviana (cada 3 s por equipo): solo id, versión y estado de sus tiendas
+  const u = await requireUser(c);
+  const { results: stores } = await c.env.DB.prepare(
+    `SELECT s.id, s.rev, s.status, m.role FROM stores s JOIN memberships m ON m.company_id = s.company_id AND m.user_id = ?
+     WHERE m.all_stores = 1 OR m.role = 'dueno' OR s.id IN (SELECT store_id FROM member_stores WHERE user_id = ?)
+     ORDER BY s.company_id, s.id`
+  ).bind(u.id, u.id).all();
   const chatStores = stores.filter((s) => s.role === 'dueno' || s.role === 'asesora' || s.role === 'tienda');
   const ids = chatStores.map((s) => s.id);
   // Los contadores (no leídos y Avisos) se calculan como máximo cada 20 s: /sync se llama cada 3 s por cada

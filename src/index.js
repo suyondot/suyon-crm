@@ -8,7 +8,7 @@ import { privacyPage, deletionPage, termsPage, plansPage } from './pages.js';
 import { landingPage } from './landing.js';
 import { loadLanding, serveLandingMedia } from './landing-data.js';
 import { loadPlan, optionsOf } from './billing.js';
-import { currentUser } from './auth.js';
+import { currentUser, olvidarSesiones } from './auth.js';
 import { runJobs, cleanJobs } from './bot.js';
 import { runOrderJobs } from './automations.js';
 import { trackDue } from './rastreo.js';
@@ -80,6 +80,8 @@ app.use('/api/*', async (c, next) => {
   }
   c.header('Cache-Control', 'no-store');
   await next();
+  // Después de cualquier cambio, la sesión recordada en memoria se vuelve a leer (nombre, correo confirmado…)
+  if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && c.get('user')?.id) olvidarSesiones(c.get('user').id);
 });
 
 app.route('/api', api);
