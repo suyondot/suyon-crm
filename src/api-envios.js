@@ -8,6 +8,8 @@ import { setOrderStatus, loadAutos } from './automations.js';
 import { trackOrder } from './rastreo.js';
 import { listaCobranzas } from './cobranza.js';
 import { guardarFotoGuia } from './guias.js';
+import { porCrear, crearGuias, cfgEfectivo, claveDelDia } from './crearguias.js';
+import { shpInstanceFor } from './shalompro.js';
 import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, linkGuide, candidatosGuia, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
 
 const r = new Hono();
@@ -101,6 +103,14 @@ r.get('/cobranzas', async (c) => {
   }
   const mias = stores.filter((s) => !s.company_blocked && ['dueno', 'asesora', 'tienda'].includes(s.role) && !(s.role === 'dueno' && ajenas.has(s.id)));
   const lista = await listaCobranzas(c.env, mias);
+  // 🔒 clave de recojo de cada guía (la guardada o la del día en que salió)
+  const cfgs = new Map();
+  for (const s of mias) if (!cfgs.has(s.company_id)) cfgs.set(s.company_id, await cfgEfectivo(c.env, s.company_id).catch(() => null));
+  const coDe = Object.fromEntries(mias.map((s) => [s.id, s.company_id]));
+  for (const x of lista) {
+    const t = x.enviado_at || x.guia_at;
+    x.clave_recojo = x.guia ? x.clave || (t ? claveDelDia(cfgs.get(coDe[x.store_id])?.claves, t) : null) || null : null;
+  }
   return c.json({ lista, tiendas: mias.map((s) => ({ id: s.id, name: s.name, color: s.color })), t: Date.now() });
 });
 
@@ -178,6 +188,45 @@ r.post('/stores/:id/envios/asignar', async (c) => {
   await bump(c.env, st.id);
   const aviso = !!(await loadAutos(c.env, st.id)).find((a) => a.key === 'enviado')?.on;
   return c.json({ ...res, tienda: st.name, store_id: st.id, aviso });
+});
+
+// Crear guías en Shalom Pro desde Control Total (Shalom API). Tiendas = las que ve + las del grupo de guías.
+async function tiendasGuias(c) {
+  const { stores } = await loadAccess(c);
+  const st = stores.find((x) => !x.company_blocked && ['dueno', 'tienda', 'asesora', 'despacho_prov'].includes(x.role));
+  if (!st) fail(404, 'No tienes tiendas.');
+  return guiaStores(c, st);
+}
+r.get('/guias-pro', async (c) => {
+  const todas = await tiendasGuias(c);
+  const lista = await porCrear(c.env, todas);
+  const s = await shpInstanceFor(c.env, todas[0].company_id);
+  const cfg = s ? await cfgEfectivo(c.env, s.de) : null;
+  return c.json({
+    lista,
+    conectado: !!s,
+    cuenta: s ? { empresa: s.empresa, usuario: s.usuario } : null,
+    origen: cfg?.origen || null,
+    contenido: cfg?.contenido || null,
+    clave_hoy: cfg?.claves ? claveDelDia(cfg.claves) : null,
+  });
+});
+r.post('/guias-pro/crear', async (c) => {
+  const u = await requireUser(c);
+  const todas = await tiendasGuias(c);
+  const b = await body(c);
+  const items = (Array.isArray(b.items) ? b.items : []).slice(0, 30).map((x) => ({ order_id: Number(x.order_id), store: todas.find((s) => s.id === Number(x.store_id)), ter_id: x.ter_id || null })).filter((x) => x.order_id && x.store);
+  if (!items.length) fail(400, 'Elige al menos un pedido.');
+  const res = await crearGuias(c.env, items, u.id);
+  const tocadas = new Set();
+  for (const x of res) {
+    if (!x.ok) continue;
+    tocadas.add(x.store_id);
+    const st = todas.find((s) => s.id === x.store_id);
+    if (x.track && c.env.SHALOM_API_KEY && st) c.executionCtx.waitUntil(getOrder(c.env, x.order_id).then((o) => trackOrder(c.env, st, o, u.id)).catch(() => {}));
+  }
+  for (const id of tocadas) await bump(c.env, id);
+  return c.json({ resultados: res.map((x) => ({ ...x, tienda: todas.find((s) => s.id === x.store_id)?.name || '' })) });
 });
 
 // Fotos de guías: la IA lee orden, código, DNI y fecha; luego se cruzan solas

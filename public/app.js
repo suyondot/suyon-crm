@@ -1239,6 +1239,7 @@ function renderConvHead() {
     <button class="iconbtn back" data-act="back" aria-label="Volver a la lista">←</button>
     <span class="av" style="background:${avColor(c.id)};width:34px;height:34px;font-size:12px">${esc(initials(chatName(c)))}</span>
     <div class="t" style="min-width:0;flex:1"><b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(chatName(c))}</b><span class="mono">${esc(fmtPhone(c.wa_id))}</span></div>
+    ${c.clave_recojo ? `<button class="clavepill" data-copy="${esc(c.clave_recojo)}" title="Clave de recojo de su guía de Shalom. Tócala para copiarla.">🔒 ${esc(c.clave_recojo)}</button>` : ''}
     <span class="window ${w.canSend ? '' : 'off'}" title="${esc(w.title)}">${esc(w.label)}</span>
     ${store()?.canal === 'shopify' ? '' : c.bot_paused ? '<button class="botpill off" data-cbot="resume" title="El bot está en pausa: tócalo para que retome y conteste lo pendiente">⏸️ Bot en pausa · Seguir</button>' : c.bot_flow_id ? '<button class="botpill" data-cbot="pause" title="El bot atiende este chat. Toca para pausarlo">🤖 Bot</button>' : ''}
     <button class="iconbtn" data-act="ficha">${S.ficha ? 'Ocultar ficha' : 'Ficha'}</button>`;

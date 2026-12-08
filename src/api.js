@@ -28,6 +28,7 @@ import { loadSaldo } from './saldo.js';
 import { loadPlan } from './billing.js';
 import { mailReady, sendCode, checkCode, sendReset } from './correo.js';
 import { signupInfo, connectSignup, coexSync, parseCoex } from './signup.js';
+import { cfgEfectivo, claveDelDia } from './crearguias.js';
 
 const api = new Hono();
 const H24 = 24 * 3600e3;
@@ -958,11 +959,23 @@ async function attachLabels(db, chats) {
   return chats.map((x) => ({ ...x, labels: by[x.id] || [] }));
 }
 
+// 🔒 Clave de recojo de la guía (la guardada al crearla o la del día en que salió, según las claves por día de la empresa)
+async function conClave(env, st, rows) {
+  if (!rows.some((x) => x.guia_clave)) return rows;
+  const cfg = await cfgEfectivo(env, st.company_id).catch(() => null);
+  return rows.map(({ guia_clave, ...x }) => {
+    if (!guia_clave) return x;
+    const [clave, t] = guia_clave.split('|');
+    return { ...x, clave_recojo: clave || (Number(t) ? claveDelDia(cfg?.claves, Number(t)) : null) || null };
+  });
+}
+
 const CHAT_COLS = `id, store_id, wa_id, name, profile_name, handler, unread, last_msg_at, last_preview, last_dir, last_inbound_at,
   ad_id, ad_headline, ad_source_url, referral_at, first_reply_at, notes, created_at, updated_at, bot_flow_id, bot_node, bot_wait, bot_paused, bot_vars, listo_at, pin_visto, clave_at,
   (SELECT o.status FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') ORDER BY o.id DESC LIMIT 1) AS shalom,
   (SELECT o.status FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar', 'recogido', 'no_recogido') ORDER BY o.id DESC LIMIT 1) AS prov,
   (SELECT o.created_at FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar') ORDER BY o.id DESC LIMIT 1) AS prov_desde,
+  (SELECT COALESCE(o.clave, '') || '|' || COALESCE(o.enviado_at, o.guia_at, 0) FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.guia IS NOT NULL AND o.status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') ORDER BY o.id DESC LIMIT 1) AS guia_clave,
   (SELECT COUNT(*) FROM orders o WHERE o.chat_id = chats.id AND o.status IN ('nuevo', 'por_pagar')) AS por_confirmar,
   EXISTS(SELECT 1 FROM orders o WHERE o.chat_id = chats.id AND o.source = 'shopify') AS shop_lead,
   EXISTS(SELECT 1 FROM orders o JOIN order_events e ON e.order_id = o.id WHERE o.chat_id = chats.id AND o.status IN ('nuevo', 'por_pagar') AND e.detail LIKE 'La clienta confirmó por WhatsApp%') AS dijo_si,
@@ -1041,7 +1054,7 @@ api.get('/stores/:id/chats', async (c) => {
     ).bind(st.id, t - 7 * 864e5, t - 3 * 864e5, t - 3 * 864e5, t - 3 * 864e5, st.id).all();
     for (const x of pin) if (!have.has(x.id)) results.push(x);
   }
-  return c.json({ t, chats: await attachLabels(db, results), more });
+  return c.json({ t, chats: await conClave(c.env, st, await attachLabels(db, results)), more });
 });
 
 api.get('/chats/:id', async (c) => {

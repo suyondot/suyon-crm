@@ -8,6 +8,7 @@ import { loadShalom, saveShalom, shalomGet, syncAgencies, findAgencies, agencySt
 import { loadSaldo, setSaldo } from './saldo.js';
 import { loadWallet, saveWallet, addRecarga, iaInfoOf, saveCompanyKey, removeCompanyKey } from './billetera.js';
 import { mailReady, sendCode } from './correo.js';
+import { guardarCfg as shpGuardarCfg, cfgDe as shpCfgDe, CONTENIDOS as SHP_CONTENIDOS, DECLARACIONES as SHP_DECLARACIONES } from './crearguias.js';
 import { shpInfo, saveShpKey, removeShpKey, conectar as shpConectar, revisar as shpRevisar, desconectar as shpDesconectar } from './shalompro.js';
 import { loadAgenda, saveAgenda, freeSlots, bookDemo, dayLabel, timeLabel, gcalLink, DEMO_STATUS } from './agenda.js';
 
@@ -110,6 +111,15 @@ r.post('/companies/:id/shalom-pro/conectar', async (c) => {
   const co = await companyFor(c, c.req.param('id'), 'config');
   const b = await c.req.json().catch(() => ({}));
   return c.json({ shalom: await shpConectar(c.env, co.id, b.usuario, b.clave) });
+});
+r.get('/companies/:id/shalom-pro/ajustes', async (c) => {
+  const co = await companyFor(c, c.req.param('id'), 'config');
+  return c.json({ ajustes: await shpCfgDe(c.env, co.id), contenidos: SHP_CONTENIDOS, declaraciones: SHP_DECLARACIONES });
+});
+r.put('/companies/:id/shalom-pro/ajustes', async (c) => {
+  const co = await companyFor(c, c.req.param('id'), 'config');
+  const b = await c.req.json().catch(() => ({}));
+  return c.json({ ajustes: await shpGuardarCfg(c.env, co.id, b) });
 });
 r.post('/companies/:id/shalom-pro/revisar', async (c) => {
   const co = await companyFor(c, c.req.param('id'), 'config');

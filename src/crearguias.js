@@ -1,0 +1,275 @@
+// Crear guías de Shalom desde Control Total (Shalom API → cuenta de Shalom Pro de la empresa).
+// Clave de recojo: si la empresa tiene «claves por día» (Jordan: lun/mié/vie 1010 · mar/jue/sáb 5050 · otros 2525),
+// todas las guías del día llevan esa clave y se crean en lote (POST /account/register-bulk = 1 operación por lote).
+// Si no, cada guía lleva su clave al azar (POST /account/register = 1 operación por guía).
+// La clave queda en el pedido (orders.clave) y se ve arriba del chat con un candado.
+// Al crearse: linkGuide (pedido → Enviado, rastreo, aviso «Guía enviada» en fila).
+import { now, fail, armarSede, sedeCorta, localParts } from './util.js';
+import { strip } from './catalogo.js';
+import { matchAgency } from './shalom.js';
+import { shpInstanceFor, shpCall, shpError, grupoDe } from './shalompro.js';
+import { linkGuide } from './envios.js';
+import { addEvent } from './orders.js';
+
+const nrm = (s) => strip(String(s || '')).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+const dig = (s) => String(s || '').replace(/\D/g, '');
+
+export const CONTENIDOS = ['SOBRE', 'PAQUETE XXS', 'PAQUETE XS', 'PAQUETE S', 'PAQUETE M', 'PAQUETE L'];
+export const DECLARACIONES = ['Ropa (Uso personal)', 'Calzado (Uso personal)', 'Cosméticos / Bisutería (Uso personal)', 'Juguetes (Uso personal)', 'Electrodomésticos (Uso personal)', 'Herramientas / Ferretería (Uso personal)', 'Repuestos (Uso personal)', 'Documentos (Uso personal)'];
+export const CFG_DEF = { origen: null, contenido: 'PAQUETE XS', declaracion: 'Ropa (Uso personal)', claves: null };
+
+export async function cfgDe(env, companyId) {
+  const r = await env.DB.prepare('SELECT shp_cfg FROM companies WHERE id = ?').bind(companyId).first();
+  let c = {};
+  try {
+    c = JSON.parse(r?.shp_cfg || '{}');
+  } catch {}
+  return { ...CFG_DEF, ...c };
+}
+
+export async function guardarCfg(env, companyId, b) {
+  const cur = await cfgDe(env, companyId);
+  const next = { ...cur };
+  if ('contenido' in b) {
+    if (!CONTENIDOS.includes(b.contenido)) fail(400, 'Elige un tamaño de paquete de la lista.');
+    next.contenido = b.contenido;
+  }
+  if ('declaracion' in b) {
+    if (!DECLARACIONES.includes(b.declaracion)) fail(400, 'Elige qué contiene el paquete de la lista.');
+    next.declaracion = b.declaracion;
+  }
+  if ('claves' in b) {
+    if (!b.claves) next.claves = null;
+    else {
+      const c = {};
+      for (const k of ['lmv', 'mjs', 'otro']) {
+        const v = String(b.claves[k] || '').trim();
+        if (!/^\d{4}$/.test(v)) fail(400, 'Cada clave de recojo son 4 números.');
+        const d = [...v].map(Number);
+        if (d.every((x, i) => i === 0 || x === d[i - 1] + 1) || d.every((x, i) => i === 0 || x === d[i - 1] - 1)) fail(400, `Shalom no acepta claves seguidas como ${v}.`);
+        c[k] = v;
+      }
+      next.claves = c;
+    }
+  }
+  if ('origen' in b) {
+    const a = b.origen ? await env.DB.prepare('SELECT ext_id, name, dist, dep FROM shalom_agencies WHERE ext_id = ?').bind(String(b.origen)).first() : null;
+    if (b.origen && !a) fail(400, 'No encontré esa agencia de origen.');
+    next.origen = a ? { ter_id: Number(a.ext_id), name: armarSede(a.name, a.dist, a.dep) } : null;
+  }
+  await env.DB.prepare('UPDATE companies SET shp_cfg = ? WHERE id = ?').bind(JSON.stringify(next), companyId).run();
+  return next;
+}
+
+// La configuración que manda para una empresa: la suya o, si no tiene origen/claves, la de otra empresa del grupo de guías
+export async function cfgEfectivo(env, companyId) {
+  const own = await cfgDe(env, companyId);
+  if (own.origen && own.claves) return { ...own, de: companyId };
+  for (const g of await grupoDe(env, companyId)) {
+    if (g === Number(companyId)) continue;
+    const c = await cfgDe(env, g);
+    if (c.origen || c.claves) return { ...c, origen: own.origen || c.origen, claves: own.claves || c.claves, de: g };
+  }
+  return { ...own, de: companyId };
+}
+
+// Clave del día (hora de Lima): lun/mié/vie · mar/jue/sáb · domingo (y días sin registro)
+export function claveDelDia(claves, t = now(), tz = 'America/Lima') {
+  if (!claves) return null;
+  const dow = localParts(t, tz).dow;
+  return dow === 0 ? claves.otro : [1, 3, 5].includes(dow) ? claves.lmv : claves.mjs;
+}
+
+// Clave de una guía ya enviada: la guardada o la del día en que salió
+export function claveDe(o, claves) {
+  if (o?.clave) return o.clave;
+  const t = o?.enviado_at || o?.guia_at;
+  return t ? claveDelDia(claves, t) : null;
+}
+
+// Clave de recojo: 4 números, nunca seguidos (1234/4321) ni repetidos (1111), ni 8002 (la que pone Shalom por defecto)
+export function claveNueva(rnd = Math.random) {
+  for (;;) {
+    const c = String(Math.floor(rnd() * 10000)).padStart(4, '0');
+    const d = [...c].map(Number);
+    const up = d.every((x, i) => i === 0 || x === d[i - 1] + 1);
+    const down = d.every((x, i) => i === 0 || x === d[i - 1] - 1);
+    if (up || down || new Set(d).size === 1 || c === '8002') continue;
+    return c;
+  }
+}
+
+// «Rosalba Molina Aragón de Luna» → nombres «ROSALBA», paterno «MOLINA», materno «ARAGON DE LUNA»
+export function partirNombre(n) {
+  const w = String(n || '').toUpperCase().replace(/[^A-ZÁÉÍÓÚÜÑ ]/g, ' ').split(/\s+/).filter(Boolean);
+  const T = [];
+  for (let i = 0; i < w.length; i++) {
+    if (['DE', 'DEL', 'LA', 'LAS', 'LOS', 'Y'].includes(w[i]) && T.length && i < w.length - 1) {
+      // «de Luna» se pega a la palabra siguiente
+      let j = i;
+      const p = [];
+      while (j < w.length && ['DE', 'DEL', 'LA', 'LAS', 'LOS', 'Y'].includes(w[j])) p.push(w[j++]);
+      if (j < w.length) p.push(w[j]);
+      T.push(p.join(' '));
+      i = j;
+    } else T.push(w[i]);
+  }
+  if (!T.length) return null;
+  if (T.length === 1) return { name: T[0], firstname: '', lastname: '' };
+  if (T.length === 2) return { name: T[0], firstname: T[1], lastname: '' };
+  return { name: T.slice(0, T.length - 2).join(' '), firstname: T[T.length - 2], lastname: T[T.length - 1] };
+}
+
+// Agencias de Shalom guardadas (con su ter_id = ext_id), en memoria por un rato
+let CAT = null;
+async function catalogo(env) {
+  const st = await env.DB.prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS at FROM shalom_agencies').first();
+  if (CAT && CAT.n === st?.n && CAT.at === st?.at) return CAT.rows;
+  const { results } = await env.DB.prepare('SELECT id, ext_id, dep, prov, dist, name, address FROM shalom_agencies').all();
+  CAT = { n: st?.n, at: st?.at, rows: results.map((r) => ({ ...r, corta: nrm(armarSede(r.name, r.dist || r.prov, r.dep)), nn: nrm(r.name) })) };
+  return CAT.rows;
+}
+
+// A qué agencia de Shalom va el pedido (por la sede guardada)
+export async function agenciaDe(env, o) {
+  const sede = String(o.sede || '').trim();
+  if (!sede) return null;
+  const rows = await catalogo(env);
+  const out = (r) => (r?.ext_id ? { ter_id: Number(r.ext_id), name: armarSede(r.name, r.dist || r.prov, r.dep), dist: r.dist, dep: r.dep } : null);
+  const corta = nrm(sedeCorta(sede));
+  let m = rows.filter((r) => r.corta === corta);
+  if (m.length === 1) return out(m[0]);
+  // formato viejo «NOMBRE — dirección (DIST, PROV, DEP)»
+  const pre = nrm(sede.split('—')[0]);
+  const lugar = nrm(sede);
+  m = rows.filter((r) => r.nn === pre && (!r.dist || lugar.includes(nrm(r.dist))));
+  if (m.length === 1) return out(m[0]);
+  const x = await matchAgency(env, sede, o.ciudad || '').catch(() => null);
+  if (x?.agencia?.id) return out(rows.find((r) => r.id === x.agencia.id));
+  return null;
+}
+
+const ESTADOS_OK = ['validado'];
+
+// Pedidos de agencia (Shalom) agendados sin guía, listos para crear guía, en estas tiendas
+export async function porCrear(env, stores) {
+  if (!stores.length) return [];
+  const ids = stores.map((s) => s.id);
+  const { results } = await env.DB.prepare(
+    `SELECT id, store_id, number, nombre, dni, celular, sede, ciudad, items, total, adelanto, courier, status, status_at, created_at, guia_creando
+     FROM orders WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia' AND status IN ('validado') AND guia IS NULL
+       AND COALESCE(courier, 'shalom') = 'shalom' AND created_at > ? ORDER BY COALESCE(status_at, created_at) LIMIT 300`
+  ).bind(...ids, now() - 20 * 864e5).all();
+  const name = Object.fromEntries(stores.map((s) => [s.id, s.name]));
+  const out = [];
+  for (const o of results) {
+    const ag = await agenciaDe(env, o);
+    const falta = [];
+    if (!/^(\d{8}|\d{9,12})$/.test(dig(o.dni))) falta.push('DNI');
+    if (!/^9\d{8}$/.test(dig(o.celular).slice(-9))) falta.push('celular');
+    if (!partirNombre(o.nombre)) falta.push('nombre');
+    if (!ag) falta.push('agencia');
+    let it = [];
+    try {
+      it = JSON.parse(o.items || '[]');
+    } catch {}
+    out.push({
+      order_id: o.id, store_id: o.store_id, tienda: name[o.store_id] || '', number: o.number, nombre: o.nombre, dni: o.dni, celular: o.celular, sede: o.sede,
+      agencia: ag, falta, prendas: it.reduce((s, i) => s + (Number(i.cantidad) || 1), 0) || 1, creando: o.guia_creando && now() - o.guia_creando < 3 * 60e3,
+    });
+  }
+  return out;
+}
+
+function datosDe(o) {
+  const doc = dig(o.dni);
+  const cel = dig(o.celular).slice(-9);
+  const nm = partirNombre(o.nombre);
+  if (!/^(\d{8}|\d{9,12})$/.test(doc)) return { error: `Al pedido #${o.number} le falta el DNI.` };
+  if (!/^9\d{8}$/.test(cel)) return { error: `Al pedido #${o.number} le falta el celular.` };
+  if (!nm) return { error: `Al pedido #${o.number} le falta el nombre.` };
+  return { doc, cel, nm };
+}
+
+async function guardarCreada(env, store, o, d, clave, doc, userId) {
+  await env.DB.prepare("UPDATE orders SET clave = ?, guia_ose = ?, guia_creando = NULL, notas = TRIM(COALESCE(notas,'') || CASE WHEN COALESCE(notas,'') = '' THEN '' ELSE char(10) END || ?) WHERE id = ?")
+    .bind(clave, d.ose_id ? String(d.ose_id) : null, `🔒 Clave de recojo: ${clave}`, o.id).run();
+  const res = await linkGuide(env, store, o, { ord: String(d.guia), code: String(d.codigo || ''), fecha: new Date().toISOString(), isOlva: false, nombre: o.nombre, d: doc, via: '' }, userId);
+  await addEvent(env, o.id, 'edicion', `Guía creada desde Control Total en Shalom Pro${d.precio != null ? ` (S/${d.precio})` : ''} · clave ${clave}`, userId).catch(() => {});
+  return { order_id: o.id, store_id: store.id, ok: true, guia: String(d.guia), codigo: d.codigo || null, clave, track: res.track, text: `#${o.number} ${o.nombre || ''}: guía ${d.codigo || d.guia} · 🔒 ${clave}` };
+}
+
+// Crea las guías de varios pedidos. items: [{ order_id, store, ter_id? }]. Devuelve un resultado por pedido.
+export async function crearGuias(env, items, userId) {
+  const out = [];
+  // 1) revisar cada pedido y poner el candado (que no se cree dos veces)
+  const listos = [];
+  for (const it of items) {
+    const o = await env.DB.prepare('SELECT * FROM orders WHERE id = ? AND store_id = ?').bind(it.order_id, it.store.id).first();
+    const no = (error) => out.push({ order_id: it.order_id, store_id: it.store.id, ok: false, error });
+    if (!o || o.modo !== 'agencia') { no('No encontré ese pedido de agencia.'); continue; }
+    if (o.guia) { no(`El pedido #${o.number} ya tiene guía (${o.guia}).`); continue; }
+    if (!ESTADOS_OK.includes(o.status)) { no(`El pedido #${o.number} no está agendado (Validado).`); continue; }
+    const dat = datosDe(o);
+    if (dat.error) { no(dat.error); continue; }
+    const ag = it.ter_id ? { ter_id: Number(it.ter_id) } : await agenciaDe(env, o);
+    if (!ag?.ter_id) { no(`No sé a qué agencia va el pedido #${o.number} («${o.sede || 'sin agencia'}»). Corrige la agencia en el pedido.`); continue; }
+    const s = await shpInstanceFor(env, it.store.company_id);
+    if (!s) { no('Falta conectar Shalom Pro (Configuración → Shalom Pro).'); continue; }
+    const cfg = await cfgEfectivo(env, s.de);
+    if (!cfg.origen?.ter_id) { no('Falta elegir la agencia de origen (Configuración → Shalom Pro).'); continue; }
+    const lock = await env.DB.prepare('UPDATE orders SET guia_creando = ? WHERE id = ? AND guia IS NULL AND (guia_creando IS NULL OR guia_creando < ?)').bind(now(), o.id, now() - 3 * 60e3).run();
+    if (!lock.meta?.changes) { no(`La guía del pedido #${o.number} ya se está creando. Espera 3 minutos y revísala en Shalom Pro antes de volver a intentar.`); continue; }
+    listos.push({ o, store: it.store, ...dat, ag, s, cfg });
+  }
+  const soltar = (o) => env.DB.prepare('UPDATE orders SET guia_creando = NULL WHERE id = ?').bind(o.id).run();
+  // 2) con clave del día: en lote por cuenta de Shalom Pro (1 operación por lote); sin clave del día: una por una
+  const grupos = new Map();
+  for (const x of listos) {
+    const k = x.cfg.claves ? `${x.s.instanceId}` : `uno:${x.o.id}`;
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(x);
+  }
+  for (const [k, xs] of grupos) {
+    const { s, cfg } = xs[0];
+    if (!k.startsWith('uno:')) {
+      const clave = claveDelDia(cfg.claves);
+      for (let i = 0; i < xs.length; i += 10) {
+        const parte = xs.slice(i, i + 10);
+        const r = await shpCall(env, s.key, 'POST', '/account/register-bulk', {
+          instanceId: s.instanceId,
+          securityCode: clave,
+          shipments: parte.map((x) => ({ recipientDoc: x.doc, recipientPhone: x.cel, origin: String(cfg.origen.ter_id), destination: String(x.ag.ter_id), content: cfg.contenido, quantity: '1', declaracion_jurada: cfg.declaracion })),
+        });
+        const res = Array.isArray(r.data?.results) ? r.data.results : [];
+        for (let j = 0; j < parte.length; j++) {
+          const x = parte[j];
+          const rr = res.find((y) => Number(y.index) === j);
+          if (rr?.success && rr.data?.guia) out.push(await guardarCreada(env, x.store, x.o, rr.data, clave, x.doc, userId));
+          else {
+            await soltar(x.o);
+            const msg = rr?.error || rr?.message || (!res.length ? shpError(r) : 'Shalom no la creó');
+            await addEvent(env, x.o.id, 'edicion', `No se pudo crear la guía en Shalom: ${msg}`, userId).catch(() => {});
+            out.push({ order_id: x.o.id, store_id: x.store.id, ok: false, error: `Pedido #${x.o.number}: ${String(msg).slice(0, 200)}` });
+          }
+        }
+      }
+      continue;
+    }
+    const x = xs[0];
+    const clave = claveNueva();
+    const r = await shpCall(env, s.key, 'POST', '/account/register', {
+      instanceId: s.instanceId, origen: cfg.origen.ter_id, destino: x.ag.ter_id, content: cfg.contenido, cantidad: 1,
+      documento: x.doc, ...x.nm, phone: Number(x.cel), clave, declaracion_jurada: cfg.declaracion,
+    });
+    const d = r.data?.data || {};
+    if (r.ok && d.guia) out.push(await guardarCreada(env, x.store, x.o, d, clave, x.doc, userId));
+    else {
+      await soltar(x.o);
+      const msg = shpError(r);
+      await addEvent(env, x.o.id, 'edicion', `No se pudo crear la guía en Shalom: ${msg}`, userId).catch(() => {});
+      out.push({ order_id: x.o.id, store_id: x.store.id, ok: false, error: `Pedido #${x.o.number}: ${msg}` });
+    }
+  }
+  return out;
+}

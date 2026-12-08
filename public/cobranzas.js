@@ -5,7 +5,7 @@ let H;
 export function initCobranzas(ctx) {
   H = ctx;
 }
-const CB = { data: null, f: 'todo', tienda: 0, q: '', up: null, subiendo: false, sig: '' };
+const CB = { data: null, f: 'todo', tienda: 0, q: '', up: null, subiendo: false, sig: '', cg: null };
 export function resetCobranzas() {}
 // Firma de la lista: si no cambió nada, no se redibuja (así no salta la pantalla)
 const firma = (d) => d.lista.map((x) => `${x.id}.${x.status}.${x.unread}.${x.last_msg_at}.${x.pide_clave ? 1 : 0}.${x.guia_codigo || ''}`).join('|');
@@ -72,7 +72,7 @@ let timer = null;
 function vigilar() {
   if (timer) return;
   const tick = async () => {
-    if (H.S.view !== 'cobranzas' || document.hidden || CB.subiendo) return;
+    if (H.S.view !== 'cobranzas' || document.hidden || CB.subiendo || CB.cg) return;
     const q = document.querySelector('#cobq');
     if (q && document.activeElement === q) return;
     try {
@@ -167,6 +167,70 @@ function panelSubida() {
   </div>`;
 }
 
+// 🚚 Crear guías en Shalom Pro (Shalom API): pedidos agendados sin guía de todas tus tiendas
+async function abrirCrear(content) {
+  CB.cg = { cargando: true };
+  draw(content);
+  try {
+    const d = await H.api('GET', '/guias-pro');
+    CB.cg = { ...d, sel: new Set(d.lista.filter((x) => !x.falta.length && !x.creando).map((x) => x.order_id)) };
+  } catch (er) {
+    CB.cg = { error: er.message };
+  }
+  draw(content);
+}
+function panelCrear() {
+  const g = CB.cg;
+  if (!g) return '';
+  const cerrar = '<button class="iconbtn sm" data-cgx>Cerrar</button>';
+  if (g.cargando) return '<div class="cobup"><span class="spin"></span> Buscando pedidos por enviar…</div>';
+  if (g.error) return `<div class="cobup"><div class="cobuph"><b>🚚 Crear guías</b>${cerrar}</div><p>${e(g.error)}</p></div>`;
+  if (g.creando) return `<div class="cobup"><span class="spin"></span> Creando guías en Shalom Pro… ${g.hechas} de ${g.total}. No cierres esta pantalla.</div>`;
+  if (g.res) {
+    const ok = g.res.filter((x) => x.ok);
+    const mal = g.res.filter((x) => !x.ok);
+    return `<div class="cobup"><div class="cobuph"><b>🚚 ${ok.length} de ${g.res.length} guías creadas</b>${cerrar}</div>
+      ${ok.length ? '<p>Ya están en 🚚 En camino y a cada clienta le llega «Tu pedido fue enviado» desde el WhatsApp de su tienda (una cada 2 minutos). La 🔒 clave sale arriba de su chat.</p>' : ''}
+      ${mal.length ? `<p><b>No se crearon ${mal.length}:</b></p><ul>${mal.map((x) => `<li>${e(x.error)}</li>`).join('')}</ul>` : ''}
+      ${ok.length ? `<details><summary>Ver las creadas</summary><ul>${ok.map((x) => `<li>${e(x.text)}${x.tienda ? ` · ${e(x.tienda)}` : ''}</li>`).join('')}</ul></details>` : ''}</div>`;
+  }
+  if (!g.conectado) return `<div class="cobup"><div class="cobuph"><b>🚚 Crear guías</b>${cerrar}</div><p>Primero conecta tu cuenta de Shalom Pro en <b>Configuración → Shalom Pro</b>.</p></div>`;
+  if (!g.origen) return `<div class="cobup"><div class="cobuph"><b>🚚 Crear guías</b>${cerrar}</div><p>Falta elegir tu <b>agencia de origen</b> en Configuración → Shalom Pro.</p></div>`;
+  const n = g.sel.size;
+  return `<div class="cobup"><div class="cobuph"><b>🚚 Crear guías en Shalom Pro</b>${cerrar}</div>
+    <p>Desde <b>${e(g.origen.name)}</b> · ${e(g.contenido || '')}${g.clave_hoy ? ` · clave de hoy 🔒 <b>${e(g.clave_hoy)}</b>` : ' · cada guía con su clave'} · cuenta ${e(g.cuenta?.usuario || g.cuenta?.empresa || '')}</p>
+    ${g.lista.length ? `<div class="cglist">${g.lista.map((x) => `<label class="cgrow${x.falta.length ? ' bad' : ''}"><input type="checkbox" data-cgsel="${x.order_id}" ${g.sel.has(x.order_id) ? 'checked' : ''} ${x.falta.length || x.creando ? 'disabled' : ''}>
+      <span><b>${e(x.nombre || 'Sin nombre')}</b> · #${x.number} · ${e(x.tienda)} · ${x.prendas} prenda${x.prendas === 1 ? '' : 's'}<br><small>${x.agencia ? `📍 ${e(x.agencia.name)}` : `⚠️ Agencia: «${e(x.sede || 'vacía')}»`}${x.falta.length ? ` · <b>Falta ${e(x.falta.join(', '))}</b> (corrígelo en el pedido)` : ''}${x.creando ? ' · creándose…' : ''}</small></span></label>`).join('')}</div>` : '<p>No hay pedidos agendados (Validado) sin guía.</p>'}
+    ${g.lista.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="iconbtn btn-solid" data-cgcrear ${n ? '' : 'disabled'}>Crear ${n} guía${n === 1 ? '' : 's'}</button><button class="iconbtn sm" data-cgtodo>${n ? 'Quitar todas' : 'Elegir todas'}</button></div>` : ''}
+  </div>`;
+}
+async function crearSel(content) {
+  const g = CB.cg;
+  const items = g.lista.filter((x) => g.sel.has(x.order_id)).map((x) => ({ order_id: x.order_id, store_id: x.store_id }));
+  if (!items.length) return;
+  if (!confirm(`Se crearán ${items.length} guías REALES en tu cuenta de Shalom Pro${g.cuenta?.usuario ? ` (${g.cuenta.usuario})` : ''}, desde ${g.origen.name}.\n\n¿Seguro?`)) return;
+  CB.cg = { ...g, creando: true, hechas: 0, total: items.length };
+  draw(content);
+  const res = [];
+  for (let i = 0; i < items.length; i += 10) {
+    try {
+      const r = await H.api('POST', '/guias-pro/crear', { items: items.slice(i, i + 10) });
+      res.push(...r.resultados);
+    } catch (er) {
+      res.push(...items.slice(i, i + 10).map((x) => ({ ok: false, error: `Pedido ${x.order_id}: ${er.message}` })));
+    }
+    CB.cg.hechas = Math.min(items.length, i + 10);
+    if (H.S.view === 'cobranzas') draw(content);
+  }
+  CB.cg = { res };
+  try {
+    CB.data = await H.api('GET', '/cobranzas');
+    CB.sig = firma(CB.data);
+  } catch {}
+  if (H.S.view === 'cobranzas') draw(content);
+  H.toast(`🚚 ${res.filter((x) => x.ok).length} de ${items.length} guías creadas`);
+}
+
 // Pedidos sin guía del mismo lugar, para elegir con un toque
 function candHtml(x) {
   if (!x.candidatos?.length) return '';
@@ -236,8 +300,10 @@ function draw(content) {
     </div>
     <div class="cobguias">
       <label class="iconbtn btn-solid cobupbtn${CB.subiendo ? ' off' : ''}"><input type="file" id="cobfotos" accept="image/*" multiple hidden ${CB.subiendo ? 'disabled' : ''}>📸 Subir fotos de guías</label>
-      <span>Sube todas las de hoy juntas (de cualquier tienda): se cruzan solas con su clienta, pasan a 🚚 En camino y a ella le llega el aviso.</span>
+      <button class="iconbtn btn-solid" data-cgopen ${CB.cg?.creando ? 'disabled' : ''}>🚚 Crear guías en Shalom</button>
+      <span>Crea las guías de los pedidos agendados en tu cuenta de Shalom Pro (o sube las fotos de las que hiciste a mano): pasan a 🚚 En camino y a ella le llega el aviso.</span>
     </div>
+    ${panelCrear()}
     ${panelSubida()}
     <div class="cobbar">
       <div class="search"><span aria-hidden="true">⌕</span><input id="cobq" type="search" placeholder="Buscar nombre, celular, DNI, código" value="${e(CB.q)}" autocomplete="off"></div>
@@ -255,7 +321,7 @@ function draw(content) {
         <span class="cobmid">
           <span class="cobtop"><b>${e(nombre)}</b>${d.tiendas.length > 1 ? `<span class="cobst" style="--c:${e(t?.color || '#888')}">${e(t?.name || '')}</span>` : ''}</span>
           <span class="coblm">${x.last_preview ? `${x.last_dir === 'out' ? 'Tú: ' : ''}${e(String(x.last_preview).slice(0, 90))}` : `${e(x.sede || x.ciudad || '')}`}</span>
-          <span class="cobinfo"><span class="cobpill" style="--c:${col}">${stx}${x.pide_clave ? ` · ${hace(x.clave_at)}` : dd != null ? ` · ${dd === 0 ? 'hoy' : `${dd} día${dd === 1 ? '' : 's'}`}` : ''}</span>${x.recoge_at ? `<span class="shb">📅 Recoge ${new Date(x.recoge_at).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric' })}</span>` : ''}${dd >= 7 && !x.recoge_at ? '<span class="needb">📞 Llamar</span>' : ''}${x.guia_codigo ? `<span class="cobcode">${e(x.guia_codigo)}</span>` : ''}</span>
+          <span class="cobinfo"><span class="cobpill" style="--c:${col}">${stx}${x.pide_clave ? ` · ${hace(x.clave_at)}` : dd != null ? ` · ${dd === 0 ? 'hoy' : `${dd} día${dd === 1 ? '' : 's'}`}` : ''}</span>${x.recoge_at ? `<span class="shb">📅 Recoge ${new Date(x.recoge_at).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric' })}</span>` : ''}${dd >= 7 && !x.recoge_at ? '<span class="needb">📞 Llamar</span>' : ''}${x.guia_codigo ? `<span class="cobcode">${e(x.guia_codigo)}</span>` : ''}${x.clave_recojo ? `<span class="cobcode">🔒 ${e(x.clave_recojo)}</span>` : ''}</span>
         </span>
         <span class="cobend"><small>${hora(x.last_msg_at)}</small>${x.unread ? `<span class="unread">${x.unread}</span>` : ''}<b class="${x.saldo ? '' : 'gpos'}">${x.saldo ? soles(x.saldo) : 'Pagado'}</b></span>
       </button>`;
@@ -282,6 +348,22 @@ function draw(content) {
   };
   content.onclick = (ev) => {
     if (ev.target.closest('[data-cobupx]')) return ((CB.up = null), draw(content));
+    if (ev.target.closest('[data-cgopen]')) return abrirCrear(content);
+    if (ev.target.closest('[data-cgx]')) return ((CB.cg = null), draw(content));
+    if (ev.target.closest('[data-cgcrear]')) return crearSel(content);
+    if (ev.target.closest('[data-cgtodo]')) {
+      const g = CB.cg;
+      if (g.sel.size) g.sel.clear();
+      else for (const x of g.lista) if (!x.falta.length && !x.creando) g.sel.add(x.order_id);
+      return draw(content);
+    }
+    const cs = ev.target.closest('[data-cgsel]');
+    if (cs) {
+      const id = Number(cs.dataset.cgsel);
+      if (cs.checked) CB.cg.sel.add(id);
+      else CB.cg.sel.delete(id);
+      return draw(content);
+    }
     const as = ev.target.closest('[data-cobasig]');
     if (as) {
       const [i, j] = as.dataset.cobasig.split(':').map(Number);

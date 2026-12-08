@@ -1,6 +1,7 @@
 // Configuración → Shalom Pro: clave de Shalom API (sk_…) y cuenta de Shalom Pro de la empresa.
 // La contraseña de Shalom Pro va directo a Shalom API (ellos la guardan para reconectar); Control Total no la guarda.
 let H;
+let AJ = null;
 export function initShalomPro(ctx) {
   H = ctx;
 }
@@ -17,7 +18,9 @@ export async function renderShalomPro(body, companyId) {
   body.innerHTML = '<div class="empty" style="padding:40px"><span class="spin"></span></div>';
   let d;
   try {
-    d = (await H.api('GET', `/companies/${companyId}/shalom-pro`)).shalom;
+    const [a, b] = await Promise.all([H.api('GET', `/companies/${companyId}/shalom-pro`), H.api('GET', `/companies/${companyId}/shalom-pro/ajustes`)]);
+    d = a.shalom;
+    AJ = b;
   } catch (er) {
     body.innerHTML = `<div class="err">${e(er.message)}</div>`;
     return;
@@ -53,8 +56,10 @@ function draw(body, companyId, d) {
       </form>
       <p class="note">⚠️ La contraseña va directo a Shalom API: ellos la guardan para volver a entrar solos cuando la sesión vence. Control Total no la guarda. Si algún día dejas de usar Shalom API, cambia tu contraseña de Shalom Pro.</p>`}
     </div>
+    ${ajustesCard()}
     ${d.grupo?.length ? `<div class="card"><h3>Comparten la conexión</h3><p class="sub">Si <b>${d.grupo.map(e).join(', ')}</b> no conecta lo suyo, usa la clave y la cuenta de Shalom Pro de esta empresa para sus guías.</p></div>` : ''}
   </div>`;
+  bindAjustes(body, companyId);
   const busy = async (btn, fn) => {
     btn.disabled = true;
     try {
@@ -88,4 +93,66 @@ function draw(body, companyId, d) {
   if (rev) rev.onclick = () => busy(rev, () => H.api('POST', `/companies/${companyId}/shalom-pro/revisar`)).then((r) => r?.shalom?.detalle && H.toast(r.shalom.detalle, 6000));
   const off = body.querySelector('#sp-off');
   if (off) off.onclick = () => confirm('¿Desconectar tu cuenta de Shalom Pro? Shalom API borra la contraseña que guardó.') && busy(off, () => H.api('POST', `/companies/${companyId}/shalom-pro/desconectar`));
+}
+
+function ajustesCard() {
+  if (!AJ) return '';
+  const a = AJ.ajustes;
+  const c = a.claves || {};
+  return `<div class="card"><h3>3. Para crear tus guías</h3>
+    <p class="sub">Se usan al tocar <b>Provincia → 🚚 Crear guías en Shalom</b>.</p>
+    <form id="spa" class="grid" style="gap:10px;max-width:560px">
+      <div class="field"><label for="sp-oq">Agencia de origen (donde entregas los paquetes)</label>
+        <div style="display:flex;gap:6px"><input id="sp-oq" placeholder="Busca: Comas, Retablo…" autocomplete="off" style="flex:1"><button class="ghost" type="button" id="sp-ob">Buscar</button></div>
+        <div id="sp-or" class="note" style="margin-top:4px">${a.origen ? `Elegida: <b>${e(a.origen.name)}</b>` : 'Todavía no eliges tu agencia de origen.'}</div>
+        <div id="sp-ol" style="display:grid;gap:4px;margin-top:4px"></div></div>
+      <div class="field"><label for="sp-ct">Tamaño de paquete</label><select id="sp-ct" name="contenido">${AJ.contenidos.map((x) => `<option ${x === a.contenido ? 'selected' : ''}>${e(x)}</option>`).join('')}</select></div>
+      <div class="field"><label for="sp-dj">Qué contiene (declaración jurada)</label><select id="sp-dj" name="declaracion">${AJ.declaraciones.map((x) => `<option ${x === a.declaracion ? 'selected' : ''}>${e(x)}</option>`).join('')}</select></div>
+      <div class="field"><label><input type="checkbox" id="sp-cd" ${a.claves ? 'checked' : ''}> Usar una clave de recojo por día</label>
+        <div id="sp-cl" style="display:${a.claves ? 'grid' : 'none'};grid-template-columns:repeat(3,1fr);gap:8px;margin-top:6px">
+          <div><small>Lun · Mié · Vie</small><input name="lmv" inputmode="numeric" maxlength="4" value="${e(c.lmv || '')}"></div>
+          <div><small>Mar · Jue · Sáb</small><input name="mjs" inputmode="numeric" maxlength="4" value="${e(c.mjs || '')}"></div>
+          <div><small>Domingo</small><input name="otro" inputmode="numeric" maxlength="4" value="${e(c.otro || '')}"></div>
+        </div>
+        <p class="note" style="margin:4px 0 0">Con clave por día, las guías del día se crean juntas (1 operación de tu plan por cada 10 guías). Sin ella, cada guía lleva su propia clave al azar (1 operación por guía). La clave sale arriba del chat de cada clienta con un 🔒.</p></div>
+      <div><button class="send" type="submit">Guardar</button></div>
+    </form></div>`;
+}
+
+function bindAjustes(body, companyId) {
+  const f = body.querySelector('#spa');
+  if (!f) return;
+  const cd = f.querySelector('#sp-cd');
+  cd.onchange = () => (f.querySelector('#sp-cl').style.display = cd.checked ? 'grid' : 'none');
+  const buscar = async () => {
+    const q = f.querySelector('#sp-oq').value.trim();
+    if (q.length < 3) return H.toast('Escribe al menos 3 letras');
+    const r = await H.api('GET', `/shalom/agencias?q=${encodeURIComponent(q)}`).catch((er) => (H.toast(er.message), null));
+    const l = f.querySelector('#sp-ol');
+    l.innerHTML = (r?.agencias || []).slice(0, 8).map((a) => `<button type="button" class="ghost" style="text-align:left" data-org="${e(a.ext_id)}">📍 <b>${e(a.name)}</b> · ${e(a.dist || '')}, ${e(a.dep || '')}<br><small>${e(a.address || '')}</small></button>`).join('') || '<span class="note">No encontré agencias con eso.</span>';
+  };
+  f.querySelector('#sp-ob').onclick = buscar;
+  f.querySelector('#sp-oq').onkeydown = (ev) => ev.key === 'Enter' && (ev.preventDefault(), buscar());
+  f.querySelector('#sp-ol').onclick = async (ev) => {
+    const b = ev.target.closest('[data-org]');
+    if (!b) return;
+    try {
+      AJ.ajustes = (await H.api('PUT', `/companies/${companyId}/shalom-pro/ajustes`, { origen: b.dataset.org })).ajustes;
+      f.querySelector('#sp-or').innerHTML = `Elegida: <b>${e(AJ.ajustes.origen.name)}</b>`;
+      f.querySelector('#sp-ol').innerHTML = '';
+      H.toast('Agencia de origen guardada ✅');
+    } catch (er) {
+      H.toast(er.message);
+    }
+  };
+  f.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const b = { contenido: f.contenido.value, declaracion: f.declaracion.value, claves: cd.checked ? { lmv: f.lmv.value.trim(), mjs: f.mjs.value.trim(), otro: f.otro.value.trim() } : null };
+    try {
+      AJ.ajustes = (await H.api('PUT', `/companies/${companyId}/shalom-pro/ajustes`, b)).ajustes;
+      H.toast('Guardado ✅');
+    } catch (er) {
+      H.toast(er.message, 6000);
+    }
+  };
 }

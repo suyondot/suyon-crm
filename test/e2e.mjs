@@ -112,6 +112,8 @@ const meta = http.createServer(async (req, res) => {
     if (p === 'shpro/instances/login') return body?.password === 'clave-buena' ? json(200, { success: true, message: 'Login successful' }) : json(401, { success: false, message: 'Credenciales incorrectas' });
     if (p === 'shpro/instances/status') return json(200, { isLoggedIn: true, sessionStatus: 'activa', username: 'tienda@correo.com' });
     if (p === 'shpro/instances/logout') return json(200, { success: true });
+    if (p === 'shpro/account/register-bulk') return json(200, { success: true, results: (body.shipments || []).map((x, i) => ({ index: i, success: true, recipientDoc: x.recipientDoc, data: { guia: 50000000 + i, codigo: 'BK' + i, ose_id: 900 + i, clave: body.securityCode } })) });
+    if (p === 'shpro/account/register') return json(200, { success: true, data: { guia: 51000000, codigo: 'UN1', ose_id: 990, precio: 8 } });
     return json(404, { error: 'no existe' });
   }
   if (p.startsWith('shalom/')) {
@@ -2858,6 +2860,34 @@ try {
       assert.equal((await call('POST', `/api/companies/${coId}/shalom-pro/desconectar`)).shalom.cuenta, null);
       sp = (await call('POST', `/api/companies/${coId}/shalom-pro/conectar`, { usuario: 'tienda@correo.com', clave: 'clave-buena' })).shalom;
       assert.equal(sp.cuenta.estado, 'activa');
+    }
+    // Crear guías en Shalom Pro: clave por día, en lote, y la 🔒 clave en Provincia
+    {
+      const coId = (await call('GET', '/api/me')).companies.find((x) => x.role === 'dueno').id;
+      let aj = await call('PUT', `/api/companies/${coId}/shalom-pro/ajustes`, { origen: '1', contenido: 'PAQUETE XS', claves: { lmv: '1010', mjs: '5050', otro: '2525' } });
+      assert.equal(aj.ajustes.origen.ter_id, 1, JSON.stringify(aj));
+      assert.match((await call('PUT', `/api/companies/${coId}/shalom-pro/ajustes`, { claves: { lmv: '1234', mjs: '5050', otro: '2525' } })).error || '', /seguidas/);
+      const fr = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Maria Quispe Mamani\nDNI: 43330001\nCel: 912 000 020' });
+      const oid = fr.resultados[0].id;
+      const gp = await call('GET', '/api/guias-pro');
+      const it = gp.lista.find((x) => x.order_id === oid);
+      assert.ok(it && it.agencia?.ter_id === 1 && !it.falta.length, JSON.stringify(it));
+      const dow = new Date(Date.now() - 5 * 3600e3).getUTCDay();
+      const esperada = dow === 0 ? '2525' : [1, 3, 5].includes(dow) ? '1010' : '5050';
+      assert.equal(gp.clave_hoy, esperada);
+      const cr = await call('POST', '/api/guias-pro/crear', { items: [{ order_id: oid, store_id: sid }] });
+      assert.equal(cr.resultados[0].ok, true, JSON.stringify(cr));
+      assert.equal(cr.resultados[0].clave, esperada);
+      const bulk = calls.filter((x) => x.path === 'shpro/account/register-bulk').pop();
+      assert.equal(bulk.body.securityCode, esperada);
+      assert.equal(bulk.body.shipments[0].destination, '1');
+      assert.equal(bulk.body.shipments[0].origin, '1');
+      const pd = (await call('GET', `/api/pedidos/${oid}`)).pedido;
+      assert.ok(pd.guia && ['enviado', 'en_camino'].includes(pd.status), JSON.stringify(pd));
+      assert.match(pd.notas || '', /Clave de recojo/);
+      const cob = (await call('GET', '/api/cobranzas')).lista.find((x) => x.id === oid);
+      assert.equal(cob?.clave_recojo, esperada);
+      assert.equal((await call('POST', '/api/guias-pro/crear', { items: [{ order_id: oid, store_id: sid }] })).resultados[0].ok, false, 'no se crea dos veces');
     }
     // Avisos de otra tienda (admin): sin run solo muestra
     assert.ok(Array.isArray((await call('POST', '/api/admin/avisos', { store: sid, keys: ['enviado'] })).avisos));

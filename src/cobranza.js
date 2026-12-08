@@ -110,7 +110,7 @@ export async function listaCobranzas(env, stores) {
   const st = EN_CAMINO.map(() => '?').join(', ');
   const { results } = await env.DB.prepare(
     `SELECT o.id, o.number, o.store_id, o.chat_id, o.nombre, o.celular, o.dni, o.sede, o.ciudad, o.status, o.status_at, o.enviado_at, o.created_at,
-            o.total, o.adelanto, o.guia, o.guia_codigo, o.guia_estado, o.courier,
+            o.total, o.adelanto, o.guia, o.guia_codigo, o.guia_estado, o.courier, o.clave, o.guia_at,
             c.name AS chat_name, c.wa_id, c.last_msg_at, c.last_preview, c.last_dir, c.unread, c.clave_at,
             (SELECT m.sender FROM messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_sender,
             (SELECT MIN(j.run_at) FROM order_jobs j WHERE j.order_id = o.id AND j.kind = 'cobro_dia' AND j.done_at IS NULL AND j.canceled_at IS NULL) AS recoge_at

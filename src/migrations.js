@@ -885,6 +885,16 @@ export const MIGRATIONS = [
       `ALTER TABLE companies ADD COLUMN shp_at INTEGER`,
     ],
   },
+  {
+    id: 50,
+    name: 'Crear guías en Shalom Pro: clave de recojo y ajustes',
+    sql: [
+      `ALTER TABLE orders ADD COLUMN clave TEXT`,
+      `ALTER TABLE orders ADD COLUMN guia_ose TEXT`,
+      `ALTER TABLE orders ADD COLUMN guia_creando INTEGER`,
+      `ALTER TABLE companies ADD COLUMN shp_cfg TEXT`,
+    ],
+  },
 ];
 
 let ready = null;

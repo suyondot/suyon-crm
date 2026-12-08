@@ -40,7 +40,7 @@ export const shpError = (r) => {
   return String(m || `Shalom API respondió ${r.status}`).slice(0, 240);
 };
 
-async function grupoDe(env, companyId) {
+export async function grupoDe(env, companyId) {
   const row = await env.DB.prepare("SELECT value FROM platform_settings WHERE key = 'grupo_guias'").first();
   let g = [];
   try {
