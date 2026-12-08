@@ -647,6 +647,11 @@ r.post('/admin/bot-ajustes', async (c) => {
     if (!f) fail(404, 'Ese flujo no es de esa tienda.');
     return c.json({ graph: JSON.parse(f.graph), resumen: await botResumen(c.env, id) });
   }
+  // Lista propia de archivos de la tienda ([[clave, descripción], …]; null = la de su plantilla)
+  if ('archivos_lista' in b) {
+    const lista = Array.isArray(b.archivos_lista) ? JSON.stringify(b.archivos_lista.filter((x) => Array.isArray(x) && x[0]).map(([k, d]) => [String(k).slice(0, 40), String(d || '').slice(0, 120)])) : null;
+    await db.prepare('UPDATE stores SET archivos = ? WHERE id = ?').bind(lista, id).run();
+  }
   await db.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(id).run();
   return c.json({ ok: true, resumen: await botResumen(c.env, id) });
 });
