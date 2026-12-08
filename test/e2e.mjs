@@ -2796,8 +2796,10 @@ try {
     const viejo = new Date(Date.now() - 6 * 86400e3).toISOString().slice(0, 10);
     cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, { ...gT, fecha: `${viejo}T10:00:00-05:00` });
     assert.ok(!cg.candidatos?.length, 'una guía enviada hace 6 días no ofrece pedidos agendados hoy');
-    cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, { ...gT, fecha: new Date().toISOString() });
-    assert.ok(cg.candidatos?.some((k) => k.order_id === fr.resultados[0].id), 'con la fecha de hoy sí la ofrece');
+    cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, { ...gT, fecha: new Date(Date.now() - 3600e3).toISOString() });
+    assert.ok(!cg.candidatos?.some((k) => k.order_id === fr.resultados[0].id), 'una guía enviada antes de agendar el pedido no lo ofrece');
+    cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, { ...gT, fecha: new Date(Date.now() + 60e3).toISOString() });
+    assert.ok(cg.candidatos?.some((k) => k.order_id === fr.resultados[0].id), 'con la hora de la guía después del pedido sí la ofrece');
     cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, gT);
     assert.equal(cg.ok, false, 'no se cruza sola por el lugar');
     assert.ok(cg.candidatos?.some((k) => k.order_id === fr.resultados[0].id), `ofrece a la clienta de Tambopata: ${JSON.stringify(cg)}`);

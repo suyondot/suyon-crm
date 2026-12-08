@@ -382,7 +382,9 @@ export function ventanaGuia(fecha) {
   if (!t) return null;
   const dia = new Date(t - 5 * 3600e3).toISOString().slice(0, 10);
   const fin = Date.parse(`${dia}T23:59:59.999-05:00`);
-  return { desde: fin + 1 - 2 * 86400e3, hasta: fin };
+  // con hora en la guía, el límite es esa hora exacta (no se pudo agendar después de enviarse)
+  const conHora = /T\d{2}:\d{2}/.test(fecha) && !/T00:00(:00)?/.test(fecha);
+  return { desde: fin + 1 - 2 * 86400e3, hasta: conHora ? t : fin };
 }
 
 export async function candidatosGuia(env, stores, { destino, nombre, fecha }) {
