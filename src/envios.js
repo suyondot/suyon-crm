@@ -359,7 +359,31 @@ Shalom: orden = NRO. ORDEN (8 a 10 dígitos); codigo = CÓDIGO (4 caracteres); d
 Olva: orden = el número tipo 02865940-26; codigo = ""; dni = ""; nombre = el nombre que aparece (si viene recortado con *****, ponlo sin los asteriscos); destino = la línea tipo «LA LIBERTAD, CASCAS»; fecha = fecha de emisión + hora en formato 24 h.
 Si un dato no se lee, pon "". No inventes nada.`;
 
-export async function readGuides(env, store, files) {
+async function anotarError(env, p, e) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM platform_settings WHERE key = 'errores'").first();
+    let list = [];
+    try {
+      list = JSON.parse(row?.value || '[]');
+    } catch {}
+    list.unshift({ at: Date.now(), m: 'IA', p, e: String(e).slice(0, 300) });
+    await env.DB.prepare("INSERT INTO platform_settings (key, value, updated_at) VALUES ('errores', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").bind(JSON.stringify(list.slice(0, 30)), Date.now()).run();
+  } catch {}
+}
+
+// Lee las guías; si la IA no devuelve nada usable para un grupo, vuelve a leerlas en grupos más chicos
+export async function readGuides(env, store, files, depth = 0) {
+  const r = await readGuidesOnce(env, store, files);
+  if (files.length < 2 || depth > 2) return r;
+  if (r.filter((g) => g.tipo !== 'otro' || g.orden || g.dni).length * 2 >= files.length) return r;
+  const mid = Math.ceil(files.length / 2);
+  const [a, b] = await Promise.all([readGuides(env, store, files.slice(0, mid), depth + 1), readGuides(env, store, files.slice(mid), depth + 1)]);
+  const out = [...a, ...b];
+  // nos quedamos con la mejor lectura de cada foto
+  return out.map((g, k) => (g.tipo === 'otro' && !g.orden && !g.dni && r[k] && (r[k].orden || r[k].dni) ? r[k] : g));
+}
+
+async function readGuidesOnce(env, store, files) {
   if (!(await iaAllowed(env, store.id)).ok) fail(400, 'Para leer fotos conecta tu IA en Configuración → Bot Suyon AI → IA Suyon. Mientras tanto, cruza con el código y el DNI.');
   const key = await anthropicKeyFor(env, store.id);
   if (!key) fail(400, 'Falta la clave de la IA para leer fotos. Mientras tanto, cruza con el código y el DNI.');
@@ -377,7 +401,7 @@ export async function readGuides(env, store, files) {
   const res = await fetch((env.ANTHROPIC_API || 'https://api.anthropic.com') + '/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model, max_tokens: 1500, messages: [{ role: 'user', content: [...imgs, { type: 'text', text: READ_PROMPT(imgs.length, rems) }] }] }),
+    body: JSON.stringify({ model, max_tokens: 4000, messages: [{ role: 'user', content: [...imgs, { type: 'text', text: READ_PROMPT(imgs.length, rems) }] }] }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) fail(502, `La IA no pudo leer las fotos: ${data?.error?.message || res.status}`);
@@ -396,6 +420,19 @@ export async function readGuides(env, store, files) {
   try {
     arr = a >= 0 && b > a ? JSON.parse(text.slice(a, b + 1)) : [];
   } catch {}
+  // respuesta cortada o con algo raro: se rescata cada objeto completo
+  if (!Array.isArray(arr) || !arr.length) {
+    arr = [];
+    for (const m of text.match(/\{[^{}]*\}/g) || []) {
+      try {
+        arr.push(JSON.parse(m));
+      } catch {}
+    }
+  }
+  if (!arr.length || arr.every((x) => x?.tipo === 'otro')) {
+    console.error('guias: lectura vacía', data.stop_reason, text.slice(0, 300));
+    await anotarError(env, '/envios/fotos', `${files.length} fotos · ${data.stop_reason} · ${outTok} tok · ${text.slice(0, 260)}`);
+  }
   return files.slice(0, 10).map((f, k) => {
     const x = (Array.isArray(arr) && (arr.find((y) => Number(y?.foto) === k + 1) || arr[k])) || {};
     const fecha = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(x.fecha || '') ? `${String(x.fecha).slice(0, 19)}-05:00` : '';
