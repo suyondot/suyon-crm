@@ -8,6 +8,7 @@ import { loadShalom, saveShalom, shalomGet, syncAgencies, findAgencies, agencySt
 import { loadSaldo, setSaldo } from './saldo.js';
 import { loadWallet, saveWallet, addRecarga, iaInfoOf, saveCompanyKey, removeCompanyKey } from './billetera.js';
 import { mailReady, sendCode } from './correo.js';
+import { shpInfo, saveShpKey, removeShpKey, conectar as shpConectar, revisar as shpRevisar, desconectar as shpDesconectar } from './shalompro.js';
 import { loadAgenda, saveAgenda, freeSlots, bookDemo, dayLabel, timeLabel, gcalLink, DEMO_STATUS } from './agenda.js';
 
 const r = new Hono();
@@ -87,6 +88,37 @@ r.get('/companies/:id/plan', async (c) => {
 r.get('/companies/:id/ia', async (c) => {
   const co = await companyFor(c, c.req.param('id'), 'config', { allowBlocked: true });
   return c.json({ ia: await iaInfoOf(c.env, co.id) });
+});
+
+// Shalom Pro (crear guías por Shalom API): clave sk_ y cuenta de Shalom Pro de la empresa (solo el dueño)
+r.get('/companies/:id/shalom-pro', async (c) => {
+  const co = await companyFor(c, c.req.param('id'), 'config');
+  return c.json({ shalom: await shpInfo(c.env, co.id) });
+});
+r.put('/companies/:id/shalom-pro/clave', async (c) => {
+  const co = await companyFor(c, c.req.param('id'), 'config');
+  const b = await c.req.json().catch(() => ({}));
+  await saveShpKey(c.env, co.id, b.key);
+  return c.json({ shalom: await shpInfo(c.env, co.id) });
+});
+r.delete('/companies/:id/shalom-pro/clave', async (c) => {
+  const co = await companyFor(c, c.req.param('id'), 'config');
+  await removeShpKey(c.env, co.id);
+  return c.json({ shalom: await shpInfo(c.env, co.id) });
+});
+r.post('/companies/:id/shalom-pro/conectar', async (c) => {
+  const co = await companyFor(c, c.req.param('id'), 'config');
+  const b = await c.req.json().catch(() => ({}));
+  return c.json({ shalom: await shpConectar(c.env, co.id, b.usuario, b.clave) });
+});
+r.post('/companies/:id/shalom-pro/revisar', async (c) => {
+  const co = await companyFor(c, c.req.param('id'), 'config');
+  return c.json({ shalom: await shpRevisar(c.env, co.id) });
+});
+r.post('/companies/:id/shalom-pro/desconectar', async (c) => {
+  const co = await companyFor(c, c.req.param('id'), 'config');
+  await shpDesconectar(c.env, co.id);
+  return c.json({ shalom: await shpInfo(c.env, co.id) });
 });
 
 r.put('/companies/:id/ia', async (c) => {

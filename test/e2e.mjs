@@ -103,6 +103,17 @@ const meta = http.createServer(async (req, res) => {
     ];
     return json(200, { success: true, data });
   }
+  if (p.startsWith('shpro/')) {
+    // «Shalom API» (shalom-api.lat) falso: instancias de Shalom Pro
+    if (req.headers['x-api-key'] !== 'sk_test_shalompro') return json(401, { error: 'API key inválida' });
+    if (p === 'shpro/validate') return json(200, { valid: true });
+    if (p === 'shpro/instances' && req.method === 'POST') return json(200, { status: 'created', instanceId: 'inst-1', name: body?.name });
+    if (p === 'shpro/instances' && req.method === 'DELETE') return json(200, { status: 'closed' });
+    if (p === 'shpro/instances/login') return body?.password === 'clave-buena' ? json(200, { success: true, message: 'Login successful' }) : json(401, { success: false, message: 'Credenciales incorrectas' });
+    if (p === 'shpro/instances/status') return json(200, { isLoggedIn: true, sessionStatus: 'activa', username: 'tienda@correo.com' });
+    if (p === 'shpro/instances/logout') return json(200, { success: true });
+    return json(404, { error: 'no existe' });
+  }
   if (p.startsWith('shalom/')) {
     // «Shalom API Peru» falso
     if (req.headers['x-api-key'] !== 'sh-test-key') return json(401, { error: 'API key inválida' });
@@ -250,7 +261,7 @@ const VARS = {
   GRAPH_API: `http://127.0.0.1:${META_PORT}`, ANTHROPIC_API: `http://127.0.0.1:${META_PORT}`, TEST_MODE: '1',
   WA_TOKEN: 'test-token', WA_VERIFY_TOKEN: 'verifica123', META_APP_SECRET: SECRET, SETUP_CODE: 'inicio-prueba', ANTHROPIC_API_KEY: 'ia-test-key', SHOPIFY_SECRET: 'shp-secret',
   OPENAI_API: `http://127.0.0.1:${META_PORT}`, OPENAI_API_KEY: 'oa-test-key', META_APP_ID: 'APP123', META_ES_CONFIG: 'CFG1',
-  SHALOM_API_BASE: `http://127.0.0.1:${META_PORT}/shalom`, SHALOM_API_KEY: 'sh-test-key', OLVA_URL: `http://127.0.0.1:${META_PORT}/olva/stores`,
+  SHALOM_API_BASE: `http://127.0.0.1:${META_PORT}/shalom`, SHALOM_PRO_BASE: `http://127.0.0.1:${META_PORT}/shpro`, SHALOM_API_KEY: 'sh-test-key', OLVA_URL: `http://127.0.0.1:${META_PORT}/olva/stores`,
   META_PIXEL_TOKEN: 'px-token', TIKTOK_EVENTS_TOKEN: 'tt-token', TIKTOK_API: `http://127.0.0.1:${META_PORT}/tiktok`,
 };
 const wd = spawn('npx', ['wrangler', 'dev', '--local', '--port', String(PORT), '--persist-to', persist, ...Object.entries(VARS).flatMap(([k, v]) => ['--var', `${k}:${v}`]), '--show-interactive-dev-session=false'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
@@ -2830,6 +2841,24 @@ try {
     // Grupo de guías (admin): se guarda y se lee
     assert.deepEqual((await call('PUT', '/api/admin/grupo-guias', { companies: [1, 2, 2] })).companies, [1, 2]);
     assert.deepEqual((await call('GET', '/api/admin/grupo-guias')).companies, [1, 2]);
+    // Shalom Pro: clave de Shalom API + cuenta de Shalom Pro (la contraseña no se guarda en Control Total)
+    {
+      const coId = (await call('GET', '/api/me')).companies.find((x) => x.role === 'dueno').id;
+      assert.equal((await call('GET', `/api/companies/${coId}/shalom-pro`)).shalom.clave, null);
+      assert.match((await call('PUT', `/api/companies/${coId}/shalom-pro/clave`, { key: 'sk_mala_123456789' })).error || '', /no funciona/);
+      let sp = (await call('PUT', `/api/companies/${coId}/shalom-pro/clave`, { key: 'sk_test_shalompro' })).shalom;
+      assert.equal(sp.clave.propia, true);
+      assert.match((await call('POST', `/api/companies/${coId}/shalom-pro/conectar`, { usuario: 'tienda@correo.com', clave: 'mala' })).error || '', /no aceptó/);
+      sp = (await call('POST', `/api/companies/${coId}/shalom-pro/conectar`, { usuario: 'tienda@correo.com', clave: 'clave-buena' })).shalom;
+      assert.equal(sp.cuenta.usuario, 'tienda@correo.com');
+      assert.equal(sp.cuenta.estado, 'activa');
+      const login = calls.filter((x) => x.path === 'shpro/instances/login').pop();
+      assert.equal(login.body.instanceId, 'inst-1');
+      assert.equal((await call('POST', `/api/companies/${coId}/shalom-pro/revisar`)).shalom.cuenta.estado, 'activa');
+      assert.equal((await call('POST', `/api/companies/${coId}/shalom-pro/desconectar`)).shalom.cuenta, null);
+      sp = (await call('POST', `/api/companies/${coId}/shalom-pro/conectar`, { usuario: 'tienda@correo.com', clave: 'clave-buena' })).shalom;
+      assert.equal(sp.cuenta.estado, 'activa');
+    }
     // Avisos de otra tienda (admin): sin run solo muestra
     assert.ok(Array.isArray((await call('POST', '/api/admin/avisos', { store: sid, keys: ['enviado'] })).avisos));
     // Fotos: la IA lee la guía y se cruza sola

@@ -15,6 +15,7 @@ import { initCarritos, renderCarritos, resetCarritos } from './carritos.js';
 import { initPagos, renderPagos, resetPagos } from './pagos.js';
 import { initPanel, renderMiPlan, renderPaywall, renderPanel } from './panel.js';
 import { initAlumnos, renderAlumnos } from './alumnos.js';
+import { initShalomPro, renderShalomPro } from './shalompro.js';
 import { initRespuestas, attachSlash, openPicker, openPlantilla, renderRapidasCfg, renderPlantillasCfg } from './respuestas.js';
 // Bolsita de compras (ícono genérico) para los chats que llegaron por un pedido de la web de Shopify
 const SHOP_ICON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M3 5h10l-.8 9H3.8L3 5zm2.5 0V4a2.5 2.5 0 0 1 5 0v1H9.3V4a1.3 1.3 0 0 0-2.6 0v1H5.5z"/></svg>';
@@ -2104,6 +2105,7 @@ function cfgTabs() {
   // Dueño de tienda: solo lo de su tienda (sin equipo, empresas ni plan); el número lo conecta con su propio Facebook
   else if (owner()) tabs.push(['general', 'General'], ['numero', 'Número de WhatsApp'], ['perfil', 'Perfil de WhatsApp'], ['pedidoscfg', store()?.canal === 'shopify' ? 'Shopify' : 'Pedidos'], ['etiquetas', 'Etiquetas'], ['rapidas', 'Respuestas rápidas'], ['plantillas', 'Plantillas de WhatsApp'], ['bot', 'Bot Suyon AI']);
   else if (canChats()) tabs.push(['rapidas', 'Respuestas rápidas']);
+  if (jefe()) tabs.push(['shalompro', 'Shalom Pro']);
   if (S.me.companies.some((c) => c.role === 'dueno')) tabs.push(['empresa', 'Empresas']);
   const co = currentCompany();
   const showPlan = co?.role === 'dueno' && co.plan && co.plan.state !== 'free';
@@ -2124,7 +2126,7 @@ function renderConfig() {
     <nav class="cfgnav" aria-label="Secciones">${tabs.map(([k, l]) => `<button data-cfg="${k}" aria-current="${S.cfgTab === k}">${l}</button>`).join('')}
       ${st && jefe() ? `<div class="cfgnote">Lo de General, Número, Perfil, Etiquetas, Bot y Equipo es de <b>${esc(st.name)}</b>${S.cfgTab === 'equipo' ? ` y su empresa` : ''}. Cambia de tienda arriba a la izquierda.</div>` : st && owner() ? `<div class="cfgnote">Todo lo de aquí es de <b>${esc(st.name)}</b>.</div>` : ''}</nav>
     <div id="cfgbody"></div></div></div>`;
-  ({ general: cfgGeneral, numero: cfgNumero, perfil: cfgPerfil, pedidoscfg: () => renderPedidosConfig($('#cfgbody')), etiquetas: cfgEtiquetas, rapidas: () => renderRapidasCfg($('#cfgbody')), plantillas: () => renderPlantillasCfg($('#cfgbody')), bot: () => renderBotTab($('#cfgbody')), equipo: cfgEquipo, empresa: cfgEmpresa, cuenta: cfgCuenta, alumnos: () => renderAlumnos($('#cfgbody')), miplan: () => renderMiPlan($('#cfgbody'), currentCompany().id) })[S.cfgTab]();
+  ({ general: cfgGeneral, numero: cfgNumero, perfil: cfgPerfil, pedidoscfg: () => renderPedidosConfig($('#cfgbody')), etiquetas: cfgEtiquetas, rapidas: () => renderRapidasCfg($('#cfgbody')), plantillas: () => renderPlantillasCfg($('#cfgbody')), bot: () => renderBotTab($('#cfgbody')), equipo: cfgEquipo, empresa: cfgEmpresa, cuenta: cfgCuenta, alumnos: () => renderAlumnos($('#cfgbody')), shalompro: () => renderShalomPro($('#cfgbody'), currentCompany().id), miplan: () => renderMiPlan($('#cfgbody'), currentCompany().id) })[S.cfgTab]();
 }
 
 function cfgGeneral() {
@@ -3245,6 +3247,7 @@ initCobranzas({ api, esc, toast, S, sinTildes, setCount: setCobCount, async open
 } });
 setInterval(async () => !document.hidden && S.me && setCobCount(await cobranzasCount()), 90e3);
 setTimeout(async () => S.me && setCobCount(await cobranzasCount()), 4000);
+initShalomPro({ api, esc, toast });
 initAlumnos({ api, esc, toast, norm: sinTildes, reloadMe: async () => {
   try {
     setMe(await api('GET', '/me'));

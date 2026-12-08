@@ -873,6 +873,18 @@ export const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS orders_espera_guia ON orders (status, created_at) WHERE modo = 'agencia' AND guia IS NULL`,
     ],
   },
+  {
+    id: 49,
+    name: 'Shalom Pro por Shalom API: clave y cuenta conectada por empresa',
+    sql: [
+      `ALTER TABLE companies ADD COLUMN shp_key_enc TEXT`,
+      `ALTER TABLE companies ADD COLUMN shp_key_hint TEXT`,
+      `ALTER TABLE companies ADD COLUMN shp_instance TEXT`,
+      `ALTER TABLE companies ADD COLUMN shp_user TEXT`,
+      `ALTER TABLE companies ADD COLUMN shp_status TEXT`,
+      `ALTER TABLE companies ADD COLUMN shp_at INTEGER`,
+    ],
+  },
 ];
 
 let ready = null;
