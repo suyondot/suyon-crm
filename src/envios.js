@@ -322,6 +322,17 @@ export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, co
       ).bind(store.id, `%${d}%`).all();
       if (hit.length === 1) { target = reg.find((x) => x.chat_id === hit[0].chat_id) || null; if (target) via = 'chat'; }
     }
+    // 1b) DNI con un solo número distinto (la foto se leyó mal o se escribió mal) y nadie más empata
+    if (!target && d && d.length >= 8 && !rems.includes(d)) {
+      const casi = reg.filter((x) => {
+        const xd = dig(x.dni);
+        if (xd.length !== d.length) return false;
+        let n = 0;
+        for (let i = 0; i < d.length && n < 2; i++) if (xd[i] !== d[i]) n++;
+        return n === 1;
+      });
+      if (casi.length === 1) { target = casi[0]; via = 'dni1'; }
+    }
     // 2) mismo nombre y apellido (2+ palabras iguales) y nadie más empata
     if (!target && nombre) {
       const w = new Set(nrm(nombre).split(' ').filter((p) => p.length > 2));
@@ -349,7 +360,11 @@ export async function linkGuide(env, store, target, { ord, code, qr, fecha, isOl
   await addEvent(env, target.id, 'edicion', `Guía ${isOlva ? 'Olva' : 'Shalom'} registrada: ${[ord && `orden ${ord}`, code && `código ${code}`].filter(Boolean).join(' · ')}`, userId);
   let otra = '';
   const mismo = nombre && nrm(nombre).split(' ').filter((p) => p.length > 2).filter((p) => nrm(target.nombre).split(' ').includes(p)).length >= 2;
-  if (via && !(via === 'mano' && mismo && (!d || dig(target.dni) === d))) {
+  if (via === 'dni1') {
+    otra = `La guía dice DNI ${d} y el pedido ${dig(target.dni)} (un número distinto)`;
+    await env.DB.prepare("UPDATE orders SET notas = TRIM(COALESCE(notas,'') || CASE WHEN COALESCE(notas,'') = '' THEN '' ELSE char(10) END || ?) WHERE id = ?").bind(otra, target.id).run();
+    await addEvent(env, target.id, 'edicion', `${otra}: la crucé por el DNI casi igual`, userId);
+  } else if (via && !(via === 'mano' && mismo && (!d || dig(target.dni) === d))) {
     const quien = [nombre && titulo(nombre), d && `DNI ${d}`].filter(Boolean).join(' · ');
     otra = `Guía a nombre de ${quien || 'otra persona'} (recoge ella)`;
     await env.DB.prepare("UPDATE orders SET notas = TRIM(COALESCE(notas,'') || CASE WHEN COALESCE(notas,'') = '' THEN '' ELSE char(10) END || ?) WHERE id = ?").bind(otra, target.id).run();

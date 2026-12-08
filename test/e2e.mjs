@@ -2802,6 +2802,13 @@ try {
     assert.equal(pT.guia, '20000011');
     assert.ok(['enviado', 'en_camino'].includes(pT.status), pT.status);
     assert.match(pT.notas || '', /Jessica Jimenez/i, 'anota a nombre de quién está la guía');
+    // DNI con un número distinto (foto mal leída): se cruza solo y queda anotado
+    fr = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Iquitos\nNombre: Lucia Casi Igual\nDNI: 41109610\nCel: 912 000 012' });
+    assert.equal(fr.resultados[0].ok, true, JSON.stringify(fr));
+    cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, { codigo: 'casi', dni: '41100610', orden: '20000012', nombre: 'OTRA PERSONA' });
+    assert.equal(cg.ok, true, cg.text);
+    assert.equal(cg.id, fr.resultados[0].id);
+    assert.match(cg.text, /un número distinto/);
     // Fotos: la IA lee la guía y se cruza sola
     const fd = new FormData();
     fd.append('fotos', new Blob([IMG], { type: 'image/jpeg' }), 'guia1.jpg');
