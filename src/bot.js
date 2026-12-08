@@ -284,6 +284,20 @@ export function esDistritoLima(x) {
   return DISTRITOS_LIMA.some((dname) => t.includes(` ${dname} `));
 }
 
+// Distrito de Lima que nombró la clienta (el más largo que coincida); «solo» = dijo «Lima» sin distrito
+const NOMBRE_DISTRITO = { sjl: 'San Juan de Lurigancho', sjm: 'San Juan de Miraflores', smp: 'San Martín de Porres', ves: 'Villa El Salvador', vmt: 'Villa María del Triunfo' };
+export function distritoLimaDe(x) {
+  const t = ` ${normL(x)} `;
+  if (t.trim().length < 3) return null;
+  if (esDistritoLima(x)) {
+    const d = DISTRITOS_LIMA.filter((n) => t.includes(` ${n} `)).sort((a, b) => b.length - a.length)[0];
+    const nombre = NOMBRE_DISTRITO[d] || d.replace(/(^|\s)\S/g, (c) => c.toUpperCase()).replace(/ (De|Del|La|El) /g, (m) => m.toLowerCase());
+    return { texto: NOMBRE_DISTRITO[d] || d, nombre, solo: false };
+  }
+  if (/ lima /.test(t) && !/ (fuera de|provincia|no soy de|no es|no vivo en|no estoy en) lima /.test(t) && !/ provincia /.test(t)) return { texto: 'Lima', nombre: 'Lima', solo: true };
+  return null;
+}
+
 // 📌 Listo para agendar (pedido de Jordan): sube arriba de la lista hasta que alguien abre el chat.
 //  · Lima: nombre completo (nombre y apellido) + dirección + colores, y es de Lima
 //  · Provincia: nombre completo + DNI + mandó la captura del pago después del formulario
@@ -1313,6 +1327,25 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   const zonaTxt = [vars.distrito, vars.destino, ...nuevos.slice(-3)].filter(Boolean).join(' ');
   if (zonaTxt && lugarLima(zonaTxt) === 'prov') {
     system += `\n\n## ZONA DE LA CLIENTA\nLo que dijo («${zonaTxt.slice(0, 80)}») es una PROVINCIA del departamento de Lima, fuera de Lima Metropolitana: ahí NO llega el motorizado. Trátala como provincia: envío GRATIS por agencia Shalom con adelanto, igual que a provincia. No digas «déjame confirmar» ni la pases a una asesora por esto.`;
+  }
+  // Distrito de Lima (caso real Sally, 8 dic): si lo dice al inicio («Son de Lima», «Santa Anita»), la IA solo
+  // pedía la talla y no decía cuándo llega; en una zona con cobertura a medias (Carabayllo) la pasaba a la asesora
+  // y la clienta se iba. Ahora: con cobertura → le dice ya el día y el horario; a medias → pregunta ella el punto.
+  else {
+    const txtLima = [...nuevos.slice(-3), vars.distrito].filter(Boolean).join(' ');
+    const dLima = distritoLimaDe(txtLima);
+    if (dLima) {
+      const z = zonasSin(settings.__sin).find((x) => ` ${normL(dLima.texto)} `.includes(` ${normL(x.name)} `) || normL(x.name) === normL(dLima.texto));
+      const horario = String(settings.entrega_horario || DEFAULT_SETTINGS.entrega_horario).replace(/\.+$/, '');
+      const dicho = results.some((m) => m.direction === 'out' && /(2|dos) (y|a) (8|ocho)|p\.? ?m\b/i.test(m.body || '') && /(hoy|mañana|lunes|martes|miércoles|jueves|viernes|sábado)/i.test(m.body || ''));
+      if (z?.parcial) {
+        system += `\n\n## DISTRITO CON COBERTURA A MEDIAS\nDijo ${dLima.texto}: ahí el motorizado llega solo a una parte (${z.nota}). Pregúntale TÚ, en 1 mensaje corto y amable, si su casa está dentro de esa parte (ej. «¿Tu casa queda antes o después del km 22? 😊»). Con su respuesta decides tú: dentro → contra entrega con motorizado (dile que llega ${entregaDia(now(), settings.timezone, settings)}, ${horario}); fuera → envío GRATIS por agencia Shalom como provincia. Si no sabe, pídele una referencia o su ubicación y decide con eso. NO la pases a la asesora ni digas «mi compañera confirma» por esto.`;
+      } else if (dLima.solo && !dicho) {
+        system += `\n\n## LA CLIENTA ES DE LIMA\nDijo que es de Lima pero no su distrito: en ESTA respuesta dile que en Lima el envío es GRATIS con nuestro motorizado, que llega ${entregaDia(now(), settings.timezone, settings)} ${horario} y que paga al recibir, y pregúntale su distrito (si falta la talla, pregúntala en el mismo mensaje, en una sola pregunta).`;
+      } else if (!z && !dicho) {
+        system += `\n\n## LA CLIENTA ES DE ${dLima.texto.toUpperCase()} (Lima, con cobertura)\nEn ESTA respuesta dile ya cuándo le llega, aunque todavía falten la talla o los colores: «A ${dLima.nombre} te lo llevamos ${entregaDia(now(), settings.timezone, settings)} con nuestro motorizado, ${horario} 🛵 Delivery GRATIS y pagas recién al recibir 💵». Luego sigue con lo que falte (una sola pregunta). Si solo dijo «Lima» sin distrito, pregúntale su distrito y dile que en Lima el envío es GRATIS y paga al recibir.`;
+      }
+    }
   }
   // Saldo al recoger ya calculado (caso real Salvia: «3 jumpers S/159 … resto S/123» en vez de S/129)
   const pc = cfgForChat(store, chat);
