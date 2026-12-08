@@ -498,6 +498,42 @@ r.post('/stores/:id/autos/:key/plantilla', async (c) => {
   return c.json({ auto: await submitTemplate(c.env, st, c.req.param('key')) });
 });
 
+// Admin: copiar y prender avisos automáticos en una tienda de otra empresa (p. ej. guía/agencia/recojo en Orión de Angelo).
+// Sin run solo muestra cómo están. Con run: copia el texto de «from» (si se da), prende y pide la plantilla a Meta si no hay.
+r.post('/admin/avisos', async (c) => {
+  const u = await requireUser(c);
+  if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');
+  const b = await c.req.json().catch(() => ({}));
+  const st = await c.env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(Number(b.store) || 0).first();
+  if (!st) fail(404, 'No existe esa tienda.');
+  const keys = (b.keys || []).map(String);
+  const from = b.from ? await loadAutos(c.env, Number(b.from)) : null;
+  const out = [];
+  for (const key of keys) {
+    let a = (await loadAutos(c.env, st.id)).find((x) => x.key === key);
+    if (!a) {
+      out.push({ key, error: 'no existe' });
+      continue;
+    }
+    if (b.run) {
+      const src = from?.find((x) => x.key === key);
+      const patch = { on: true };
+      if (src && src.text !== a.text) Object.assign(patch, { text: src.text, ...(a.tpl_name ? { tpl_name: null, tpl_status: null, tpl_vars: null, tpl_reason: null, tpl_prev: prevFrom(a) } : {}) });
+      a = await saveAuto(c.env, st.id, key, patch);
+      if (!a.tpl_name && st.status === 'activo' && st.waba_id) {
+        try {
+          a = await submitTemplate(c.env, st, key);
+        } catch (e) {
+          out.push({ key, on: a.on, error: String(e.message || e).slice(0, 200) });
+          continue;
+        }
+      }
+    }
+    out.push({ key, on: a.on, tpl: a.tpl_name, estado: a.tpl_status, anterior: a.tpl_prev?.name || null });
+  }
+  return c.json({ store: st.name, avisos: out });
+});
+
 r.post('/stores/:id/autos/sync', async (c) => {
   const st = await storeFor(c, c.req.param('id'), 'config');
   if (st.status !== 'activo' || !st.waba_id) return c.json({ autos: await loadAutos(c.env, st.id) });

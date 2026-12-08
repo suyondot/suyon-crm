@@ -889,7 +889,15 @@ function layoutChats() {
   w.classList.toggle('ficha-open', showFicha);
 }
 
+// 🟢 (8 dic, Jordan) Las clientas de provincia ya agendadas (por enviar guía, en camino, en agencia, falta abonar o piden
+// su clave) no salen en la lista normal de Chats: solo en Provincia, o buscándolas. Si vuelve por un anuncio nuevo, sí sale.
+const soloProvincia = (c) => {
+  const p = provDe(c);
+  if (!p || ['recogido', 'no_recogido'].includes(p)) return false;
+  return !(c.referral_at && c.prov_desde && c.referral_at > c.prov_desde);
+};
 const matchChat = (c) =>
+  (S.filter === 'provincia' || S.filter === 'shalom' || !!S.q || !soloProvincia(c)) &&
   (S.filter === 'todos' || (S.filter === 'unread' && c.unread > 0) || (S.filter === 'pending' && c.last_dir === 'in') || (S.filter === 'confirmar' && c.por_confirmar > 0) || (S.filter === 'shalom' && !!c.shalom) || (S.filter === 'provincia' && provDe(c) && (S.provf === 'todo' ? !['recogido', 'no_recogido'].includes(provDe(c)) : provDe(c) === S.provf))) &&
   S.tagf.every((t) => c.labels.includes(t)) &&
   (!S.q || matchQ(c));

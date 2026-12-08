@@ -2827,6 +2827,11 @@ try {
     cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, { codigo: 'flor', dni: '48880002', orden: '20000014', nombre: 'NADIE NADIE', destino: 'AREQUIPA / CERRO COLORADO / ASOC LAS FLORES - AV 54' });
     assert.equal(cg.ok, false);
     assert.deepEqual(cg.candidatos.map((k) => k.order_id), [f1.resultados[0].id], `solo la agencia exacta: ${JSON.stringify(cg.candidatos)} (otra ${f2.resultados[0].id})`);
+    // Grupo de guías (admin): se guarda y se lee
+    assert.deepEqual((await call('PUT', '/api/admin/grupo-guias', { companies: [1, 2, 2] })).companies, [1, 2]);
+    assert.deepEqual((await call('GET', '/api/admin/grupo-guias')).companies, [1, 2]);
+    // Avisos de otra tienda (admin): sin run solo muestra
+    assert.ok(Array.isArray((await call('POST', '/api/admin/avisos', { store: sid, keys: ['enviado'] })).avisos));
     // Fotos: la IA lee la guía y se cruza sola
     const fd = new FormData();
     fd.append('fotos', new Blob([IMG], { type: 'image/jpeg' }), 'guia1.jpg');

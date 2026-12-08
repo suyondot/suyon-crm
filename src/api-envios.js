@@ -22,23 +22,48 @@ const bump = (env, id) => env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE 
 
 // Las guías llegan en manada (de todas las tiendas juntas): si no es de esta tienda, se busca en las demás tiendas
 // de la misma empresa a las que tiene acceso quien sube la foto
-// Tiendas donde se busca a quién es una guía: la actual, las demás que ve la persona y, si es la administradora,
-// también las tiendas propias de la plataforma en otras empresas (plan sin cobro y con su IA: Orión de Angelo…).
-// Las de alumnos (ia_ajena) nunca.
+// Grupo de guías (8 dic, Jordan + Angelo): empresas que suben sus guías juntas. Las guías se cruzan con las tiendas de
+// todas las empresas del grupo (nunca tiendas de alumnos: ia_ajena), pero cada quien ve sus propias cobranzas.
+async function grupoDe(env, companyId) {
+  const row = await env.DB.prepare("SELECT value FROM platform_settings WHERE key = 'grupo_guias'").first();
+  let g = [];
+  try {
+    g = (JSON.parse(row?.value || '{}').companies || []).map(Number);
+  } catch {}
+  return g.includes(Number(companyId)) ? g : [];
+}
+
+// Tiendas donde se busca a quién es una guía: la actual, las demás que ve la persona y las del grupo de guías
 async function guiaStores(c, st) {
-  const { user, stores } = await loadAccess(c);
+  const { stores } = await loadAccess(c);
   const vis = stores.filter((x) => x.id !== st.id && !x.company_blocked);
   const out = [st, ...vis.filter((x) => x.company_id === st.company_id), ...vis.filter((x) => x.company_id !== st.company_id)];
-  if (user?.is_admin) {
+  const g = await grupoDe(c.env, st.company_id);
+  if (g.length) {
     const ids = out.map((x) => x.id);
     const { results } = await c.env.DB.prepare(
-      `SELECT s.* FROM stores s JOIN companies co ON co.id = s.company_id
-       WHERE co.plan_status = 'free' AND COALESCE(co.descartada, 0) = 0 AND COALESCE(s.ia_ajena, 0) = 0 AND s.id NOT IN (${ids.map(() => '?').join(',')})`
-    ).bind(...ids).all();
+      `SELECT * FROM stores WHERE company_id IN (${g.map(() => '?').join(',')}) AND COALESCE(ia_ajena, 0) = 0 AND id NOT IN (${ids.map(() => '?').join(',')})`
+    ).bind(...g, ...ids).all();
     out.push(...results.map((x) => ({ ...x, extra: true })));
   }
   return out;
 }
+
+r.get('/admin/grupo-guias', async (c) => {
+  const u = await requireUser(c);
+  if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');
+  const row = await c.env.DB.prepare("SELECT value FROM platform_settings WHERE key = 'grupo_guias'").first();
+  return c.json(JSON.parse(row?.value || '{"companies":[]}'));
+});
+r.put('/admin/grupo-guias', async (c) => {
+  const u = await requireUser(c);
+  if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');
+  const b = await c.req.json().catch(() => ({}));
+  const companies = [...new Set((b.companies || []).map(Number).filter((x) => x > 0))];
+  await c.env.DB.prepare("INSERT INTO platform_settings (key, value, updated_at) VALUES ('grupo_guias', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+    .bind(JSON.stringify({ companies }), now()).run();
+  return c.json({ companies });
+});
 
 async function crossAny(c, st, g, userId) {
   const res = await crossGuide(c.env, st, g, userId);
@@ -63,8 +88,18 @@ const sinStore = ({ store, ...x }) => x;
 
 // Cobranzas: todas las tiendas juntas (quien puede ver chats)
 r.get('/cobranzas', async (c) => {
-  const { stores } = await loadAccess(c);
-  const mias = stores.filter((s) => !s.company_blocked && ['dueno', 'asesora', 'tienda'].includes(s.role));
+  const { user, stores } = await loadAccess(c);
+  // Cada quien ve SUS cobranzas: el dueño no ve las tiendas que tiene a cargo otra persona («dueño de tienda»)
+  const ajenas = new Set();
+  const duenoDe = [...new Set(stores.filter((s) => s.role === 'dueno').map((s) => s.company_id))];
+  if (duenoDe.length) {
+    const { results } = await c.env.DB.prepare(
+      `SELECT DISTINCT ms.store_id FROM member_stores ms JOIN memberships m ON m.user_id = ms.user_id
+       WHERE m.role = 'tienda' AND ms.user_id != ? AND m.company_id IN (${duenoDe.map(() => '?').join(',')})`
+    ).bind(user.id, ...duenoDe).all();
+    for (const x of results) ajenas.add(x.store_id);
+  }
+  const mias = stores.filter((s) => !s.company_blocked && ['dueno', 'asesora', 'tienda'].includes(s.role) && !(s.role === 'dueno' && ajenas.has(s.id)));
   const lista = await listaCobranzas(c.env, mias);
   return c.json({ lista, tiendas: mias.map((s) => ({ id: s.id, name: s.name, color: s.color })), t: Date.now() });
 });
