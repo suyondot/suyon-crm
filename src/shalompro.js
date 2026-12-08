@@ -117,9 +117,17 @@ export async function conectar(env, companyId, usuario, clave) {
   if (!k) fail(409, 'Primero pon tu clave de Shalom API.');
   let inst = co.shp_instance && k.propia ? co.shp_instance : null;
   if (!inst) {
+    // Si ya hay una instancia en su cuenta de Shalom API (creada en su panel), se usa esa: el plan Pro trae solo 1
+    const l = await shpCall(env, k.key, 'GET', '/instances');
+    const ya = (l.data?.instances || []).find((x) => String(x.username || '').toLowerCase() === u.toLowerCase()) || (l.data?.instances || [])[0];
+    if (ya?.id) inst = ya.id;
+  }
+  if (!inst) {
     const r = await shpCall(env, k.key, 'POST', '/instances', { name: `Control Total · ${co.name}`.slice(0, 60) });
     if (!r.ok || !r.data?.instanceId) fail(r.status === 403 ? 403 : 502, shpError(r));
     inst = r.data.instanceId;
+  }
+  if (inst !== co.shp_instance) {
     // si la clave es de otra empresa del grupo, la cuenta igual queda guardada en esta empresa (usa esa clave)
     if (!k.propia) await env.DB.prepare('UPDATE companies SET shp_key_enc = (SELECT shp_key_enc FROM companies WHERE id = ?), shp_key_hint = (SELECT shp_key_hint FROM companies WHERE id = ?) WHERE id = ?').bind(k.de, k.de, companyId).run();
     await env.DB.prepare('UPDATE companies SET shp_instance = ? WHERE id = ?').bind(inst, companyId).run();
