@@ -161,7 +161,7 @@ function panelSubida() {
   const sin = [...new Set(ok.filter((x) => !x.aviso).map((x) => x.tienda))];
   return `<div class="cobup">
     <div class="cobuph"><b>📸 ${ok.length} de ${u.total} guías registradas</b><button class="iconbtn sm" data-cobupx>Cerrar</button></div>
-    ${ok.length ? `<p>${ok.length - ok.filter((x) => !x.aviso).length ? '📲 A cada clienta le llega sola «Tu pedido fue enviado» desde el WhatsApp de su tienda (una por minuto, de 8 a. m. a 10 p. m.). Ya están en 🚚 En camino.' : 'Ya están en 🚚 En camino.'}${sin.length ? ` <b>⚠️ En ${e(sin.join(', '))} el aviso «Guía enviada» está apagado:</b> a esas clientas no les llegó mensaje (se prende en Configuración → Pedidos).` : ''}</p>` : ''}
+    ${ok.length ? `<p>${ok.length - ok.filter((x) => !x.aviso).length ? '📲 A cada clienta le llega sola «Tu pedido fue enviado» desde el WhatsApp de su tienda (una cada 2 minutos por número, de 8 a. m. a 10 p. m., para que WhatsApp no lo tome como spam). Ya están en 🚚 En camino.' : 'Ya están en 🚚 En camino.'}${sin.length ? ` <b>⚠️ En ${e(sin.join(', '))} el aviso «Guía enviada» está apagado:</b> a esas clientas no les llegó mensaje (se prende en Configuración → Pedidos).` : ''}</p>` : ''}
     ${mal.length ? `<p><b>Revisa estas ${mal.length} (crúzalas a mano en Envíos → Registro):</b></p><ul>${mal.map((x) => `<li>${e(x.text)}</li>`).join('')}</ul>` : ''}
     ${ok.length ? `<details><summary>Ver las que se registraron</summary><ul>${ok.map((x) => `<li>${e(x.text)}</li>`).join('')}</ul></details>` : ''}
   </div>`;

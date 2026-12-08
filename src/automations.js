@@ -20,9 +20,9 @@ export const AUTOS = [
     text: '¡Listo, {nombre}! ✅ Tu pedido #{pedido} quedó agendado. {cuando}' },
   { key: 'en_ruta', title: 'En ruta', when: 'El pedido pasa a En ruta (sale con el motorizado).', cat: 'UTILITY',
     text: '{nombre}, tu pedido #{pedido} ya está en camino 🛵 Llega hoy {horario}. Ten listo {total} para pagar al recibir 💕' },
-  { key: 'enviado', title: 'Guía enviada (agencia)', when: 'Se registra la guía en Envíos (el pedido pasa a Enviado). Sale desde el número de la tienda, uno por minuto.', cat: 'UTILITY',
+  { key: 'enviado', title: 'Guía enviada (agencia)', when: 'Se registra la guía en Envíos (el pedido pasa a Enviado). Sale desde el número de la tienda, uno cada 2 minutos (de 8 a.m. a 10 p.m.).', cat: 'UTILITY',
     text: 'Hola {nombre} 👋 ¡Tu pedido #{pedido} fue enviado con éxito por {courier}! 🚚✨\n\n📍 Destino: {sede}\n\nTe avisaremos apenas llegue a la agencia 📦, con el saldo que te falta abonar y el día en que ya puedes recogerlo.\n\n👉 Respóndeme *OK* para avisarte por aquí apenas llegue. ¡Gracias por tu compra! 💕' },
-  { key: 'en_agencia', title: 'Llegó a la agencia', when: 'El rastreo de Shalom dice que llegó a la agencia de destino. Sale desde el número de la tienda, uno por minuto.', cat: 'UTILITY',
+  { key: 'en_agencia', title: 'Llegó a la agencia', when: 'El rastreo de Shalom dice que llegó a la agencia de destino. Sale desde el número de la tienda, uno cada 2 minutos (de 8 a.m. a 10 p.m.).', cat: 'UTILITY',
     text: 'Hola {nombre}, {saludo} 👋\n\n{courier} nos notifica que tu pedido #{pedido} ya se encuentra en la agencia *{sede}*, listo para recoger 📦✅\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
   { key: 'recordatorio_recojo', title: 'Recordatorio para recoger', when: 'Al día 1, 3 y 5 de llegar a la agencia (10 a.m.), si todavía no mandó su captura ni pidió la clave.', cat: 'UTILITY',
     text: 'Hola {nombre}, {saludo} 👋\n\nTe recordamos que tu pedido #{pedido} te espera en la agencia *{sede}* 📦\n\nLleva tu DNI 🪪 y {pago}' },
@@ -245,14 +245,16 @@ export async function onOrderStatus(env, store, order, prev) {
   }
 }
 
-// Guías y «llegó a la agencia»: no salen todas de golpe (pueden ser 70 al día); van en fila, una por minuto por número
+// Guías y «llegó a la agencia»: no salen todas de golpe (pueden ser 70 al día); van en fila, una cada 2 minutos por número
+// (pedido de Jordan: si sube 50 guías, que salgan pausadas para que WhatsApp no lo tome como spam)
+export const PAUSA_AVISOS = 2 * 60e3;
 const EN_FILA = ['enviado', 'en_agencia'];
 async function queueAuto(env, store, order, key) {
   const a = (await loadAutos(env, store.id)).find((x) => x.key === key);
   if (!a?.on) return;
   const t = now();
-  const last = await env.DB.prepare("SELECT MAX(run_at) AS m FROM order_jobs WHERE store_id = ? AND kind LIKE 'auto:%' AND canceled_at IS NULL AND run_at > ?").bind(store.id, t - 60e3).first();
-  const at = Math.max(t, (last?.m || 0) + 60e3);
+  const last = await env.DB.prepare("SELECT MAX(run_at) AS m FROM order_jobs WHERE store_id = ? AND kind LIKE 'auto:%' AND canceled_at IS NULL AND run_at > ?").bind(store.id, t - PAUSA_AVISOS).first();
+  const at = Math.max(t, (last?.m || 0) + PAUSA_AVISOS);
   await env.DB.prepare('INSERT INTO order_jobs (store_id, order_id, kind, run_at, created_at) VALUES (?, ?, ?, ?, ?)').bind(store.id, order.id, `auto:${key}`, at, t).run();
 }
 
@@ -421,8 +423,19 @@ export async function runOrderJobs(env) {
         const tz = store.timezone || 'America/Lima';
         const hr = localParts(now(), tz).h;
         if ((hr < 8 || hr >= 22) && !env.TEST_MODE) {
-          await env.DB.prepare('UPDATE order_jobs SET done_at = NULL, run_at = ? WHERE id = ?').bind(aLaHora(now(), tz, hr >= 22 ? 1 : 0, 8) + (j.id % 60) * 60e3, j.id).run();
+          // A las 8 a.m., en fila detrás de las que ya esperan (cada 2 min)
+          const ocho = aLaHora(now(), tz, hr >= 22 ? 1 : 0, 8);
+          const fila = await env.DB.prepare("SELECT MAX(run_at) AS m FROM order_jobs WHERE store_id = ? AND kind LIKE 'auto:%' AND done_at IS NULL AND canceled_at IS NULL AND run_at >= ?").bind(store.id, ocho).first();
+          await env.DB.prepare('UPDATE order_jobs SET done_at = NULL, run_at = ? WHERE id = ?').bind(fila?.m ? fila.m + PAUSA_AVISOS : ocho, j.id).run();
           continue;
+        }
+        // Si en esta misma tienda salió otro aviso hace menos de 2 min (p. ej. se juntaron), este espera su turno
+        if (!env.TEST_MODE) {
+          const reciente = await env.DB.prepare("SELECT MAX(done_at) AS m FROM order_jobs WHERE store_id = ? AND kind LIKE 'auto:%' AND id != ? AND done_at > ?").bind(store.id, j.id, now() - PAUSA_AVISOS + 5e3).first();
+          if (reciente?.m) {
+            await env.DB.prepare('UPDATE order_jobs SET done_at = NULL, run_at = ? WHERE id = ?').bind(reciente.m + PAUSA_AVISOS, j.id).run();
+            continue;
+          }
         }
         const o = await getOrder(env, j.order_id);
         const ok = key === 'enviado' ? ['enviado', 'en_camino'] : key === 'en_agencia' ? ['en_agencia'] : [];

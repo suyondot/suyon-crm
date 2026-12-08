@@ -95,7 +95,7 @@ export async function respuestaVentana(env, store, chat, { type, body }) {
   return true;
 }
 
-// Cron (cada 10 min): clientas de provincia esperando su guía con la ventana por cerrarse
+// Cron (cada 2 min, uno por número para no parecer spam): clientas de provincia esperando su guía con la ventana por cerrarse
 export async function pedirVentanas(env) {
   const t = now();
   const { results } = await env.DB.prepare(
@@ -108,11 +108,12 @@ export async function pedirVentanas(env) {
   ).bind(t - 12 * 864e5, t - 24 * H, t - 12 * H, t - 72 * H).all();
   const stores = new Map();
   const autos = new Map();
+  const yaSalio = new Set(); // un mensaje por número en cada vuelta
   let n = 0;
   for (const r of results) {
     if (!stores.has(r.store_id)) stores.set(r.store_id, await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(r.store_id).first());
     const store = stores.get(r.store_id);
-    if (!store || store.status !== 'activo') continue;
+    if (!store || store.status !== 'activo' || yaSalio.has(store.id)) continue;
     // Solo donde la guía le llega sola (aviso «Guía enviada» prendido)
     if (!autos.has(store.id)) {
       const { loadAutos } = await import('./automations.js');
@@ -142,6 +143,7 @@ export async function pedirVentanas(env) {
         env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id),
       ]);
       n++;
+      yaSalio.add(store.id);
     } catch (e) {
       console.error('pide ventana', e);
     }

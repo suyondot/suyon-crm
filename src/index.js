@@ -186,11 +186,10 @@ export default {
       await runJobs(env);
       await runOrderJobs(env);
       // Rastreo de guías: cada 10 minutos (cada minuto leía la tabla de pedidos entera)
-      if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() % 10 === 0) {
-        await trackDue(env).catch((e) => console.error('rastreo', e));
-        // Provincia esperando su guía con la ventana por cerrarse: «escríbeme algo para mandarte tu guía»
-        await pedirVentanas(env).catch((e) => console.error('ventanas', e));
-      }
+      const min = new Date(event.scheduledTime || Date.now()).getUTCMinutes();
+      if (min % 10 === 0) await trackDue(env).catch((e) => console.error('rastreo', e));
+      // Provincia esperando su guía con la ventana por cerrarse: «escríbeme algo para mandarte tu guía» (uno por número cada 2 min)
+      if (min % 2 === 0) await pedirVentanas(env).catch((e) => console.error('ventanas', e));
       return;
     }
     const t = now();
