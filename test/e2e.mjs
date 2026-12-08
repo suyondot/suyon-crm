@@ -2789,6 +2789,19 @@ try {
     assert.match(cg.text, /revisa que sea ella/, 'avisa que la guía está a nombre de otra persona');
     assert.match((await call('GET', `/api/pedidos/${fr.resultados[0].id}`)).pedido.notas || '', /DNI 45454545/, 'la nota del pedido guarda el DNI de la guía');
     assert.equal((await call('POST', `/api/stores/${sid}/envios/cruzar`, { codigo: 'xxxx', dni: '45454546', orden: '20000010', nombre: 'PEDRO NADIE' })).ok, false, 'sin DNI ni nombre parecido no cruza');
+    // Otro nombre y otro DNI, mismo lugar: no se cruza sola, se ofrece «¿Es esta?» y se asigna con un toque
+    fr = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Tambopata\nNombre: Rosa Molina Aragon\nDNI: 40109610\nCel: 912 000 010' });
+    assert.equal(fr.resultados[0].ok, true, JSON.stringify(fr));
+    const gT = { codigo: 'tamb', dni: '47474747', orden: '20000011', nombre: 'JESSICA JIMENEZ ZUÑIGA', destino: 'MADRE DE DIOS / TAMBOPATA / PUERTO MALDONADO' };
+    cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, gT);
+    assert.equal(cg.ok, false, 'no se cruza sola por el lugar');
+    assert.ok(cg.candidatos?.some((k) => k.order_id === fr.resultados[0].id), `ofrece a la clienta de Tambopata: ${JSON.stringify(cg)}`);
+    const as = await call('POST', `/api/stores/${sid}/envios/asignar`, { order_id: fr.resultados[0].id, store_id: sid, guia: gT });
+    assert.equal(as.ok, true, as.text);
+    const pT = (await call('GET', `/api/pedidos/${fr.resultados[0].id}`)).pedido;
+    assert.equal(pT.guia, '20000011');
+    assert.ok(['enviado', 'en_camino'].includes(pT.status), pT.status);
+    assert.match(pT.notas || '', /Jessica Jimenez/i, 'anota a nombre de quién está la guía');
     // Fotos: la IA lee la guía y se cruza sola
     const fd = new FormData();
     fd.append('fotos', new Blob([IMG], { type: 'image/jpeg' }), 'guia1.jpg');

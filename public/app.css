@@ -1636,6 +1636,9 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .cobup{border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:10px 14px;margin:0 0 12px;font-size:13px;display:block}
 .cobup ul{margin:4px 0 6px 18px;padding:0}
 .cobup li{margin:2px 0}
+.cobcand{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
+.cobcand small{flex-basis:100%;color:var(--muted)}
+.cobcand .iconbtn{text-align:left;white-space:normal;height:auto;padding:6px 10px}
 .cobup p{margin:6px 0}
 .cobuph{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .cobtiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}

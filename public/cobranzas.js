@@ -162,9 +162,36 @@ function panelSubida() {
   return `<div class="cobup">
     <div class="cobuph"><b>📸 ${ok.length} de ${u.total} guías registradas</b><button class="iconbtn sm" data-cobupx>Cerrar</button></div>
     ${ok.length ? `<p>${ok.length - ok.filter((x) => !x.aviso).length ? '📲 A cada clienta le llega sola «Tu pedido fue enviado» desde el WhatsApp de su tienda (una cada 2 minutos por número, de 8 a. m. a 10 p. m., para que WhatsApp no lo tome como spam). Ya están en 🚚 En camino.' : 'Ya están en 🚚 En camino.'}${sin.length ? ` <b>⚠️ En ${e(sin.join(', '))} el aviso «Guía enviada» está apagado:</b> a esas clientas no les llegó mensaje (se prende en Configuración → Pedidos).` : ''}</p>` : ''}
-    ${mal.length ? `<p><b>Revisa estas ${mal.length} (crúzalas a mano en Envíos → Registro):</b></p><ul>${mal.map((x) => `<li>${e(x.text)}</li>`).join('')}</ul>` : ''}
+    ${mal.length ? `<p><b>Revisa estas ${mal.length}:</b> si abajo sale «¿Es esta?», toca la clienta correcta y queda registrada (la guía está a nombre de otra persona). Las demás, crúzalas a mano en Envíos → Registro.</p><ul>${mal.map((x) => `<li>${e(x.text)}${candHtml(x)}</li>`).join('')}</ul>` : ''}
     ${ok.length ? `<details><summary>Ver las que se registraron</summary><ul>${ok.map((x) => `<li>${e(x.text)}</li>`).join('')}</ul></details>` : ''}
   </div>`;
+}
+
+// Pedidos sin guía del mismo lugar, para elegir con un toque
+function candHtml(x) {
+  if (!x.candidatos?.length) return '';
+  const i = CB.up.res.indexOf(x);
+  const g = x.guia || {};
+  const de = [g.nombre && `a nombre de ${g.nombre}`, g.dni && `DNI ${g.dni}`, g.destino && `destino ${g.destino}`].filter(Boolean).join(' · ');
+  return `<div class="cobcand">${de ? `<small>La guía dice: ${e(de)}</small>` : ''}${x.candidatos
+    .map((k, j) => `<button class="iconbtn sm" data-cobasig="${i}:${j}">✅ Es ${e(k.nombre || 'ella')} · ${e(k.sede)} · #${k.number}${k.prod ? ` · ${e(k.prod)}` : ''}${k.tienda ? ` · ${e(k.tienda)}` : ''}</button>`)
+    .join('')}</div>`;
+}
+async function asignar(content, i, j) {
+  const x = CB.up.res[i];
+  const k = x?.candidatos?.[j];
+  if (!k) return;
+  if (!confirm(`¿La guía${x.guia?.nombre ? ` de ${x.guia.nombre}` : ''} es de ${k.nombre} (pedido #${k.number})?\n\nSe registra, pasa a 🚚 En camino y le sale el aviso «Tu pedido fue enviado».`)) return;
+  try {
+    const r = await H.api('POST', `/stores/${k.store_id}/envios/asignar`, { order_id: k.order_id, store_id: k.store_id, guia: x.guia, foto_key: x.foto_key });
+    CB.up.res[i] = { ...r, ok: true };
+    H.toast(`✅ Guía registrada en el pedido #${k.number}`);
+    CB.data = await H.api('GET', '/cobranzas').catch(() => CB.data);
+    CB.sig = firma(CB.data);
+  } catch (er) {
+    H.toast(er.message);
+  }
+  draw(content);
 }
 
 // Una fila por clienta (si tiene dos pedidos, el más reciente)
@@ -254,6 +281,11 @@ function draw(content) {
   };
   content.onclick = (ev) => {
     if (ev.target.closest('[data-cobupx]')) return ((CB.up = null), draw(content));
+    const as = ev.target.closest('[data-cobasig]');
+    if (as) {
+      const [i, j] = as.dataset.cobasig.split(':').map(Number);
+      return asignar(content, i, j);
+    }
     const f = ev.target.closest('[data-cobf]');
     if (f) {
       CB.f = f.dataset.cobf;

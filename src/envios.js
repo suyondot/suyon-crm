@@ -336,19 +336,58 @@ export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, co
     if (g) return { ok: false, text: `El DNI ${d} ya tiene guía ${g.guia_codigo || g.guia} (pedido #${g.number}).` };
     return { ok: false, nf: true, text: isOlva ? `Olva ${ord} (${nombre || '?'} · ${destino || '?'}): no encontré a quién corresponde. Crúzala a mano con el DNI.` : `Guía ${code || ord}${d ? ` · DNI ${d}` : ''}: no hay ningún pedido en Registro con ese DNI.` };
   }
+  return linkGuide(env, store, target, { ord, code, qr, fecha, isOlva, nombre, d, via }, userId);
+}
+
+const VIA_TXT = { chat: 'el DNI que ella mandó en su chat', nombre: 'el nombre', mano: 'lo que eligió el equipo (misma ciudad)' };
+
+// Pone la guía en el pedido y lo pasa a Por cobrar
+export async function linkGuide(env, store, target, { ord, code, qr, fecha, isOlva, nombre, d, via }, userId) {
   const t = Date.parse(fecha || '') || now();
   await env.DB.prepare('UPDATE orders SET guia = ?, guia_codigo = ?, guia_qr = COALESCE(?, guia_qr), courier = ?, enviado_at = ?, updated_at = ? WHERE id = ?')
     .bind(ord || null, code || null, qr ? clip(String(qr), 200) : null, isOlva ? 'olva' : 'shalom', t, now(), target.id).run();
   await addEvent(env, target.id, 'edicion', `Guía ${isOlva ? 'Olva' : 'Shalom'} registrada: ${[ord && `orden ${ord}`, code && `código ${code}`].filter(Boolean).join(' · ')}`, userId);
   let otra = '';
-  if (via) {
+  const mismo = nombre && nrm(nombre).split(' ').filter((p) => p.length > 2).filter((p) => nrm(target.nombre).split(' ').includes(p)).length >= 2;
+  if (via && !(via === 'mano' && mismo && (!d || dig(target.dni) === d))) {
     const quien = [nombre && titulo(nombre), d && `DNI ${d}`].filter(Boolean).join(' · ');
     otra = `Guía a nombre de ${quien || 'otra persona'} (recoge ella)`;
     await env.DB.prepare("UPDATE orders SET notas = TRIM(COALESCE(notas,'') || CASE WHEN COALESCE(notas,'') = '' THEN '' ELSE char(10) END || ?) WHERE id = ?").bind(otra, target.id).run();
-    await addEvent(env, target.id, 'edicion', `${otra}: la crucé por ${via === 'chat' ? 'el DNI que ella mandó en su chat' : 'el nombre'}`, userId);
+    await addEvent(env, target.id, 'edicion', `${otra}: la crucé por ${VIA_TXT[via] || via}`, userId);
   }
   const cur = await setOrderStatus(env, store, await getOrder(env, target.id), 'enviado', userId, 'se registró la guía');
-  return { ok: true, id: cur.id, track: !!(cur.guia && cur.guia_codigo && !isOlva), text: `Guía ${code || ord} cruzada con ${cur.nombre} → Por cobrar (pedido #${cur.number})${via ? ` · ⚠️ ${otra}: revisa que sea ella` : ''}`, via };
+  return { ok: true, id: cur.id, track: !!(cur.guia && cur.guia_codigo && !isOlva), text: `Guía ${code || ord} cruzada con ${cur.nombre} → Por cobrar (pedido #${cur.number})${otra && via !== 'mano' ? ` · ⚠️ ${otra}: revisa que sea ella` : otra ? ` · ${otra}` : ''}`, via };
+}
+
+// Pedidos sin guía del mismo lugar que dice la guía (para elegir con un toque cuando el nombre y el DNI no coinciden)
+const DEST_STOP = new Set(['shalom', 'olva', 'agencia', 'sede', 'calle', 'jiron', 'avenida', 'pasaje', 'mz', 'lote', 'peru', 'nro', 'numero', 'frente', 'cerca', 'altura', 'cuadra', 'centro', 'santa', 'santo', 'nueva', 'nuevo', 'norte', 'sur', 'este', 'oeste', 'alto', 'baja', 'bajo', 'puerto', 'terminal', 'plaza', 'mercado', 'principal']);
+export async function candidatosGuia(env, stores, { destino, nombre }) {
+  const toks = [...new Set(nrm(destino).split(' ').filter((p) => p.length >= 4 && !DEST_STOP.has(p)))];
+  if (!toks.length || !stores.length) return [];
+  const ids = stores.map((s) => s.id);
+  const { results } = await env.DB.prepare(
+    `SELECT id, store_id, number, nombre, dni, sede, ciudad, items, total, created_at FROM orders
+     WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia' AND status IN ('por_pagar','validado') AND guia IS NULL
+     ORDER BY id DESC LIMIT 3000`
+  ).bind(...ids).all();
+  const nw = new Set(nrm(nombre).split(' ').filter((p) => p.length > 2));
+  const sc = results.map((x) => {
+    const lugar = ` ${nrm(`${x.sede || ''} ${x.ciudad || ''}`)} `;
+    let s = toks.filter((t) => lugar.includes(` ${t} `) || lugar.includes(t)).length * 2;
+    if (s && nrm(x.nombre).split(' ').some((p) => nw.has(p))) s += 1;
+    return [s, x];
+  }).filter((a) => a[0] > 0).sort((a, b) => b[0] - a[0]);
+  if (!sc.length) return [];
+  const top = sc[0][0];
+  const name = Object.fromEntries(stores.map((s) => [s.id, s.name]));
+  return sc.filter((a) => a[0] >= top - 1).slice(0, 6).map(([, x]) => {
+    let it = [];
+    try {
+      it = JSON.parse(x.items || '[]');
+    } catch {}
+    const prod = it.map((i) => `${i.cantidad || 1} ${i.producto || ''}`.trim()).join(' + ');
+    return { order_id: x.id, store_id: x.store_id, number: x.number, nombre: x.nombre, sede: x.sede || x.ciudad || '', tienda: name[x.store_id] || '', prod: clip(prod, 60), total: x.total };
+  });
 }
 
 /* ---------------- Leer fotos de guías con la IA ---------------- */

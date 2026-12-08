@@ -8,7 +8,7 @@ import { setOrderStatus, loadAutos } from './automations.js';
 import { trackOrder } from './rastreo.js';
 import { listaCobranzas } from './cobranza.js';
 import { guardarFotoGuia } from './guias.js';
-import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
+import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, linkGuide, candidatosGuia, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
 
 const r = new Hono();
 const body = async (c) => {
@@ -37,7 +37,9 @@ async function crossAny(c, st, g, userId) {
     const r3 = await crossGuide(c.env, o, g, userId, true);
     if (r3.ok) return { ...r3, store: o, text: o.id === st.id ? r3.text : `${r3.text} · tienda ${o.name}`, otra: o.id === st.id ? undefined : o.name };
   }
-  return { ...res, store: st, text: `${res.text} Busqué en todas tus tiendas.` };
+  // Tercera: pedidos sin guía del mismo lugar → se eligen con un toque (no se cruza solo: podría ser otra clienta)
+  const candidatos = res.nf && !g.order_id ? await candidatosGuia(c.env, [st, ...otras], g).catch(() => []) : [];
+  return { ...res, store: st, candidatos, text: `${res.text} Busqué en todas tus tiendas.${candidatos.length ? ' ¿Es alguna de estas?' : ''}` };
 }
 const sinStore = ({ store, ...x }) => x;
 
@@ -90,6 +92,39 @@ r.post('/stores/:id/envios/cruzar', async (c) => {
   return c.json(sinStore(res));
 });
 
+// «Es esta»: el equipo elige el pedido de una guía que no cruzó sola (otro nombre y otro DNI)
+r.post('/stores/:id/envios/asignar', async (c) => {
+  const b = await body(c);
+  const st = await storeFor(c, b.store_id || c.req.param('id'), 'any');
+  const u = await requireUser(c);
+  const o = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ? AND store_id = ? AND modo = 'agencia'").bind(Number(b.order_id) || 0, st.id).first();
+  if (!o) fail(404, 'No encontré ese pedido.');
+  if (!['por_pagar', 'validado'].includes(o.status) || o.guia) fail(409, `El pedido #${o.number} ya tiene guía o ya salió.`);
+  const g = b.guia || {};
+  const ord = String(g.orden || '').replace(/[^\d-]/g, '');
+  if (ord) {
+    const ya = await c.env.DB.prepare("SELECT number FROM orders WHERE store_id = ? AND modo = 'agencia' AND guia = ?").bind(st.id, ord).first();
+    if (ya) fail(409, `Esa guía ya está en el pedido #${ya.number}.`);
+  }
+  const code = String(g.codigo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+  const isOlva = g.courier === 'olva' || /^\d{8}-\d{2}$/.test(ord);
+  const res = await linkGuide(c.env, st, o, { ord, code, qr: g.qr, fecha: g.fecha, isOlva, nombre: g.nombre, d: String(g.dni || '').replace(/\D/g, '').slice(0, 12), via: 'mano' }, u.id);
+  const fk = String(b.foto_key || '');
+  if (fk.startsWith('guias/tmp/')) {
+    const obj = await c.env.MEDIA.get(fk);
+    if (obj) {
+      const k = `guias/o${o.id}/${now()}.${fk.endsWith('.png') ? 'png' : 'jpg'}`;
+      await c.env.MEDIA.put(k, await obj.arrayBuffer(), { httpMetadata: obj.httpMetadata });
+      await c.env.MEDIA.delete(fk).catch(() => {});
+      await c.env.DB.prepare('UPDATE orders SET guia_foto = ?, guia_foto_at = NULL WHERE id = ?').bind(k, o.id).run();
+    }
+  }
+  if (res.track && c.env.SHALOM_API_KEY) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((x) => trackOrder(c.env, st, x, u.id)).catch(() => {}));
+  await bump(c.env, st.id);
+  const aviso = !!(await loadAutos(c.env, st.id)).find((a) => a.key === 'enviado')?.on;
+  return c.json({ ...res, tienda: st.name, store_id: st.id, aviso });
+});
+
 // Fotos de guías: la IA lee orden, código, DNI y fecha; luego se cruzan solas
 r.post('/stores/:id/envios/fotos', async (c) => {
   const st = await storeFor(c, c.req.param('id'), 'any');
@@ -114,6 +149,12 @@ r.post('/stores/:id/envios/fotos', async (c) => {
     }
     const res = await crossAny(c, st, { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino }, u.id);
     if (res.ok) await guardarFotoGuia(c.env, res.id, files[i]).catch((e) => console.error('foto guia', e));
+    if (!res.ok && res.candidatos?.length && /^image\/(jpeg|png)$/.test(files[i].type)) {
+      const k = `guias/tmp/${now()}-${i}.${files[i].type === 'image/png' ? 'png' : 'jpg'}`;
+      await c.env.MEDIA.put(k, await files[i].arrayBuffer(), { httpMetadata: { contentType: files[i].type } }).catch(() => {});
+      res.foto_key = k;
+    }
+    if (!res.ok && res.candidatos?.length) res.guia = { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino };
     if (res.ok && res.track && c.env.SHALOM_API_KEY) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((o) => trackOrder(c.env, res.store, o, u.id)).catch(() => {}));
     if (res.otra) await bump(c.env, res.store.id);
     out.push({ ...sinStore(res), leido: g, ...(res.ok ? { tienda: res.store.name, store_id: res.store.id, aviso: await avisoOn(res.store) } : {}) });
