@@ -2793,6 +2793,11 @@ try {
     fr = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Tambopata\nNombre: Rosa Molina Aragon\nDNI: 40109610\nCel: 912 000 010' });
     assert.equal(fr.resultados[0].ok, true, JSON.stringify(fr));
     const gT = { codigo: 'tamb', dni: '47474747', orden: '20000011', nombre: 'JESSICA JIMENEZ ZUÑIGA', destino: 'MADRE DE DIOS / TAMBOPATA / PUERTO MALDONADO' };
+    const viejo = new Date(Date.now() - 6 * 86400e3).toISOString().slice(0, 10);
+    cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, { ...gT, fecha: `${viejo}T10:00:00-05:00` });
+    assert.ok(!cg.candidatos?.length, 'una guía enviada hace 6 días no ofrece pedidos agendados hoy');
+    cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, { ...gT, fecha: new Date().toISOString() });
+    assert.ok(cg.candidatos?.some((k) => k.order_id === fr.resultados[0].id), 'con la fecha de hoy sí la ofrece');
     cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, gT);
     assert.equal(cg.ok, false, 'no se cruza sola por el lugar');
     assert.ok(cg.candidatos?.some((k) => k.order_id === fr.resultados[0].id), `ofrece a la clienta de Tambopata: ${JSON.stringify(cg)}`);

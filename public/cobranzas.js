@@ -172,9 +172,10 @@ function candHtml(x) {
   if (!x.candidatos?.length) return '';
   const i = CB.up.res.indexOf(x);
   const g = x.guia || {};
-  const de = [g.nombre && `a nombre de ${g.nombre}`, g.dni && `DNI ${g.dni}`, g.destino && `destino ${g.destino}`].filter(Boolean).join(' · ');
+  const dia = (t) => new Date(t).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'America/Lima' });
+  const de = [g.nombre && `a nombre de ${g.nombre}`, g.dni && `DNI ${g.dni}`, g.destino && `destino ${g.destino}`, g.fecha && Date.parse(g.fecha) && `enviada el ${dia(Date.parse(g.fecha))}`].filter(Boolean).join(' · ');
   return `<div class="cobcand">${de ? `<small>La guía dice: ${e(de)}</small>` : ''}${x.candidatos
-    .map((k, j) => `<button class="iconbtn sm" data-cobasig="${i}:${j}">✅ Es ${e(k.nombre || 'ella')} · ${e(k.sede)} · #${k.number}${k.prod ? ` · ${e(k.prod)}` : ''}${k.tienda ? ` · ${e(k.tienda)}` : ''}</button>`)
+    .map((k, j) => `<button class="iconbtn sm" data-cobasig="${i}:${j}">✅ Es ${e(k.nombre || 'ella')} · ${e(k.sede)} · #${k.number}${k.at ? ` · agendado ${e(dia(k.at))}` : ''}${k.prod ? ` · ${e(k.prod)}` : ''}${k.tienda ? ` · ${e(k.tienda)}` : ''}</button>`)
     .join('')}</div>`;
 }
 async function asignar(content, i, j) {

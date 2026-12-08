@@ -376,15 +376,26 @@ export async function linkGuide(env, store, target, { ord, code, qr, fecha, isOl
 
 // Pedidos sin guía del mismo lugar que dice la guía (para elegir con un toque cuando el nombre y el DNI no coinciden)
 const DEST_STOP = new Set(['shalom', 'olva', 'agencia', 'sede', 'calle', 'jiron', 'avenida', 'pasaje', 'mz', 'lote', 'peru', 'nro', 'numero', 'frente', 'cerca', 'altura', 'cuadra', 'centro', 'santa', 'santo', 'nueva', 'nuevo', 'norte', 'sur', 'este', 'oeste', 'alto', 'baja', 'bajo', 'puerto', 'terminal', 'plaza', 'mercado', 'principal']);
-export async function candidatosGuia(env, stores, { destino, nombre }) {
+// Pedidos que pudieron salir con esa guía: agendados desde 2 días antes de la fecha de envío hasta ese mismo día (hora de Lima)
+export function ventanaGuia(fecha) {
+  const t = Date.parse(fecha || '');
+  if (!t) return null;
+  const dia = new Date(t - 5 * 3600e3).toISOString().slice(0, 10);
+  const fin = Date.parse(`${dia}T23:59:59.999-05:00`);
+  return { desde: fin + 1 - 3 * 86400e3, hasta: fin };
+}
+
+export async function candidatosGuia(env, stores, { destino, nombre, fecha }) {
   const toks = [...new Set(nrm(destino).split(' ').filter((p) => p.length >= 4 && !DEST_STOP.has(p)))];
   if (!toks.length || !stores.length) return [];
   const ids = stores.map((s) => s.id);
+  const v = ventanaGuia(fecha);
   const { results } = await env.DB.prepare(
     `SELECT id, store_id, number, nombre, dni, sede, ciudad, items, total, created_at FROM orders
      WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia' AND status IN ('por_pagar','validado') AND guia IS NULL
+       ${v ? 'AND ((created_at BETWEEN ? AND ?) OR (status_at BETWEEN ? AND ?))' : ''}
      ORDER BY id DESC LIMIT 3000`
-  ).bind(...ids).all();
+  ).bind(...ids, ...(v ? [v.desde, v.hasta, v.desde, v.hasta] : [])).all();
   const nw = new Set(nrm(nombre).split(' ').filter((p) => p.length > 2));
   const sc = results.map((x) => {
     const lugar = ` ${nrm(`${x.sede || ''} ${x.ciudad || ''}`)} `;
@@ -401,7 +412,7 @@ export async function candidatosGuia(env, stores, { destino, nombre }) {
       it = JSON.parse(x.items || '[]');
     } catch {}
     const prod = it.map((i) => `${i.cantidad || 1} ${i.producto || ''}`.trim()).join(' + ');
-    return { order_id: x.id, store_id: x.store_id, number: x.number, nombre: x.nombre, sede: x.sede || x.ciudad || '', tienda: name[x.store_id] || '', prod: clip(prod, 60), total: x.total };
+    return { order_id: x.id, store_id: x.store_id, at: x.created_at, number: x.number, nombre: x.nombre, sede: x.sede || x.ciudad || '', tienda: name[x.store_id] || '', prod: clip(prod, 60), total: x.total };
   });
 }
 
