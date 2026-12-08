@@ -173,7 +173,11 @@ async function abrirCrear(content) {
   draw(content);
   try {
     const d = await H.api('GET', '/guias-pro');
-    CB.cg = { ...d, sel: new Set(d.lista.filter((x) => !x.falta.length && !x.creando).map((x) => x.order_id)) };
+    // Por defecto solo las agendadas desde ayer (las más viejas pueden haber salido ya con guía hecha a mano)
+    const ayer = new Date(Date.now() - 5 * 3600e3);
+    ayer.setUTCHours(0, 0, 0, 0);
+    const desde = ayer.getTime() + 5 * 3600e3 - 864e5;
+    CB.cg = { ...d, desde, sel: new Set(d.lista.filter((x) => !x.falta.length && !x.creando && x.agendado_at >= desde).map((x) => x.order_id)) };
   } catch (er) {
     CB.cg = { error: er.message };
   }
@@ -199,8 +203,9 @@ function panelCrear() {
   const n = g.sel.size;
   return `<div class="cobup"><div class="cobuph"><b>🚚 Crear guías en Shalom Pro</b>${cerrar}</div>
     <p>Desde <b>${e(g.origen.name)}</b> · ${e(g.contenido || '')}${g.clave_hoy ? ` · clave de hoy 🔒 <b>${e(g.clave_hoy)}</b>` : ' · cada guía con su clave'} · cuenta ${e(g.cuenta?.usuario || g.cuenta?.empresa || '')}</p>
+    <p class="note">Marcadas solo las agendadas desde ayer. Las más viejas (en rojo) pueden haber salido ya con una guía hecha a mano: márcalas solo si sabes que no se enviaron.</p>
     ${g.lista.length ? `<div class="cglist">${g.lista.map((x) => `<label class="cgrow${x.falta.length ? ' bad' : ''}"><input type="checkbox" data-cgsel="${x.order_id}" ${g.sel.has(x.order_id) ? 'checked' : ''} ${x.falta.length || x.creando ? 'disabled' : ''}>
-      <span><b>${e(x.nombre || 'Sin nombre')}</b> · #${x.number} · ${e(x.tienda)} · ${x.prendas} prenda${x.prendas === 1 ? '' : 's'}<br><small>${x.agencia ? `📍 ${e(x.agencia.name)}` : `⚠️ Agencia: «${e(x.sede || 'vacía')}»`}${x.falta.length ? ` · <b>Falta ${e(x.falta.join(', '))}</b> (corrígelo en el pedido)` : ''}${x.creando ? ' · creándose…' : ''}</small></span></label>`).join('')}</div>` : '<p>No hay pedidos agendados (Validado) sin guía.</p>'}
+      <span><b>${e(x.nombre || 'Sin nombre')}</b> · #${x.number} · ${e(x.tienda)} · ${x.prendas} prenda${x.prendas === 1 ? '' : 's'} · <span class="${x.agendado_at < g.desde ? 'needb' : 'note'}">agendado ${e(new Date(x.agendado_at).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'America/Lima' }))}</span><br><small>${x.agencia ? `📍 ${e(x.agencia.name)}` : `⚠️ Agencia: «${e(x.sede || 'vacía')}»`}${x.falta.length ? ` · <b>Falta ${e(x.falta.join(', '))}</b> (corrígelo en el pedido)` : ''}${x.creando ? ' · creándose…' : ''}</small></span></label>`).join('')}</div>` : '<p>No hay pedidos agendados (Validado) sin guía.</p>'}
     ${g.lista.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="iconbtn btn-solid" data-cgcrear ${n ? '' : 'disabled'}>Crear ${n} guía${n === 1 ? '' : 's'}</button><button class="iconbtn sm" data-cgtodo>${n ? 'Quitar todas' : 'Elegir todas'}</button></div>` : ''}
   </div>`;
 }

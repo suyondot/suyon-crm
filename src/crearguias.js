@@ -142,7 +142,8 @@ export async function agenciaDe(env, o) {
   // formato viejo «NOMBRE — dirección (DIST, PROV, DEP)»
   const pre = nrm(sede.split('—')[0]);
   const lugar = nrm(sede);
-  m = rows.filter((r) => r.nn === pre && (!r.dist || lugar.includes(nrm(r.dist))));
+  m = rows.filter((r) => r.nn === pre);
+  if (m.length > 1) m = m.filter((r) => !r.dist || lugar.includes(nrm(r.dist)));
   if (m.length === 1) return out(m[0]);
   const x = await matchAgency(env, sede, o.ciudad || '').catch(() => null);
   if (x?.agencia?.id) return out(rows.find((r) => r.id === x.agencia.id));
@@ -158,8 +159,8 @@ export async function porCrear(env, stores) {
   const { results } = await env.DB.prepare(
     `SELECT id, store_id, number, nombre, dni, celular, sede, ciudad, items, total, adelanto, courier, status, status_at, created_at, guia_creando
      FROM orders WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia' AND status IN ('validado') AND guia IS NULL
-       AND COALESCE(courier, 'shalom') = 'shalom' AND created_at > ? ORDER BY COALESCE(status_at, created_at) LIMIT 300`
-  ).bind(...ids, now() - 20 * 864e5).all();
+       AND COALESCE(courier, 'shalom') = 'shalom' AND COALESCE(status_at, created_at) > ? ORDER BY COALESCE(status_at, created_at) DESC LIMIT 300`
+  ).bind(...ids, now() - 7 * 864e5).all();
   const name = Object.fromEntries(stores.map((s) => [s.id, s.name]));
   const out = [];
   for (const o of results) {
@@ -175,7 +176,7 @@ export async function porCrear(env, stores) {
     } catch {}
     out.push({
       order_id: o.id, store_id: o.store_id, tienda: name[o.store_id] || '', number: o.number, nombre: o.nombre, dni: o.dni, celular: o.celular, sede: o.sede,
-      agencia: ag, falta, prendas: it.reduce((s, i) => s + (Number(i.cantidad) || 1), 0) || 1, creando: o.guia_creando && now() - o.guia_creando < 3 * 60e3,
+      agendado_at: o.status_at || o.created_at, agencia: ag, falta, prendas: it.reduce((s, i) => s + (Number(i.cantidad) || 1), 0) || 1, creando: o.guia_creando && now() - o.guia_creando < 3 * 60e3,
     });
   }
   return out;
