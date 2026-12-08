@@ -2744,6 +2744,14 @@ try {
     cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, { codigo: 'npjk', dni: '70000001', orden: '20000001' });
     assert.equal(cg.ok, false, 'la misma guía no se registra dos veces');
     assert.equal((await call('POST', `/api/stores/${sid}/envios/cruzar`, { codigo: 'zzzz', dni: '11112222', orden: '1' })).ok, false, 'el DNI del remitente no cruza');
+    // Guía a nombre/DNI de otra persona: se cruza por el nombre (segunda vuelta) y queda anotado
+    fr = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Nombre: Ana Torres Rojas\nDNI: 70000009\nCel: 912 000 009\nShalom: Cusco' });
+    assert.equal(fr.resultados[0].ok, true);
+    cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, { codigo: 'anat', dni: '45454545', orden: '20000009', nombre: 'TORRES ROJAS ANA' });
+    assert.equal(cg.ok, true, cg.text);
+    assert.match(cg.text, /revisa que sea ella/, 'avisa que la guía está a nombre de otra persona');
+    assert.match((await call('GET', `/api/pedidos/${fr.resultados[0].id}`)).pedido.notas || '', /DNI 45454545/, 'la nota del pedido guarda el DNI de la guía');
+    assert.equal((await call('POST', `/api/stores/${sid}/envios/cruzar`, { codigo: 'xxxx', dni: '45454546', orden: '20000010', nombre: 'PEDRO NADIE' })).ok, false, 'sin DNI ni nombre parecido no cruza');
     // Fotos: la IA lee la guía y se cruza sola
     const fd = new FormData();
     fd.append('fotos', new Blob([IMG], { type: 'image/jpeg' }), 'guia1.jpg');

@@ -25,10 +25,16 @@ async function crossAny(c, st, g, userId) {
   const res = await crossGuide(c.env, st, g, userId);
   if (res.ok || !res.nf) return { ...res, store: st };
   const { stores } = await loadAccess(c);
-  for (const o of stores.filter((x) => x.id !== st.id && x.company_id === st.company_id && !x.company_blocked)) {
+  const otras = stores.filter((x) => x.id !== st.id && x.company_id === st.company_id && !x.company_blocked);
+  for (const o of otras) {
     const r2 = await crossGuide(c.env, o, g, userId);
     if (r2.ok) return { ...r2, store: o, text: `${r2.text} · tienda ${o.name}`, otra: o.name };
     if (!r2.nf) return { ...r2, store: o, text: `${r2.text} (tienda ${o.name})` };
+  }
+  // Segunda vuelta: DNI o nombre de otra persona (solo si en ninguna tienda coincidió el DNI exacto)
+  for (const o of [st, ...otras]) {
+    const r3 = await crossGuide(c.env, o, g, userId, true);
+    if (r3.ok) return { ...r3, store: o, text: o.id === st.id ? r3.text : `${r3.text} · tienda ${o.name}`, otra: o.id === st.id ? undefined : o.name };
   }
   return { ...res, store: st, text: `${res.text} Busqué en todas tus tiendas.` };
 }

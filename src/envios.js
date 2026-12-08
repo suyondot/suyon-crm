@@ -1,5 +1,5 @@
 // Envíos a provincia (Shalom / Olva): registro desde formularios, cruce con la guía, «ya recogió», ajustes e importación
-import { now, fail, clip, localDay } from './util.js';
+import { now, fail, clip, localDay, titulo } from './util.js';
 import { addSpend } from './saldo.js';
 import { iaAllowed, anthropicKeyFor } from './billetera.js';
 import { cfgOf, normPhone, priceFor, insertOrder, getOrder, addEvent, shape } from './orders.js';
@@ -278,7 +278,7 @@ const fixOrden = (s) => {
   return olva ? `${olva[1]}-${olva[2]}` : dig(t).slice(0, 20);
 };
 
-export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, courier, nombre, destino }, userId) {
+export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, courier, nombre, destino }, userId, flex = false) {
   const code = String(codigo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
   const ord = fixOrden(orden);
   const isOlva = courier === 'olva' || /^\d{8}-\d{2}$/.test(ord);
@@ -310,6 +310,26 @@ export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, co
     const C = reg.map((x) => [sc(x), x]).filter((a) => a[0] >= 3).sort((a, b) => b[0] - a[0]);
     if (C.length && !(C[1] && C[1][0] === C[0][0])) target = C[0][1];
   }
+  // Segunda vuelta (flex): la guía está a nombre o DNI de otra persona (recoge un familiar, la registraron con otro DNI)
+  let via = '';
+  if (!target && flex && !isOlva && reg.length) {
+    // 1) ¿la clienta escribió ese DNI en su chat? (manda el DNI de quien recoge)
+    if (d && d.length >= 8 && !rems.includes(d)) {
+      const { results: hit } = await env.DB.prepare(
+        `SELECT DISTINCT m.chat_id FROM messages m JOIN orders o ON o.chat_id = m.chat_id
+         WHERE o.store_id = ? AND o.modo = 'agencia' AND o.status IN ('por_pagar','validado') AND m.sender = 'cli'
+           AND REPLACE(REPLACE(REPLACE(COALESCE(m.body,'') || ' ' || COALESCE(m.transcript,''), ' ', ''), '-', ''), '.', '') LIKE ? LIMIT 3`
+      ).bind(store.id, `%${d}%`).all();
+      if (hit.length === 1) { target = reg.find((x) => x.chat_id === hit[0].chat_id) || null; if (target) via = 'chat'; }
+    }
+    // 2) mismo nombre y apellido (2+ palabras iguales) y nadie más empata
+    if (!target && nombre) {
+      const w = new Set(nrm(nombre).split(' ').filter((p) => p.length > 2));
+      const sc = (x) => nrm(x.nombre).split(' ').filter((p) => p.length > 2 && w.has(p)).length;
+      const C = reg.map((x) => [sc(x), x]).filter((a) => a[0] >= 2).sort((a, b) => b[0] - a[0]);
+      if (C.length && !(C[1] && C[1][0] === C[0][0])) { target = C[0][1]; via = 'nombre'; }
+    }
+  }
   if (!target) {
     if (!d && !isOlva) return { ok: false, text: `Guía ${code || ord}: no se leyó el DNI. Escríbelo a mano.` };
     const g = d ? await env.DB.prepare(`SELECT number, guia, guia_codigo FROM orders WHERE store_id = ? AND modo = 'agencia' AND dni = ? AND ${OPEN_ANY} AND status NOT IN ('por_pagar','validado')`).bind(store.id, d).first() : null;
@@ -320,8 +340,15 @@ export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, co
   await env.DB.prepare('UPDATE orders SET guia = ?, guia_codigo = ?, guia_qr = COALESCE(?, guia_qr), courier = ?, enviado_at = ?, updated_at = ? WHERE id = ?')
     .bind(ord || null, code || null, qr ? clip(String(qr), 200) : null, isOlva ? 'olva' : 'shalom', t, now(), target.id).run();
   await addEvent(env, target.id, 'edicion', `Guía ${isOlva ? 'Olva' : 'Shalom'} registrada: ${[ord && `orden ${ord}`, code && `código ${code}`].filter(Boolean).join(' · ')}`, userId);
+  let otra = '';
+  if (via) {
+    const quien = [nombre && titulo(nombre), d && `DNI ${d}`].filter(Boolean).join(' · ');
+    otra = `Guía a nombre de ${quien || 'otra persona'} (recoge ella)`;
+    await env.DB.prepare("UPDATE orders SET notas = TRIM(COALESCE(notas,'') || CASE WHEN COALESCE(notas,'') = '' THEN '' ELSE char(10) END || ?) WHERE id = ?").bind(otra, target.id).run();
+    await addEvent(env, target.id, 'edicion', `${otra}: la crucé por ${via === 'chat' ? 'el DNI que ella mandó en su chat' : 'el nombre'}`, userId);
+  }
   const cur = await setOrderStatus(env, store, await getOrder(env, target.id), 'enviado', userId, 'se registró la guía');
-  return { ok: true, id: cur.id, track: !!(cur.guia && cur.guia_codigo && !isOlva), text: `Guía ${code || ord} cruzada con ${cur.nombre} → Por cobrar (pedido #${cur.number})` };
+  return { ok: true, id: cur.id, track: !!(cur.guia && cur.guia_codigo && !isOlva), text: `Guía ${code || ord} cruzada con ${cur.nombre} → Por cobrar (pedido #${cur.number})${via ? ` · ⚠️ ${otra}: revisa que sea ella` : ''}`, via };
 }
 
 /* ---------------- Leer fotos de guías con la IA ---------------- */
