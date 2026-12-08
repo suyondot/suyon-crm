@@ -7,6 +7,7 @@ import { getOrder, addEvent, shape } from './orders.js';
 import { setOrderStatus, loadAutos } from './automations.js';
 import { trackOrder } from './rastreo.js';
 import { listaCobranzas } from './cobranza.js';
+import { guardarFotoGuia } from './guias.js';
 import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
 
 const r = new Hono();
@@ -112,6 +113,7 @@ r.post('/stores/:id/envios/fotos', async (c) => {
       continue;
     }
     const res = await crossAny(c, st, { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino }, u.id);
+    if (res.ok) await guardarFotoGuia(c.env, res.id, files[i]).catch((e) => console.error('foto guia', e));
     if (res.ok && res.track && c.env.SHALOM_API_KEY) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((o) => trackOrder(c.env, res.store, o, u.id)).catch(() => {}));
     if (res.otra) await bump(c.env, res.store.id);
     out.push({ ...sinStore(res), leido: g, ...(res.ok ? { tienda: res.store.name, store_id: res.store.id, aviso: await avisoOn(res.store) } : {}) });

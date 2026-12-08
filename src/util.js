@@ -143,6 +143,13 @@ export function windowOpen(chat) {
   return false;
 }
 
+// Hasta cuándo se le puede escribir gratis (0 = ya se cerró)
+export function windowEnd(chat) {
+  let e = chat.last_inbound_at ? chat.last_inbound_at + H24 : 0;
+  if (chat.referral_at) e = Math.max(e, chat.first_reply_at ? (chat.first_reply_at < chat.referral_at + H24 ? chat.referral_at + 3 * H24 : 0) : chat.referral_at + H24);
+  return e;
+}
+
 /* ---------- Zona horaria por tienda ---------- */
 
 export const DEFAULT_TZ = 'America/Lima';

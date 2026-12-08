@@ -20,6 +20,7 @@ const calls = [];
 const iaCalls = [];
 const iaKeys = []; // clave con la que llegó cada respuesta de la IA (alumnos: la suya)
 let seq = 0;
+const IMG2 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const IMG = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==', 'base64');
 const meta = http.createServer(async (req, res) => {
   const chunks = [];
@@ -62,6 +63,8 @@ const meta = http.createServer(async (req, res) => {
     if (/sobrecarga/i.test(txt) && !globalThis.__sobre) { globalThis.__sobre = 1; return json(529, { error: { message: 'Overloaded' } }); }
     if (/falla/i.test(txt)) return json(500, { error: { message: 'overloaded' } });
     if (/lento/i.test(txt)) await new Promise((r) => setTimeout(r, 2500)); // la IA demora: la clienta escribe mientras piensa
+    const img0 = Array.isArray(last.content) ? last.content.find((x) => x.type === 'image')?.source?.data : '';
+    if (/guías de envío peruanas/.test(txt) && img0 === IMG2.toString('base64')) return json(200, { content: [{ type: 'text', text: JSON.stringify([{ foto: 1, tipo: 'shalom', orden: '30000077', codigo: 'gfot', dni: '70000077', nombre: 'ROSA GUIA', destino: 'Cusco', fecha: '' }]) }], usage: { input_tokens: 1500, output_tokens: 80 } });
     if (/guías de envío peruanas/.test(txt)) return json(200, { content: [{ type: 'text', text: 'Aquí está: ' + JSON.stringify([{ foto: 1, tipo: 'shalom', orden: '30000002', codigo: 'qwer', dni: '70000002', nombre: 'LUZ PEREZ', destino: 'Piura', fecha: '2026-11-04T18:00:00' }]) }], usage: { input_tokens: 1500, output_tokens: 80 } });
     const all = body.messages.map((m) => (typeof m.content === 'string' ? m.content : m.content.map((x) => x.text || '').join(' '))).join('\n');
     if (/siempre raro/i.test(all)) return json(200, { content: [{ type: 'text', text: 'Claro amiga, te paso: {"mensajes": [roto' }], usage: { input_tokens: 10, output_tokens: 10 } });
@@ -1580,6 +1583,40 @@ try {
     assert.equal(toWa().length, nr);
     await call('PATCH', `/api/stores/${store.id}/autos/enviado`, { on: false });
     await call('PATCH', `/api/stores/${store.id}/autos/en_agencia`, { on: false });
+    assert.equal((await call('DELETE', `/api/pedidos/${p.id}`)).ok, true);
+  });
+  await step('Guía por WhatsApp: pedir que escriba antes de que se cierre la ventana y mandar la foto de la guía', async () => {
+    const WA = '51917771234';
+    const toWa = () => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body.to === WA);
+    const old = String(Math.floor((Date.now() - 21 * 3600e3) / 1000)); // su último mensaje fue hace 21 h
+    await hook(md({ contacts: [{ profile: { name: 'Rosa Guía' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.GV1', timestamp: old, type: 'text', text: { body: 'Ya pagué' } }] }));
+    const ch = await until(async () => (await call('GET', `/api/stores/${store.id}/chats?q=917771234`)).chats[0]);
+    await call('PATCH', `/api/stores/${store.id}/autos/enviado`, { on: true });
+    const p = (await call('POST', `/api/stores/${store.id}/pedidos`, { chat_id: ch.id, modo: 'agencia', nombre: 'Rosa Guía Flores', celular: '917771234', dni: '70000077', ciudad: 'Cusco', sede: 'Cusco Centro', items: [{ talla: 'M', color: 'Negro', cantidad: 1 }], adelanto: 30, forzar: true })).pedido;
+    await call('PATCH', `/api/pedidos/${p.id}`, { status: 'validado' });
+    const n0 = toWa().length;
+    const j1 = await call('POST', '/__test/jobs');
+    assert.ok(j1.ventanas >= 1, JSON.stringify(j1));
+    const pide = await until(async () => toWa().slice(n0).find((x) => /Escríbeme cualquier cosita/.test(x.body.text?.body || '')));
+    assert.match(pide.body.text.body, /Hola Rosa/);
+    await call('POST', '/__test/jobs');
+    assert.equal(toWa().slice(n0).filter((x) => /Escríbeme cualquier cosita/.test(x.body.text?.body || '')).length, 1, 'no se le repite hasta que escriba');
+    // Responde «Holaa»: se le agradece y no queda para la asesora
+    await hook(md({ contacts: [{ profile: { name: 'Rosa Guía' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.GV2', timestamp: ts(), type: 'text', text: { body: 'Holaa' } }] }));
+    await until(async () => toWa().find((x) => /Apenas salga tu pedido te mando tu guía/.test(x.body.text?.body || '')));
+    const c1 = (await call('GET', `/api/stores/${store.id}/chats?q=917771234`)).chats[0];
+    assert.equal(c1.unread, 0);
+    // Se sube la foto de la guía: con la ventana abierta el aviso sale como FOTO con el texto debajo
+    const fd = new FormData();
+    fd.append('fotos', new Blob([IMG2], { type: 'image/png' }), 'guia-rosa.png');
+    const ft = await call('POST', `/api/stores/${store.id}/envios/fotos`, undefined, { form: fd });
+    assert.equal(ft.resultados[0].ok, true, JSON.stringify(ft));
+    await call('POST', '/__test/jobs?shift=' + 2 * 60e3);
+    const foto = await until(async () => toWa().find((x) => x.body.type === 'image'));
+    assert.match(foto.body.image.caption, /enviado con éxito por Shalom/);
+    const ped = (await call('GET', `/api/pedidos/${p.id}`)).pedido;
+    assert.ok(ped.guia_foto_at, 'la foto quedó marcada como enviada');
+    await call('PATCH', `/api/stores/${store.id}/autos/enviado`, { on: false });
     assert.equal((await call('DELETE', `/api/pedidos/${p.id}`)).ok, true);
   });
   await step('mensajes por estado: apagados no salen; encendidos salen gratis en la ventana', async () => {

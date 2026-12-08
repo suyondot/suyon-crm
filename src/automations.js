@@ -149,6 +149,16 @@ export async function sendAuto(env, store, key, ctx) {
   let wamid;
   let tplUsed = null;
   const label = `«${a.title}»`;
+  // Guía enviada con la ventana abierta y su foto guardada: va la foto con el texto debajo (una sola burbuja)
+  if (key === 'enviado' && open && order?.guia_foto && !order.guia_foto_at && store.status === 'activo' && text.length <= 1024) {
+    try {
+      const { mandarFotoGuia } = await import('./guias.js');
+      await mandarFotoGuia(env, store, chat, order, text, { auto: key });
+      return { ok: true, type: 'image' };
+    } catch (e) {
+      console.error('foto guia', e); // si falla la foto, sale el texto como siempre
+    }
+  }
   try {
     if (store.status !== 'activo') throw Object.assign(new Error('El número de la tienda no está conectado.'), { soft: true });
     if (open) {

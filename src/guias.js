@@ -1,0 +1,150 @@
+// Guía de provincia por WhatsApp (pedido de Jordan, 8 dic 2026)
+// 1) La foto de la guía que se sube se guarda y le llega a la clienta junto con el aviso «Guía enviada»
+//    (con la ventana de 24 h abierta va gratis, como foto con el texto debajo).
+// 2) Si la ventana estaba cerrada, el aviso sale como plantilla; apenas ella responda («OK», «hola»…) se le manda la foto sola.
+// 3) Mientras espera su guía (pedido Validado sin guía), cuando a su ventana le quedan ~4 h, se le pide que escriba
+//    algo: así la ventana se abre otras 24 h y la guía sale gratis. Una vez por mensaje suyo y hasta 3 veces por pedido.
+import { now, windowOpen, windowEnd, titulo, localParts, clip } from './util.js';
+import { sendText, uploadMedia, sendMediaById } from './whatsapp.js';
+import { addEvent } from './orders.js';
+
+const H = 3600e3;
+const MIME = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const courierDe = (o) => (o.courier === 'olva' ? 'Olva' : 'Shalom');
+const primerNombre = (o, chat) => titulo(String(o?.nombre || chat?.name || '').trim().split(/\s+/)[0] || '');
+
+// Se guarda la foto de la guía en el pedido (al subirla en Provincia o en Envíos)
+export async function guardarFotoGuia(env, orderId, file) {
+  const mime = /^image\/(jpeg|png)$/.test(file.type) ? file.type : null;
+  if (!mime) return null; // WhatsApp solo manda JPG o PNG como foto
+  const key = `guias/o${orderId}/${now()}.${MIME[mime]}`;
+  await env.MEDIA.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: mime } });
+  await env.DB.prepare('UPDATE orders SET guia_foto = ?, guia_foto_at = NULL WHERE id = ?').bind(key, orderId).run();
+  return key;
+}
+
+// Manda la foto de la guía (con texto debajo) y la deja en el chat
+export async function mandarFotoGuia(env, store, chat, order, caption, extra = {}) {
+  const obj = await env.MEDIA.get(order.guia_foto);
+  if (!obj) throw new Error('La foto de la guía ya no está guardada.');
+  const mime = obj.httpMetadata?.contentType || 'image/jpeg';
+  const bytes = await obj.arrayBuffer();
+  const mediaId = await uploadMedia(env, store, bytes, mime, `guia-${order.number}.${MIME[mime] || 'jpg'}`);
+  const wamid = await sendMediaById(env, store, chat.wa_id, 'image', mediaId, { caption });
+  const t = now();
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO messages (chat_id, store_id, wamid, direction, sender, type, body, media_key, media_mime, media_name, media_size, media_status, status, extra, created_at, updated_at)
+       VALUES (?, ?, ?, 'out', 'bot', 'image', ?, ?, ?, ?, ?, 'ok', 'sent', ?, ?, ?)`
+    ).bind(chat.id, store.id, wamid || null, caption || null, order.guia_foto, mime, `guia-${order.number}`, bytes.byteLength, JSON.stringify({ ...extra, order: order.id, guia: 1 }), t, t),
+    env.DB.prepare("UPDATE chats SET last_msg_at = ?, last_preview = ?, last_dir = 'out', updated_at = ? WHERE id = ?").bind(t, clip(`📷 ${String(caption || 'Guía').split('\n')[0]}`, 120), t, chat.id),
+    env.DB.prepare('UPDATE orders SET guia_foto_at = ? WHERE id = ?').bind(t, order.id),
+    env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id),
+  ]);
+  await addEvent(env, order.id, 'mensaje', 'Se mandó la foto de la guía por WhatsApp');
+  return true;
+}
+
+// Al llegar un mensaje suyo: si tiene la foto de su guía guardada y todavía no se le mandó (el aviso salió como plantilla), va ahora
+export async function guiaPendiente(env, store, chat) {
+  if (store.status !== 'activo' || chat.sim) return false;
+  const o = await env.DB.prepare(
+    `SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND guia_foto IS NOT NULL AND guia_foto_at IS NULL
+       AND status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') ORDER BY id DESC LIMIT 1`
+  ).bind(chat.id).first();
+  if (!o) return false;
+  const c = courierDe(o);
+  const caption = `📄 Aquí tienes tu guía de ${c} 👇\nCon el número de orden puedes seguir tu pedido en la web de ${c}. Apenas llegue a tu agencia te aviso por aquí 📦`;
+  try {
+    await mandarFotoGuia(env, store, chat, o, caption, { auto: 'guia_foto' });
+    return true;
+  } catch (e) {
+    console.error('guia pendiente', e);
+    return false;
+  }
+}
+
+// ¿Respondió a «escríbeme algo para mandarte tu guía»? Un «hola» / «ok» no necesita a la asesora: se le agradece y listo
+const SALUDO = /^(hola+|holi+s?|ola|buenas?( tardes| noches| d[ií]as)?|buen d[ií]a|hey|ok+|okey|okay|oki|ya|s[ií]|listo|dale|gracias|muchas gracias|perfecto|genial|aqu[ií] (estoy|toy)|presente|👋|👍|👌|🙏|❤️|😊|🥰|🙌|✅|💕)[\s.!,👋👍🙏❤️😊🥰🙌✨💕]*$/i;
+export async function respuestaVentana(env, store, chat, { type, body }) {
+  const corto = type === 'sticker' || type === 'reaction' || (type === 'text' && SALUDO.test(String(body || '').trim()));
+  if (!corto) return false;
+  const pidio = await env.DB.prepare(
+    `SELECT m.extra FROM messages m WHERE m.chat_id = ? AND m.direction = 'out' ORDER BY m.id DESC LIMIT 1`
+  ).bind(chat.id).first();
+  if (!String(pidio?.extra || '').includes('"auto":"pide_ventana"')) return false;
+  const t = now();
+  const o = await env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' ORDER BY id DESC LIMIT 1").bind(chat.id).first();
+  const first = primerNombre(o, chat);
+  const text = `¡Gracias${first ? `, ${first}` : ''}! 🙌 Apenas salga tu pedido te mando tu guía por aquí 📦`;
+  await env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = 0, updated_at = ? WHERE id = ?').bind(t, chat.id).run();
+  if (store.status === 'activo') {
+    try {
+      const wamid = await sendText(env, store, chat.wa_id, text);
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO messages (chat_id, store_id, wamid, direction, sender, type, body, status, extra, created_at, updated_at) VALUES (?, ?, ?, 'out', 'bot', 'text', ?, 'sent', ?, ?, ?)`
+        ).bind(chat.id, store.id, wamid || null, text, JSON.stringify({ auto: 'ventana_ok', order: o?.id || null }), t + 1, t + 1),
+        env.DB.prepare("UPDATE chats SET last_msg_at = ?, last_preview = ?, last_dir = 'out', updated_at = ? WHERE id = ?").bind(t + 1, clip(text, 120), t + 1, chat.id),
+      ]);
+    } catch (e) {
+      console.error('ventana ok', e);
+    }
+  }
+  await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+  return true;
+}
+
+// Cron (cada 10 min): clientas de provincia esperando su guía con la ventana por cerrarse
+export async function pedirVentanas(env) {
+  const t = now();
+  const { results } = await env.DB.prepare(
+    `SELECT o.id AS oid, o.number, o.nombre, o.courier, o.nudges, o.store_id, c.*
+     FROM orders o JOIN chats c ON c.id = o.chat_id
+     WHERE o.modo = 'agencia' AND o.status = 'validado' AND o.guia IS NULL AND o.nudges < 3 AND o.created_at > ? AND c.sim = 0
+       AND ((c.last_inbound_at BETWEEN ? AND ?) OR c.referral_at > ?)
+       AND (c.nudge_at IS NULL OR c.nudge_at < COALESCE(c.last_inbound_at, 0))
+     ORDER BY o.id LIMIT 60`
+  ).bind(t - 12 * 864e5, t - 24 * H, t - 12 * H, t - 72 * H).all();
+  const stores = new Map();
+  const autos = new Map();
+  let n = 0;
+  for (const r of results) {
+    if (!stores.has(r.store_id)) stores.set(r.store_id, await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(r.store_id).first());
+    const store = stores.get(r.store_id);
+    if (!store || store.status !== 'activo') continue;
+    // Solo donde la guía le llega sola (aviso «Guía enviada» prendido)
+    if (!autos.has(store.id)) {
+      const { loadAutos } = await import('./automations.js');
+      autos.set(store.id, !!(await loadAutos(env, store.id)).find((a) => a.key === 'enviado')?.on);
+    }
+    if (!autos.get(store.id)) continue;
+    const chat = { ...r, id: r.id };
+    if (!windowOpen(chat)) continue;
+    const left = windowEnd(chat) - t;
+    const h = localParts(t, store.timezone || 'America/Lima').h;
+    if (((h < 8 || h >= 22) && !env.TEST_MODE) || left < 15 * 60e3) continue;
+    // Normal: cuando le quedan 4 h. De noche no se le escribe: si se va a cerrar antes de las 8 a.m., se le pide desde las 9 p.m.
+    if (!(left <= 4 * H || (h >= 21 && left <= 12 * H))) continue;
+    const claim = await env.DB.prepare('UPDATE chats SET nudge_at = ? WHERE id = ? AND (nudge_at IS NULL OR nudge_at < COALESCE(last_inbound_at, 0))').bind(t, chat.id).run();
+    if (!claim.meta.changes) continue;
+    const first = primerNombre(r, chat);
+    const text = `Hola${first ? ` ${first}` : ''} 😊 Tu pedido ya está por salir por ${courierDe(r)} 📦\nEscríbeme cualquier cosita (un «hola» basta 🙌) para poder enviarte tu guía por aquí apenas la tengamos.`;
+    try {
+      const wamid = await sendText(env, store, chat.wa_id, text);
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO messages (chat_id, store_id, wamid, direction, sender, type, body, status, extra, created_at, updated_at) VALUES (?, ?, ?, 'out', 'bot', 'text', ?, 'sent', ?, ?, ?)`
+        ).bind(chat.id, store.id, wamid || null, text, JSON.stringify({ auto: 'pide_ventana', order: r.oid }), t, t),
+        env.DB.prepare("UPDATE chats SET last_msg_at = ?, last_preview = ?, last_dir = 'out', updated_at = ? WHERE id = ?").bind(t, clip(text.split('\n')[0], 120), t, chat.id),
+        env.DB.prepare('UPDATE orders SET nudges = nudges + 1 WHERE id = ?').bind(r.oid),
+        env.DB.prepare("INSERT INTO order_events (order_id, kind, detail, created_at) VALUES (?, 'mensaje', ?, ?)").bind(r.oid, 'Se le pidió que escriba algo para mandarle su guía gratis (la ventana de 24 h estaba por cerrarse)', t),
+        env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id),
+      ]);
+      n++;
+    } catch (e) {
+      console.error('pide ventana', e);
+    }
+  }
+  return n;
+}

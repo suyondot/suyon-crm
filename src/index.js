@@ -12,6 +12,7 @@ import { currentUser, olvidarSesiones } from './auth.js';
 import { runJobs, cleanJobs } from './bot.js';
 import { runOrderJobs } from './automations.js';
 import { trackDue } from './rastreo.js';
+import { pedirVentanas } from './guias.js';
 import { handleShopify } from './shopify.js';
 import { handlePagoIn } from './api-pagos.js';
 import { tokenReminders } from './signup.js';
@@ -97,7 +98,8 @@ app.post('/__test/jobs', async (c) => {
   await runJobs(c.env);
   await runOrderJobs(c.env);
   await trackDue(c.env);
-  return c.json({ ok: true });
+  const ventanas = await pedirVentanas(c.env);
+  return c.json({ ok: true, ventanas });
 });
 
 /* ---------- Shopify (pedidos y carritos) ---------- */
@@ -184,7 +186,11 @@ export default {
       await runJobs(env);
       await runOrderJobs(env);
       // Rastreo de guías: cada 10 minutos (cada minuto leía la tabla de pedidos entera)
-      if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() % 10 === 0) await trackDue(env).catch((e) => console.error('rastreo', e));
+      if (new Date(event.scheduledTime || Date.now()).getUTCMinutes() % 10 === 0) {
+        await trackDue(env).catch((e) => console.error('rastreo', e));
+        // Provincia esperando su guía con la ventana por cerrarse: «escríbeme algo para mandarte tu guía»
+        await pedirVentanas(env).catch((e) => console.error('ventanas', e));
+      }
       return;
     }
     const t = now();

@@ -862,6 +862,17 @@ export const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id)`,
     ],
   },
+  {
+    id: 48,
+    name: 'Foto de la guía por WhatsApp y pedir que escriba antes de que se cierre la ventana',
+    sql: [
+      `ALTER TABLE orders ADD COLUMN guia_foto TEXT`,
+      `ALTER TABLE orders ADD COLUMN guia_foto_at INTEGER`,
+      `ALTER TABLE orders ADD COLUMN nudges INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE chats ADD COLUMN nudge_at INTEGER`,
+      `CREATE INDEX IF NOT EXISTS orders_espera_guia ON orders (status, created_at) WHERE modo = 'agencia' AND guia IS NULL`,
+    ],
+  },
 ];
 
 let ready = null;

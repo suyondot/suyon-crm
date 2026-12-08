@@ -6,6 +6,7 @@ import { transcribe } from './voz.js';
 import { handleOrderReply } from './automations.js';
 import { handleProvinciaStep } from './provincia.js';
 import { cobranzaInbound } from './cobranza.js';
+import { guiaPendiente, respuestaVentana } from './guias.js';
 
 const MEDIA_TYPES = ['image', 'audio', 'video', 'document', 'sticker'];
 const STATUS_RANK = { sending: 0, sent: 1, delivered: 2, read: 3 };
@@ -195,6 +196,10 @@ async function handleInbound(env, ctx, store, msg, profileName) {
       if (msg.type === 'image' || msg.type === 'document') await marcarListo(env, chat.id).catch((e) => console.error('listo', e));
       // Pedido de Shopify por Shalom: DNI → agencia → adelanto
       if (await handleProvinciaStep(env, store, chat, { type: msg.type, body: said, payload })) return;
+      // Su guía ya salió pero el aviso fue plantilla (ventana cerrada): ahora que escribió, va la foto de la guía gratis
+      await guiaPendiente(env, store, chat).catch((e) => console.error('guia', e));
+      // Respondió «hola» a «escríbeme algo para mandarte tu guía»: se le agradece y no molesta a la asesora
+      if (await respuestaVentana(env, store, chat, { type: msg.type, body: said })) return;
       // Guía en camino o en agencia: captura del saldo o «¿la clave?» → 🔑 para la asesora (el bot no da la clave)
       if (await cobranzaInbound(env, store, chat, { type: msg.type, body: said })) return;
       // Tienda por Shopify: el bot no contesta (para no gastar). Lo que pregunte queda ATENDER PENDIENTE para la asesora
