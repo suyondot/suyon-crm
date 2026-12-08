@@ -376,13 +376,13 @@ export async function linkGuide(env, store, target, { ord, code, qr, fecha, isOl
 
 // Pedidos sin guía del mismo lugar que dice la guía (para elegir con un toque cuando el nombre y el DNI no coinciden)
 const DEST_STOP = new Set(['shalom', 'olva', 'agencia', 'sede', 'calle', 'jiron', 'avenida', 'pasaje', 'mz', 'lote', 'peru', 'nro', 'numero', 'frente', 'cerca', 'altura', 'cuadra', 'centro', 'santa', 'santo', 'nueva', 'nuevo', 'norte', 'sur', 'este', 'oeste', 'alto', 'baja', 'bajo', 'puerto', 'terminal', 'plaza', 'mercado', 'principal']);
-// Pedidos que pudieron salir con esa guía: agendados desde 2 días antes de la fecha de envío hasta ese mismo día (hora de Lima)
+// Pedidos que pudieron salir con esa guía: agendados el día anterior al envío o ese mismo día (hora de Lima)
 export function ventanaGuia(fecha) {
   const t = Date.parse(fecha || '');
   if (!t) return null;
   const dia = new Date(t - 5 * 3600e3).toISOString().slice(0, 10);
   const fin = Date.parse(`${dia}T23:59:59.999-05:00`);
-  return { desde: fin + 1 - 3 * 86400e3, hasta: fin };
+  return { desde: fin + 1 - 2 * 86400e3, hasta: fin };
 }
 
 export async function candidatosGuia(env, stores, { destino, nombre, fecha }) {
