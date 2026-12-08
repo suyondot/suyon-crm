@@ -22,23 +22,41 @@ const bump = (env, id) => env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE 
 
 // Las guías llegan en manada (de todas las tiendas juntas): si no es de esta tienda, se busca en las demás tiendas
 // de la misma empresa a las que tiene acceso quien sube la foto
+// Tiendas donde se busca a quién es una guía: la actual, las demás que ve la persona y, si es la administradora,
+// también las tiendas propias de la plataforma en otras empresas (plan sin cobro y con su IA: Orión de Angelo…).
+// Las de alumnos (ia_ajena) nunca.
+async function guiaStores(c, st) {
+  const { user, stores } = await loadAccess(c);
+  const vis = stores.filter((x) => x.id !== st.id && !x.company_blocked);
+  const out = [st, ...vis.filter((x) => x.company_id === st.company_id), ...vis.filter((x) => x.company_id !== st.company_id)];
+  if (user?.is_admin) {
+    const ids = out.map((x) => x.id);
+    const { results } = await c.env.DB.prepare(
+      `SELECT s.* FROM stores s JOIN companies co ON co.id = s.company_id
+       WHERE co.plan_status = 'free' AND COALESCE(co.descartada, 0) = 0 AND COALESCE(s.ia_ajena, 0) = 0 AND s.id NOT IN (${ids.map(() => '?').join(',')})`
+    ).bind(...ids).all();
+    out.push(...results.map((x) => ({ ...x, extra: true })));
+  }
+  return out;
+}
+
 async function crossAny(c, st, g, userId) {
   const res = await crossGuide(c.env, st, g, userId);
   if (res.ok || !res.nf) return { ...res, store: st };
-  const { stores } = await loadAccess(c);
-  const otras = stores.filter((x) => x.id !== st.id && x.company_id === st.company_id && !x.company_blocked);
+  const todas = await guiaStores(c, st);
+  const otras = todas.slice(1);
   for (const o of otras) {
     const r2 = await crossGuide(c.env, o, g, userId);
     if (r2.ok) return { ...r2, store: o, text: `${r2.text} · tienda ${o.name}`, otra: o.name };
     if (!r2.nf) return { ...r2, store: o, text: `${r2.text} (tienda ${o.name})` };
   }
-  // Segunda vuelta: DNI o nombre de otra persona (solo si en ninguna tienda coincidió el DNI exacto)
-  for (const o of [st, ...otras]) {
+  // Segunda vuelta: DNI casi igual, DNI que mandó en su chat, celular o nombre (solo si en ninguna tienda coincidió el DNI exacto)
+  for (const o of todas) {
     const r3 = await crossGuide(c.env, o, g, userId, true);
     if (r3.ok) return { ...r3, store: o, text: o.id === st.id ? r3.text : `${r3.text} · tienda ${o.name}`, otra: o.id === st.id ? undefined : o.name };
   }
-  // Tercera: pedidos sin guía del mismo lugar → se eligen con un toque (no se cruza solo: podría ser otra clienta)
-  const candidatos = res.nf && !g.order_id ? await candidatosGuia(c.env, [st, ...otras], g).catch(() => []) : [];
+  // Tercera: pedidos agendados sin guía de la misma agencia → se eligen con un toque (no se cruza solo: podría ser otra clienta)
+  const candidatos = res.nf && !g.order_id ? await candidatosGuia(c.env, todas, g).catch(() => []) : [];
   return { ...res, store: st, candidatos, text: `${res.text} Busqué en todas tus tiendas.${candidatos.length ? ' ¿Es alguna de estas?' : ''}` };
 }
 const sinStore = ({ store, ...x }) => x;
@@ -95,7 +113,9 @@ r.post('/stores/:id/envios/cruzar', async (c) => {
 // «Es esta»: el equipo elige el pedido de una guía que no cruzó sola (otro nombre y otro DNI)
 r.post('/stores/:id/envios/asignar', async (c) => {
   const b = await body(c);
-  const st = await storeFor(c, b.store_id || c.req.param('id'), 'any');
+  const cur = await storeFor(c, c.req.param('id'), 'any');
+  const st = (await guiaStores(c, cur)).find((x) => x.id === Number(b.store_id || cur.id));
+  if (!st) fail(404, 'No tienes acceso a esa tienda.');
   const u = await requireUser(c);
   const o = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ? AND store_id = ? AND modo = 'agencia'").bind(Number(b.order_id) || 0, st.id).first();
   if (!o) fail(404, 'No encontré ese pedido.');
@@ -147,14 +167,14 @@ r.post('/stores/:id/envios/fotos', async (c) => {
       out.push({ ok: false, text: `${g.archivo}: no parece una guía de Shalom u Olva.` });
       continue;
     }
-    const res = await crossAny(c, st, { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino }, u.id);
+    const res = await crossAny(c, st, { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino, celular: g.celular }, u.id);
     if (res.ok) await guardarFotoGuia(c.env, res.id, files[i]).catch((e) => console.error('foto guia', e));
     if (!res.ok && res.candidatos?.length && /^image\/(jpeg|png)$/.test(files[i].type)) {
       const k = `guias/tmp/${now()}-${i}.${files[i].type === 'image/png' ? 'png' : 'jpg'}`;
       await c.env.MEDIA.put(k, await files[i].arrayBuffer(), { httpMetadata: { contentType: files[i].type } }).catch(() => {});
       res.foto_key = k;
     }
-    if (!res.ok && res.candidatos?.length) res.guia = { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino };
+    if (!res.ok && res.candidatos?.length) res.guia = { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino, celular: g.celular };
     if (res.ok && res.track && c.env.SHALOM_API_KEY) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((o) => trackOrder(c.env, res.store, o, u.id)).catch(() => {}));
     if (res.otra) await bump(c.env, res.store.id);
     out.push({ ...sinStore(res), leido: g, ...(res.ok ? { tienda: res.store.name, store_id: res.store.id, aviso: await avisoOn(res.store) } : {}) });

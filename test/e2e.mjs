@@ -2816,6 +2816,17 @@ try {
     assert.equal(cg.ok, true, cg.text);
     assert.equal(cg.id, fr.resultados[0].id);
     assert.match(cg.text, /un número distinto/);
+    // Otro nombre y otro DNI pero el celular de la guía es el del pedido: se cruza solo
+    fr = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Juliaca\nNombre: Carmen Celular Igual\nDNI: 42220001\nCel: 912 000 013' });
+    cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, { codigo: 'celu', dni: '48880001', orden: '20000013', nombre: 'MARIO OTRO', celular: '912000013' });
+    assert.equal(cg.ok, true, cg.text);
+    assert.equal(cg.id, fr.resultados[0].id, 'cruza por el celular');
+    // Misma ciudad, dos agencias: solo se ofrece la de la agencia exacta de la guía
+    const f1 = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Asoc Las Flores Av 54 (Cerro Colorado, Arequipa)\nNombre: Elena Sanz Vera\nDNI: 42220002\nCel: 912 000 014' });
+    const f2 = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Cerro Colorado Zamacola (Cerro Colorado, Arequipa)\nNombre: Otra Clienta Zamacola\nDNI: 42220003\nCel: 912 000 015' });
+    cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, { codigo: 'flor', dni: '48880002', orden: '20000014', nombre: 'NADIE NADIE', destino: 'AREQUIPA / CERRO COLORADO / ASOC LAS FLORES - AV 54' });
+    assert.equal(cg.ok, false);
+    assert.deepEqual(cg.candidatos.map((k) => k.order_id), [f1.resultados[0].id], `solo la agencia exacta: ${JSON.stringify(cg.candidatos)} (otra ${f2.resultados[0].id})`);
     // Fotos: la IA lee la guía y se cruza sola
     const fd = new FormData();
     fd.append('fotos', new Blob([IMG], { type: 'image/jpeg' }), 'guia1.jpg');

@@ -278,7 +278,7 @@ const fixOrden = (s) => {
   return olva ? `${olva[1]}-${olva[2]}` : dig(t).slice(0, 20);
 };
 
-export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, courier, nombre, destino }, userId, flex = false) {
+export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, courier, nombre, destino, celular }, userId, flex = false) {
   const code = String(codigo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
   const ord = fixOrden(orden);
   const isOlva = courier === 'olva' || /^\d{8}-\d{2}$/.test(ord);
@@ -333,6 +333,16 @@ export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, co
       });
       if (casi.length === 1) { target = casi[0]; via = 'dni1'; }
     }
+    // 1c) el celular de la guía es el del pedido (o el WhatsApp de su chat) y nadie más empata
+    const cel = dig(celular).slice(-9);
+    if (!target && /^9\d{8}$/.test(cel)) {
+      const { results: cs } = await env.DB.prepare(
+        `SELECT o.id FROM orders o LEFT JOIN chats ch ON ch.id = o.chat_id
+         WHERE o.store_id = ? AND o.modo = 'agencia' AND o.status IN ('por_pagar','validado') AND (o.celular LIKE ? OR ch.wa_id LIKE ?) LIMIT 3`
+      ).bind(store.id, `%${cel}`, `%${cel}`).all();
+      const ids = [...new Set(cs.map((x) => x.id))];
+      if (ids.length === 1) { target = reg.find((x) => x.id === ids[0]) || null; if (target) via = 'celular'; }
+    }
     // 2) mismo nombre y apellido (2+ palabras iguales) y nadie más empata
     if (!target && nombre) {
       const w = new Set(nrm(nombre).split(' ').filter((p) => p.length > 2));
@@ -350,7 +360,7 @@ export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, co
   return linkGuide(env, store, target, { ord, code, qr, fecha, isOlva, nombre, d, via }, userId);
 }
 
-const VIA_TXT = { chat: 'el DNI que ella mandó en su chat', nombre: 'el nombre', mano: 'lo que eligió el equipo (misma ciudad)' };
+const VIA_TXT = { chat: 'el DNI que ella mandó en su chat', nombre: 'el nombre', celular: 'el celular', mano: 'lo que eligió el equipo (misma agencia)' };
 
 // Pone la guía en el pedido y lo pasa a Por cobrar
 export async function linkGuide(env, store, target, { ord, code, qr, fecha, isOlva, nombre, d, via }, userId) {
@@ -388,23 +398,31 @@ export function ventanaGuia(fecha) {
 }
 
 export async function candidatosGuia(env, stores, { destino, nombre, fecha }) {
+  const dz = ` ${nrm(destino)} `;
   const toks = [...new Set(nrm(destino).split(' ').filter((p) => p.length >= 4 && !DEST_STOP.has(p)))];
   if (!toks.length || !stores.length) return [];
   const ids = stores.map((s) => s.id);
   const v = ventanaGuia(fecha);
+  // solo pedidos AGENDADOS (pago validado / ✅ PROVINCIA): una guía no sale de un pedido que no se confirmó
   const { results } = await env.DB.prepare(
     `SELECT id, store_id, number, nombre, dni, sede, ciudad, items, total, created_at FROM orders
-     WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia' AND status IN ('por_pagar','validado') AND guia IS NULL
+     WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia' AND status = 'validado' AND guia IS NULL
        ${v ? 'AND ((created_at BETWEEN ? AND ?) OR (status_at BETWEEN ? AND ?))' : ''}
      ORDER BY id DESC LIMIT 3000`
   ).bind(...ids, ...(v ? [v.desde, v.hasta, v.desde, v.hasta] : [])).all();
   const nw = new Set(nrm(nombre).split(' ').filter((p) => p.length > 2));
-  const sc = results.map((x) => {
+  // ¿la agencia del pedido es exactamente la de la guía? (todas las palabras del nombre de la agencia están en el destino)
+  const exacta = (x) => {
+    const ag = nrm(String(x.sede || '').split(/—|\(/)[0]).split(' ').filter((p) => (p.length >= 3 || /^\d+$/.test(p)) && !['shalom', 'olva', 'agencia', 'sede'].includes(p));
+    return ag.some((p) => p.length >= 4 && !DEST_STOP.has(p)) && ag.every((p) => dz.includes(` ${p} `));
+  };
+  let sc = results.map((x) => {
     const lugar = ` ${nrm(`${x.sede || ''} ${x.ciudad || ''}`)} `;
-    let s = toks.filter((t) => lugar.includes(` ${t} `) || lugar.includes(t)).length * 2;
+    let s = exacta(x) ? 100 : toks.filter((t) => lugar.includes(` ${t} `) || lugar.includes(t)).length * 2;
     if (s && nrm(x.nombre).split(' ').some((p) => nw.has(p))) s += 1;
     return [s, x];
   }).filter((a) => a[0] > 0).sort((a, b) => b[0] - a[0]);
+  if (sc.some((a) => a[0] >= 100)) sc = sc.filter((a) => a[0] >= 100);
   if (!sc.length) return [];
   const top = sc[0][0];
   const name = Object.fromEntries(stores.map((s) => [s.id, s.name]));
@@ -421,8 +439,8 @@ export async function candidatosGuia(env, stores, { destino, nombre, fecha }) {
 /* ---------------- Leer fotos de guías con la IA ---------------- */
 
 const READ_PROMPT = (n, rems) => `Te paso ${n} foto(s) de guías de envío peruanas, en orden (foto 1, foto 2, ...). Pueden ser tickets de SHALOM («DATOS TICKET») o boletas de OLVA COURIER. Para CADA foto devuelve un objeto. Responde SOLO un arreglo JSON, un objeto por foto en el mismo orden, con estas claves:
-{"foto":1,"tipo":"shalom"|"olva"|"otro","orden":"","codigo":"","dni":"","nombre":"","destino":"","fecha":"YYYY-MM-DDTHH:MM:SS"}
-Shalom: orden = NRO. ORDEN (8 a 10 dígitos); codigo = CÓDIGO (4 caracteres); dni y nombre = los del DESTINATARIO${rems ? ` (NO el remitente: nunca uses estos DNI: ${rems})` : ' (no el remitente)'}; destino = la agencia de destino con su distrito; fecha = Fecha de emisión.
+{"foto":1,"tipo":"shalom"|"olva"|"otro","orden":"","codigo":"","dni":"","nombre":"","celular":"","destino":"","fecha":"YYYY-MM-DDTHH:MM:SS"}
+Shalom: orden = NRO. ORDEN (8 a 10 dígitos); codigo = CÓDIGO (4 caracteres); dni y nombre = los del DESTINATARIO${rems ? ` (NO el remitente: nunca uses estos DNI: ${rems})` : ' (no el remitente)'}; celular = el teléfono o celular del DESTINATARIO si aparece (9 dígitos, nunca el del remitente); destino = la agencia de destino con su distrito; fecha = Fecha de emisión.
 Olva: orden = el número tipo 02865940-26; codigo = ""; dni = ""; nombre = el nombre que aparece (si viene recortado con *****, ponlo sin los asteriscos); destino = la línea tipo «LA LIBERTAD, CASCAS»; fecha = fecha de emisión + hora en formato 24 h.
 Si un dato no se lee, pon "". No inventes nada.`;
 
@@ -506,7 +524,7 @@ async function readGuidesOnce(env, store, files) {
     return {
       archivo: f.name, tipo: x.tipo === 'olva' ? 'olva' : x.tipo === 'shalom' ? 'shalom' : 'otro',
       orden: String(x.orden || '').replace(/[^\d-]/g, ''), codigo: String(x.codigo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8),
-      dni: dig(x.dni).slice(0, 8), nombre: clip(String(x.nombre || '').replace(/\*+/g, ' ').trim(), 80), destino: clip(String(x.destino || ''), 120), fecha,
+      dni: dig(x.dni).slice(0, 8), celular: /^9\d{8}$/.test(dig(x.celular).slice(-9)) ? dig(x.celular).slice(-9) : '', nombre: clip(String(x.nombre || '').replace(/\*+/g, ' ').trim(), 80), destino: clip(String(x.destino || ''), 120), fecha,
     };
   });
 }
