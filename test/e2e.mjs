@@ -2864,16 +2864,16 @@ try {
     // Crear guías en Shalom Pro: clave por día, en lote, y la 🔒 clave en Provincia
     {
       const coId = (await call('GET', '/api/me')).companies.find((x) => x.role === 'dueno').id;
-      let aj = await call('PUT', `/api/companies/${coId}/shalom-pro/ajustes`, { origen: '1', contenido: 'PAQUETE XS', claves: { lmv: '1010', mjs: '5050', otro: '2525' } });
+      let aj = await call('PUT', `/api/companies/${coId}/shalom-pro/ajustes`, { origen: '1', contenido: 'PAQUETE XS', claves: { lmv: '1010', mjs: '5050' } });
       assert.equal(aj.ajustes.origen.ter_id, 1, JSON.stringify(aj));
-      assert.match((await call('PUT', `/api/companies/${coId}/shalom-pro/ajustes`, { claves: { lmv: '1234', mjs: '5050', otro: '2525' } })).error || '', /seguidas/);
+      assert.match((await call('PUT', `/api/companies/${coId}/shalom-pro/ajustes`, { claves: { lmv: '1234', mjs: '5050' } })).error || '', /seguidas/);
       const fr = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Maria Quispe Mamani\nDNI: 43330001\nCel: 912 000 020' });
       const oid = fr.resultados[0].id;
       const gp = await call('GET', '/api/guias-pro');
       const it = gp.lista.find((x) => x.order_id === oid);
       assert.ok(it && it.agencia?.ter_id === 1 && !it.falta.length, JSON.stringify(it));
       const dow = new Date(Date.now() - 5 * 3600e3).getUTCDay();
-      const esperada = dow === 0 ? '2525' : [1, 3, 5].includes(dow) ? '1010' : '5050';
+      const esperada = [1, 3, 5].includes(dow) ? '1010' : '5050';
       assert.equal(gp.clave_hoy, esperada);
       const cr = await call('POST', '/api/guias-pro/crear', { items: [{ order_id: oid, store_id: sid }] });
       assert.equal(cr.resultados[0].ok, true, JSON.stringify(cr));
@@ -2888,6 +2888,16 @@ try {
       const cob = (await call('GET', '/api/cobranzas')).lista.find((x) => x.id === oid);
       assert.equal(cob?.clave_recojo, esperada);
       assert.equal((await call('POST', '/api/guias-pro/crear', { items: [{ order_id: oid, store_id: sid }] })).resultados[0].ok, false, 'no se crea dos veces');
+      // Clave a mano (2525) en una guía con chat
+      const fr2 = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Rosa Clave Manual\nDNI: 43330002\nCel: 911 111 111' });
+      const ch2 = (await call('GET', `/api/pedidos/${fr2.resultados[0].id}`)).pedido.chat_id;
+      if (ch2) {
+        await call('POST', '/api/guias-pro/crear', { items: [{ order_id: fr2.resultados[0].id, store_id: sid }] });
+        assert.equal((await call('POST', `/api/chats/${ch2}/clave`, { clave: '2525' })).ok, true);
+        const cl = (await call('GET', `/api/stores/${sid}/chats?q=911111111`)).chats.find((x) => x.id === ch2);
+        assert.equal(cl?.clave_recojo, '2525', JSON.stringify(cl));
+        assert.match((await call('POST', `/api/chats/${ch2}/clave`, { clave: '12' })).error || '', /4 números/);
+      }
     }
     // Avisos de otra tienda (admin): sin run solo muestra
     assert.ok(Array.isArray((await call('POST', '/api/admin/avisos', { store: sid, keys: ['enviado'] })).avisos));

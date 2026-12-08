@@ -29,6 +29,7 @@ import { loadPlan } from './billing.js';
 import { mailReady, sendCode, checkCode, sendReset } from './correo.js';
 import { signupInfo, connectSignup, coexSync, parseCoex } from './signup.js';
 import { cfgEfectivo, claveDelDia } from './crearguias.js';
+import { addEvent } from './orders.js';
 
 const api = new Hono();
 const H24 = 24 * 3600e3;
@@ -1055,6 +1056,22 @@ api.get('/stores/:id/chats', async (c) => {
     for (const x of pin) if (!have.has(x.id)) results.push(x);
   }
   return c.json({ t, chats: await conClave(c.env, st, await attachLabels(db, results)), more });
+});
+
+// 🔒 Cambiar la clave de recojo de su guía (p. ej. 2525 cuando un día no se pudo registrar y se usó otra clave)
+api.post('/chats/:id/clave', async (c) => {
+  const { chat, store } = await chatFor(c, c.req.param('id'));
+  const b = await body(c);
+  const v = String(b.clave || '').trim();
+  if (v && !/^\d{4}$/.test(v)) fail(400, 'La clave son 4 números.');
+  const o = await c.env.DB.prepare("SELECT id, number FROM orders WHERE chat_id = ? AND modo = 'agencia' AND guia IS NOT NULL AND status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') ORDER BY id DESC LIMIT 1").bind(chat.id).first();
+  if (!o) fail(404, 'Esta clienta no tiene una guía en camino.');
+  const u = await requireUser(c);
+  await c.env.DB.prepare('UPDATE orders SET clave = ?, updated_at = ? WHERE id = ?').bind(v || null, now(), o.id).run();
+  await addEvent(c.env, o.id, 'edicion', v ? `Clave de recojo cambiada a mano: ${v}` : 'Clave de recojo: vuelve a la del día', u.id).catch(() => {});
+  await c.env.DB.prepare('UPDATE chats SET updated_at = ? WHERE id = ?').bind(now(), chat.id).run();
+  await bump(c.env, store.id);
+  return c.json({ ok: true });
 });
 
 api.get('/chats/:id', async (c) => {

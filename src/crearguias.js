@@ -1,5 +1,5 @@
 // Crear guías de Shalom desde Control Total (Shalom API → cuenta de Shalom Pro de la empresa).
-// Clave de recojo: si la empresa tiene «claves por día» (Jordan: lun/mié/vie 1010 · mar/jue/sáb 5050 · otros 2525),
+// Clave de recojo: si la empresa tiene «claves por día» (Jordan: lun/mié/vie 1010 · mar/jue/sáb/dom 5050),
 // todas las guías del día llevan esa clave y se crean en lote (POST /account/register-bulk = 1 operación por lote).
 // Si no, cada guía lleva su clave al azar (POST /account/register = 1 operación por guía).
 // La clave queda en el pedido (orders.clave) y se ve arriba del chat con un candado.
@@ -42,7 +42,7 @@ export async function guardarCfg(env, companyId, b) {
     if (!b.claves) next.claves = null;
     else {
       const c = {};
-      for (const k of ['lmv', 'mjs', 'otro']) {
+      for (const k of ['lmv', 'mjs']) {
         const v = String(b.claves[k] || '').trim();
         if (!/^\d{4}$/.test(v)) fail(400, 'Cada clave de recojo son 4 números.');
         const d = [...v].map(Number);
@@ -73,11 +73,12 @@ export async function cfgEfectivo(env, companyId) {
   return { ...own, de: companyId };
 }
 
-// Clave del día (hora de Lima): lun/mié/vie · mar/jue/sáb · domingo (y días sin registro)
+// Clave del día (hora de Lima): lun/mié/vie · mar/jue/sáb; el domingo sale como sábado (Jordan, 8 dic).
+// Una clave distinta (p. ej. 2525 cuando un día no se pudo registrar) se pone a mano en esa guía (orders.clave).
 export function claveDelDia(claves, t = now(), tz = 'America/Lima') {
   if (!claves) return null;
   const dow = localParts(t, tz).dow;
-  return dow === 0 ? claves.otro : [1, 3, 5].includes(dow) ? claves.lmv : claves.mjs;
+  return [1, 3, 5].includes(dow) ? claves.lmv : claves.mjs;
 }
 
 // Clave de una guía ya enviada: la guardada o la del día en que salió
