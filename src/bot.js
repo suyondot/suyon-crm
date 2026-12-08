@@ -1331,7 +1331,8 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   // Distrito de Lima (caso real Sally, 8 dic): si lo dice al inicio («Son de Lima», «Santa Anita»), la IA solo
   // pedía la talla y no decía cuándo llega; en una zona con cobertura a medias (Carabayllo) la pasaba a la asesora
   // y la clienta se iba. Ahora: con cobertura → le dice ya el día y el horario; a medias → pregunta ella el punto.
-  else {
+  let horarioLima = null;
+  if (!(zonaTxt && lugarLima(zonaTxt) === 'prov')) {
     const txtLima = [...nuevos.slice(-3), vars.distrito].filter(Boolean).join(' ');
     const dLima = distritoLimaDe(txtLima);
     if (dLima) {
@@ -1343,6 +1344,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
       } else if (dLima.solo && !dicho) {
         system += `\n\n## LA CLIENTA ES DE LIMA\nDijo que es de Lima pero no su distrito: en ESTA respuesta dile que en Lima el envío es GRATIS con nuestro motorizado, que llega ${entregaDia(now(), settings.timezone, settings)} ${horario} y que paga al recibir, y pregúntale su distrito (si falta la talla, pregúntala en el mismo mensaje, en una sola pregunta).`;
       } else if (!z && !dicho) {
+        horarioLima = { horario, dia: entregaDia(now(), settings.timezone, settings), nombre: dLima.nombre };
         system += `\n\n## LA CLIENTA ES DE ${dLima.texto.toUpperCase()} (Lima, con cobertura)\nEn ESTA respuesta dile ya cuándo le llega, aunque todavía falten la talla o los colores: «A ${dLima.nombre} te lo llevamos ${entregaDia(now(), settings.timezone, settings)} con nuestro motorizado, ${horario} 🛵 Delivery GRATIS y pagas recién al recibir 💵». Luego sigue con lo que falte (una sola pregunta). Si solo dijo «Lima» sin distrito, pregúntale su distrito y dile que en Lima el envío es GRATIS y paga al recibir.`;
       }
     }
@@ -1609,6 +1611,21 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
         return `${pre}${cur}: ${corta || sedeCorta(sede)}${emo.startsWith(' ') ? emo : ` ${emo}`}`;
       }) };
     });
+  }
+  // Clienta de Lima con cobertura: si la IA dijo el día pero se olvidó el horario, se agrega (caso real Sally 8 dic)
+  if (sendIt && horarioLima && Array.isArray(reply.mensajes)) {
+    const txts = reply.mensajes.map((m) => String(m.texto || ''));
+    const conHora = txts.some((t) => /(2|dos) (y|a) (8|ocho)|p\.? ?m\b/i.test(t) || t.includes(horarioLima.horario));
+    if (!conHora) {
+      const i = txts.findIndex((t) => /te lo (llevamos|llevo|entregamos)|llega (hoy|mañana)/i.test(t));
+      if (i >= 0) {
+        const t = txts[i];
+        const nuevo = /con nuestro motorizado/i.test(t) ? t.replace(/con nuestro motorizado/i, (m) => `${m}, ${horarioLima.horario}`) : t.replace(/(hoy|mañana|el (lunes|martes|miércoles|jueves|viernes|sábado))\b/i, (m) => `${m} ${horarioLima.horario}`);
+        reply.mensajes[i] = { ...reply.mensajes[i], texto: nuevo === t ? `${t} (${horarioLima.horario})` : nuevo };
+      } else {
+        reply.mensajes.unshift({ texto: `¡Genial! 🛵 A ${horarioLima.nombre} te lo llevamos ${horarioLima.dia} con nuestro motorizado, ${horarioLima.horario}. Delivery GRATIS y pagas recién al recibir 💵` });
+      }
+    }
   }
   // «✅ PEDIDO LISTO» lo manda el equipo al poner ✅ LIMA (Mensaje al agendar): la IA no lo repite (pedido de Jordan, 2 dic)
   if (sendIt && cfgOf(store).al_agendar?.on) {
