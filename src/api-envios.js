@@ -4,7 +4,7 @@ import { anthropicKeyFor } from './billetera.js';
 import { now, fail, localDay } from './util.js';
 import { storeFor, requireUser, loadAccess } from './auth.js';
 import { getOrder, addEvent, shape } from './orders.js';
-import { setOrderStatus } from './automations.js';
+import { setOrderStatus, loadAutos } from './automations.js';
 import { trackOrder } from './rastreo.js';
 import { listaCobranzas } from './cobranza.js';
 import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
@@ -94,6 +94,12 @@ r.post('/stores/:id/envios/fotos', async (c) => {
   const qrs = files.map((_, i) => String(form.get(`qr${i}`) || '').slice(0, 200));
   const leidas = await readGuides(c.env, st, files);
   const out = [];
+  // ¿Le sale sola a la clienta «Tu pedido fue enviado»? (aviso «Guía enviada» de su tienda)
+  const avisos = new Map();
+  const avisoOn = async (s) => {
+    if (!avisos.has(s.id)) avisos.set(s.id, !!(await loadAutos(c.env, s.id)).find((a) => a.key === 'enviado')?.on);
+    return avisos.get(s.id);
+  };
   for (const [i, g] of leidas.entries()) {
     if (g.tipo === 'otro' && !g.orden && !g.dni) {
       out.push({ ok: false, text: `${g.archivo}: no parece una guía de Shalom u Olva.` });
@@ -102,7 +108,7 @@ r.post('/stores/:id/envios/fotos', async (c) => {
     const res = await crossAny(c, st, { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino }, u.id);
     if (res.ok && res.track && c.env.SHALOM_API_KEY) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((o) => trackOrder(c.env, res.store, o, u.id)).catch(() => {}));
     if (res.otra) await bump(c.env, res.store.id);
-    out.push({ ...sinStore(res), leido: g });
+    out.push({ ...sinStore(res), leido: g, ...(res.ok ? { tienda: res.store.name, store_id: res.store.id, aviso: await avisoOn(res.store) } : {}) });
   }
   return c.json({ resultados: out });
 });

@@ -1629,6 +1629,15 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .shb{font-size:11px;font-weight:600;color:#1d4f7a;background:color-mix(in srgb,#2f80c8 14%,transparent);border-radius:10px;padding:1px 7px;white-space:nowrap}
 .chip.shchip .n:empty{display:none}
 .cobwrap{max-width:980px;margin:0 auto;padding:4px 2px 40px}
+.cobguias{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px}
+.cobguias>span{flex:1;min-width:200px;font-size:12.5px;color:var(--muted)}
+.cobupbtn{cursor:pointer;padding:9px 14px;font-weight:700}
+.cobupbtn.off{opacity:.5;pointer-events:none}
+.cobup{border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:10px 14px;margin:0 0 12px;font-size:13px;display:block}
+.cobup ul{margin:4px 0 6px 18px;padding:0}
+.cobup li{margin:2px 0}
+.cobup p{margin:6px 0}
+.cobuph{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .cobtiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}
 .cobtile{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:grid;gap:2px}
 .cobtile b{font-size:22px}

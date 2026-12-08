@@ -5,8 +5,10 @@ let H;
 export function initCobranzas(ctx) {
   H = ctx;
 }
-const CB = { data: null, f: 'todo', tienda: 0, q: '' };
+const CB = { data: null, f: 'todo', tienda: 0, q: '', up: null, subiendo: false, sig: '' };
 export function resetCobranzas() {}
+// Firma de la lista: si no cambió nada, no se redibuja (así no salta la pantalla)
+const firma = (d) => d.lista.map((x) => `${x.id}.${x.status}.${x.unread}.${x.last_msg_at}.${x.pide_clave ? 1 : 0}.${x.guia_codigo || ''}`).join('|');
 const e = (s) => H.esc(s ?? '');
 const DAY = 864e5;
 // Estado de cada clienta (mismo nombre que en el filtro 🟢 Provincia de Chats)
@@ -54,12 +56,115 @@ export async function renderCobranzas(content) {
   else draw(content);
   try {
     CB.data = await H.api('GET', '/cobranzas');
+    CB.sig = firma(CB.data);
     H.setCount(CB.data.lista.filter((x) => x.pide_clave).length);
   } catch (er) {
     if (!CB.data) content.innerHTML = `<div class="empty"><b>No se pudo cargar</b><span>${e(er.message)}</span></div>`;
     return;
   }
   if (H.S.view === 'cobranzas') draw(content);
+  vigilar();
+}
+
+// Se actualiza sola: cada 15 s mientras está abierta (y al volver a la pestaña). Así, apenas pones ✅ PROVINCIA
+// en un chat o se registra una guía, la clienta aparece o cambia de estado aquí sin tocar nada.
+let timer = null;
+function vigilar() {
+  if (timer) return;
+  const tick = async () => {
+    if (H.S.view !== 'cobranzas' || document.hidden || CB.subiendo) return;
+    const q = document.querySelector('#cobq');
+    if (q && document.activeElement === q) return;
+    try {
+      const d = await H.api('GET', '/cobranzas');
+      H.setCount(d.lista.filter((x) => x.pide_clave).length);
+      const s = firma(d);
+      if (s === CB.sig) return;
+      CB.data = d;
+      CB.sig = s;
+      const content = document.querySelector('.content');
+      if (H.S.view !== 'cobranzas' || !content) return;
+      const box = content.querySelector('.cobinbox');
+      const top = box ? box.scrollTop : 0;
+      const ctop = content.scrollTop;
+      draw(content);
+      const nb = content.querySelector('.cobinbox');
+      if (nb) nb.scrollTop = top;
+      content.scrollTop = ctop;
+    } catch {
+      /* sin conexión: se intenta en la siguiente vuelta */
+    }
+  };
+  timer = setInterval(tick, 15e3);
+  document.addEventListener('visibilitychange', () => !document.hidden && tick());
+}
+
+// Fotos de guías desde aquí: la IA lee cada una (orden, código, DNI), la cruza con su pedido en cualquiera de tus
+// tiendas y el pedido pasa a 🚚 En camino. Si la tienda tiene prendido «Guía enviada», a la clienta le llega sola.
+async function leerQRs(files) {
+  if (!('BarcodeDetector' in window)) return files.map(() => '');
+  try {
+    const det = new window.BarcodeDetector({ formats: ['qr_code'] });
+    return await Promise.all(files.map(async (f) => {
+      try {
+        const r = await det.detect(await createImageBitmap(f));
+        return r[0]?.rawValue || '';
+      } catch {
+        return '';
+      }
+    }));
+  } catch {
+    return files.map(() => '');
+  }
+}
+async function subirGuias(content, files) {
+  files = files.filter((f) => /^image\//.test(f.type));
+  if (!files.length) return H.toast('Elige fotos de las guías');
+  CB.subiendo = true;
+  CB.up = { total: files.length, hechas: 0, res: [] };
+  draw(content);
+  const storeId = CB.tienda || H.S.storeId;
+  for (let i = 0; i < files.length; i += 10) {
+    const lote = files.slice(i, i + 10);
+    const qrs = await leerQRs(lote);
+    const fd = new FormData();
+    lote.forEach((f, j) => {
+      fd.append('fotos', f, f.name || `guia-${i + j + 1}.jpg`);
+      if (qrs[j]) fd.append(`qr${j}`, qrs[j]);
+    });
+    try {
+      const r = await H.api('POST', `/stores/${storeId}/envios/fotos`, fd);
+      CB.up.res.push(...r.resultados);
+    } catch (er) {
+      CB.up.res.push(...lote.map((f) => ({ ok: false, text: `${f.name || 'Foto'}: ${er.message}` })));
+    }
+    CB.up.hechas = Math.min(files.length, i + 10);
+    if (H.S.view === 'cobranzas') draw(content);
+  }
+  CB.subiendo = false;
+  try {
+    CB.data = await H.api('GET', '/cobranzas');
+    CB.sig = firma(CB.data);
+  } catch {
+    /* se actualiza en la siguiente vuelta */
+  }
+  if (H.S.view === 'cobranzas') draw(content);
+  const ok = CB.up.res.filter((x) => x.ok).length;
+  H.toast(`📸 ${ok} de ${files.length} guías registradas`);
+}
+function panelSubida() {
+  const u = CB.up;
+  if (!u) return '';
+  if (CB.subiendo) return `<div class="cobup"><span class="spin"></span> Leyendo las guías… ${u.hechas} de ${u.total}. No cierres esta pantalla.</div>`;
+  const ok = u.res.filter((x) => x.ok);
+  const mal = u.res.filter((x) => !x.ok);
+  const sin = [...new Set(ok.filter((x) => !x.aviso).map((x) => x.tienda))];
+  return `<div class="cobup">
+    <div class="cobuph"><b>📸 ${ok.length} de ${u.total} guías registradas</b><button class="iconbtn sm" data-cobupx>Cerrar</button></div>
+    ${ok.length ? `<p>${ok.length - ok.filter((x) => !x.aviso).length ? '📲 A cada clienta le llega sola «Tu pedido fue enviado» desde el WhatsApp de su tienda (una por minuto, de 8 a. m. a 10 p. m.). Ya están en 🚚 En camino.' : 'Ya están en 🚚 En camino.'}${sin.length ? ` <b>⚠️ En ${e(sin.join(', '))} el aviso «Guía enviada» está apagado:</b> a esas clientas no les llegó mensaje (se prende en Configuración → Pedidos).` : ''}</p>` : ''}
+    ${mal.length ? `<p><b>Revisa estas ${mal.length} (crúzalas a mano en Envíos → Registro):</b></p><ul>${mal.map((x) => `<li>${e(x.text)}</li>`).join('')}</ul>` : ''}
+    ${ok.length ? `<details><summary>Ver las que se registraron</summary><ul>${ok.map((x) => `<li>${e(x.text)}</li>`).join('')}</ul></details>` : ''}
+  </div>`;
 }
 
 // Una fila por clienta (si tiene dos pedidos, el más reciente)
@@ -101,6 +206,11 @@ function draw(content) {
       <button class="cobtile" data-cobf="agencia"><b>${cnt('agencia')}</b><span>📦 En agencia</span></button>
       <div class="cobtile"><b>${soles(porCobrar)}</b><span>Por cobrar en agencia</span></div>
     </div>
+    <div class="cobguias">
+      <label class="iconbtn btn-solid cobupbtn${CB.subiendo ? ' off' : ''}"><input type="file" id="cobfotos" accept="image/*" multiple hidden ${CB.subiendo ? 'disabled' : ''}>📸 Subir fotos de guías</label>
+      <span>Sube todas las de hoy juntas (de cualquier tienda): se cruzan solas con su clienta, pasan a 🚚 En camino y a ella le llega el aviso.</span>
+    </div>
+    ${panelSubida()}
     <div class="cobbar">
       <div class="search"><span aria-hidden="true">⌕</span><input id="cobq" type="search" placeholder="Buscar nombre, celular, DNI, código" value="${e(CB.q)}" autocomplete="off"></div>
       ${d.tiendas.length > 1 ? `<select id="cobt" aria-label="Tienda"><option value="0">Todas las tiendas</option>${d.tiendas.map((t) => `<option value="${t.id}" ${CB.tienda === t.id ? 'selected' : ''}>${e(t.name)}</option>`).join('')}</select>` : ''}
@@ -136,7 +246,14 @@ function draw(content) {
   };
   const ts = content.querySelector('#cobt');
   if (ts) ts.onchange = () => ((CB.tienda = Number(ts.value)), draw(content));
+  const fi = content.querySelector('#cobfotos');
+  if (fi) fi.onchange = () => {
+    const files = [...fi.files];
+    fi.value = '';
+    if (files.length) subirGuias(content, files);
+  };
   content.onclick = (ev) => {
+    if (ev.target.closest('[data-cobupx]')) return ((CB.up = null), draw(content));
     const f = ev.target.closest('[data-cobf]');
     if (f) {
       CB.f = f.dataset.cobf;
