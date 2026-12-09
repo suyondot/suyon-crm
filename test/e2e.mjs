@@ -3323,6 +3323,9 @@ try {
     assert.equal(g1.guardados[0].name, 'Jumper Jean');
     assert.equal(g1.guardados[0].flujos[0], 'Ventas Jumper Jean');
     await call('POST', '/api/admin/bot-ajustes', { store: ns.store_id, ia_prompt: 'Polo cuello mao', borrar_archivos: true });
+    const conArch = await call('POST', '/api/admin/bot-ajustes', { store: ns.store_id, copiar_archivos: { from: st.id, keys: [ver.from.assets[0]?.key].filter(Boolean) } });
+    assert.deepEqual(conArch.resumen.assets.map((x) => x.key), ver.from.assets.slice(0, 1).map((x) => x.key), 'copia archivos de otra tienda');
+    await call('POST', '/api/admin/bot-ajustes', { store: ns.store_id, borrar_archivos: true });
     await call('PATCH', `/api/stores/${ns.store_id}/pedidos-config`, { producto: 'Polo Cuello Mao', precios: { 2: 79, 3: 99 } });
     const act = await call('POST', `/api/stores/${ns.store_id}/guardados/${g1.guardados[0].id}/activar`);
     assert.equal(act.activo, 'Jumper Jean', JSON.stringify(act));

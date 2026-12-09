@@ -673,6 +673,20 @@ r.post('/admin/bot-ajustes', async (c) => {
     if (!f) fail(404, 'Ese flujo no es de esa tienda.');
     return c.json({ graph: JSON.parse(f.graph), resumen: await botResumen(c.env, id) });
   }
+  // Copiar archivos de otra tienda ({ from, keys: [claves] }): copia propia en R2; si ya existe la clave, se reemplaza
+  if (b.copiar_archivos?.from && Array.isArray(b.copiar_archivos.keys)) {
+    for (const k of b.copiar_archivos.keys.map(String)) {
+      const a = await db.prepare('SELECT * FROM bot_assets WHERE store_id = ? AND key = ?').bind(Number(b.copiar_archivos.from), k).first();
+      const obj = a && (await c.env.MEDIA.get(a.r2_key));
+      if (!obj) continue;
+      const r2 = `s${id}/bot/${k}-${t}`;
+      await c.env.MEDIA.put(r2, await obj.arrayBuffer(), { httpMetadata: { contentType: a.mime } });
+      await db.batch([
+        db.prepare('DELETE FROM bot_assets WHERE store_id = ? AND key = ?').bind(id, k),
+        db.prepare('INSERT INTO bot_assets (store_id, key, name, mime, size, r2_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, k, a.name, a.mime, a.size, r2, t),
+      ]);
+    }
+  }
   // Borrar archivos del bot (true = todos; [claves] = esos). R2 no se toca: un producto guardado los puede seguir usando
   if (b.borrar_archivos) {
     if (Array.isArray(b.borrar_archivos)) for (const k of b.borrar_archivos) await db.prepare('DELETE FROM bot_assets WHERE store_id = ? AND key = ?').bind(id, String(k)).run();
