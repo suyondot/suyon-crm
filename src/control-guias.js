@@ -81,7 +81,7 @@ function proceso(o, x) {
 export async function controlGuias(env, tiendas, q = {}) {
   const re = /^\d{4}-\d{2}-\d{2}$/;
   const hoy = localDay(now(), TZ);
-  const desde = re.test(q.desde || '') ? q.desde : '2026-12-07';
+  const desde = re.test(q.desde || '') ? q.desde : '2026-12-06';
   const hasta = re.test(q.hasta || '') ? q.hasta : hoy;
   const ini = diaMs(desde);
   const fin = diaMs(hasta) + 864e5;
