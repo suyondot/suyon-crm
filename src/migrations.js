@@ -910,6 +910,11 @@ export const MIGRATIONS = [
       `CREATE INDEX bot_guardados_store ON bot_guardados (store_id, created_at DESC)`,
     ],
   },
+  {
+    id: 52,
+    name: 'Tiendas que la persona cuenta como suyas en «Todas mis tiendas» (elegidas a mano)',
+    sql: [`ALTER TABLE users ADD COLUMN mis_tiendas TEXT`],
+  },
 ];
 
 let ready = null;

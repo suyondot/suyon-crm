@@ -84,7 +84,7 @@ async function mePayload(c) {
   const demos = demosRow?.n || 0;
   const soporte = plan?.contact || null;
   return {
-    user: { id: a.user.id, name: a.user.name, email: a.user.email, is_admin: !!a.user.is_admin, email_ok: a.user.email_ok !== 0 },
+    user: { id: a.user.id, name: a.user.name, email: a.user.email, is_admin: !!a.user.is_admin, email_ok: a.user.email_ok !== 0, mis_tiendas: (() => { try { const x = JSON.parse(a.user.mis_tiendas || 'null'); return Array.isArray(x) ? x : null; } catch { return null; } })() },
     demos_nuevas: demos,
     ia_saldo: iaSaldo,
     soporte,
@@ -235,6 +235,21 @@ api.post('/me/password', async (c) => {
 });
 
 // Seguridad (7 dic): en qué equipos está abierta mi cuenta, y cerrar los que no reconozco
+// Cuáles tiendas son suyas para «Todas mis tiendas» (Reportes y Control de guías). Vacío = vuelve a la regla de siempre.
+api.put('/me/mis-tiendas', async (c) => {
+  const a = await loadAccess(c);
+  let b = {};
+  try {
+    b = await c.req.json();
+  } catch {}
+  const ok = new Set(a.stores.filter((s) => s.role === 'dueno' || s.role === 'tienda').map((s) => s.id));
+  const ids = Array.isArray(b.ids) ? [...new Set(b.ids.map(Number).filter((x) => ok.has(x)))] : [];
+  a.user.mis_tiendas = ids.length ? JSON.stringify(ids) : null;
+  await c.env.DB.prepare('UPDATE users SET mis_tiendas = ? WHERE id = ?').bind(a.user.mis_tiendas, a.user.id).run();
+  olvidarSesiones(a.user.id);
+  return c.json(await mePayload(c));
+});
+
 api.get('/me/sesiones', async (c) => {
   const u = await requireUser(c);
   const { results } = await c.env.DB.prepare('SELECT id, created_at, last_seen, user_agent, place FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY COALESCE(last_seen, created_at) DESC LIMIT 30')

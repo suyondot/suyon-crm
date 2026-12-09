@@ -269,10 +269,10 @@ async function calcGanancia(db0, st, q) {
 /* ---------- Todas mis tiendas juntas (pedido de Jordan, 7 dic): cada tienda se calcula con sus costos y se suma ---------- */
 const SUMA = ['meta', 'tiktok', 'gasto', 'leads', 'agendados', 'entregados', 'caidos', 'pendientes', 'sin_agendar', 'ventas', 'ventas_entregadas', 'ganancia_real', 'ganancia_est'];
 r.get('/ganancia-total', async (c) => {
-  const { stores } = await loadAccess(c);
-  // Solo las tiendas que son suyas: el dueño de la empresa no suma las tiendas de otra persona (ia_ajena);
-  // un dueño de tienda suma las que le asignaron
-  const mias = stores.filter((s) => !s.company_blocked && (s.role === 'tienda' || (s.role === 'dueno' && !s.ia_ajena)));
+  const { stores, user } = await loadAccess(c);
+  // Solo las tiendas que son suyas: las que eligió a mano o, si no eligió, las de su empresa sin las de otra persona
+  const { misTiendas } = await import('./api-reportes.js');
+  const mias = misTiendas(stores, user);
   const q = c.req.query();
   const res = [];
   for (let i = 0; i < mias.length; i += 4) {

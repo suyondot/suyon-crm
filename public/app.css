@@ -1700,3 +1700,13 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .cgrow:hover{background:var(--hover,rgba(0,0,0,.03))}
 .cgrow.bad{opacity:.75}
 .cgrow small{color:var(--muted)}
+/* Control de guías (Provincia) */
+.cobmodo { margin: 0 0 4px; }
+.ctday { margin: 16px 0 6px; font-size: 14px; text-transform: capitalize; }
+.ctable { overflow-x: auto; }
+.ctable td { vertical-align: top; font-size: 13px; }
+.ctable td:last-child { min-width: 240px; }
+.ctable tr[data-ctchat] { cursor: pointer; }
+.ctable tr[data-ctchat]:hover td { background: rgba(123, 31, 58, 0.05); }
+.mtpick { margin: 8px 0; }
+.mtlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 12px; }

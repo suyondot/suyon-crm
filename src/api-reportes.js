@@ -621,8 +621,20 @@ r.get('/stores/:id/embudo', async (c) => {
 // Cada persona ve sumadas SOLO sus tiendas: el dueño de la empresa, las suyas (sin las de otras personas, ia_ajena);
 // el dueño de tienda, las que le asignaron; el alumno, las de su empresa. Se arma pidiendo el reporte de cada tienda
 // (el mismo de «Esta tienda», con los mismos permisos) y sumándolos.
-export function misTiendas(stores) {
-  return stores.filter((s) => !s.company_blocked && (s.role === 'tienda' || (s.role === 'dueno' && !s.ia_ajena)));
+// (9 dic, Jordan) Si la persona eligió a mano cuáles son suyas (users.mis_tiendas), cuentan solo esas.
+export function elegidasDe(user) {
+  try {
+    const a = JSON.parse(user?.mis_tiendas || 'null');
+    return Array.isArray(a) ? a.map(Number).filter(Boolean) : null;
+  } catch {
+    return null;
+  }
+}
+export function misTiendas(stores, user) {
+  const base = stores.filter((s) => !s.company_blocked && (s.role === 'tienda' || s.role === 'dueno'));
+  const el = elegidasDe(user);
+  if (el?.length) return base.filter((s) => el.includes(s.id));
+  return base.filter((s) => s.role === 'tienda' || !s.ia_ajena);
 }
 
 async function deCadaTienda(c, tiendas, pathOf) {
@@ -661,8 +673,8 @@ const sumarTop = (listas, n = 10) => {
 
 r.get('/reportes-total', async (c) => {
   const { loadAccess } = await import('./auth.js');
-  const { stores } = await loadAccess(c);
-  const tiendas = misTiendas(stores);
+  const { stores, user } = await loadAccess(c);
+  const tiendas = misTiendas(stores, user);
   const q = c.req.query();
   const re = /^\d{4}-\d{2}-\d{2}$/;
   const desde = re.test(q.desde || '') ? q.desde : localDay(now(), 'America/Lima');

@@ -1,4 +1,5 @@
 // Reportes: números rápidos de la tienda con gráficos simples
+import { misTiendasDe, candidatas, elegirHtml, guardarElegidas } from './mistiendas.js';
 let H;
 export function initReportes(ctx) {
   H = ctx;
@@ -30,7 +31,7 @@ export function resetReportes() {
 }
 
 // Mis tiendas: las que son de esta persona (el dueño no suma las tiendas de otras personas)
-const misTiendas = () => (H.S.me?.stores || []).filter((s) => s.role === 'tienda' || (s.role === 'dueno' && !s.ia_ajena));
+const misTiendas = () => misTiendasDe(H.S.me);
 const todas = () => R.gscope === 'todas' && misTiendas().length > 1;
 // Vistas: Resumen · Embudo (solo mensajes) · Dinero (solo quien maneja la tienda)
 const views = () => todas()
@@ -56,6 +57,21 @@ export async function renderReportes(content) {
     </div>
     <div id="repbody"><div class="empty" style="padding:60px"><span class="spin"></span></div></div>
   </div>`;
+  const mtp = content.querySelector('[data-mtpick]');
+  if (mtp) mtp.onclick = () => ((R.pick = !R.pick), renderReportes(content));
+  const mtx = content.querySelector('[data-mtx]');
+  if (mtx) mtx.onclick = () => ((R.pick = false), renderReportes(content));
+  const mts = content.querySelector('[data-mtsave]');
+  if (mts) mts.onclick = async () => {
+    try {
+      await guardarElegidas(content, H);
+      R.pick = false;
+      R.data = null;
+      renderReportes(content);
+    } catch (er) {
+      H.toast(er.message);
+    }
+  };
   content.querySelectorAll('[data-gscope]').forEach((b) => (b.onclick = () => {
     if (R.gscope === b.dataset.gscope) return;
     R.gscope = b.dataset.gscope;
@@ -399,8 +415,9 @@ const ddmm = (d) => `${d.slice(8)}/${d.slice(5, 7)}`;
 // Esta tienda / Todas mis tiendas: arriba de todos los reportes (solo si maneja más de una tienda suya)
 function gscopeBar() {
   const mias = misTiendas();
-  if (mias.length < 2) return '';
-  return `<div class="gscope" role="tablist">${[['tienda', `Esta tienda · ${e(H.store()?.name || '')}`], ['todas', `Todas mis tiendas (${mias.length})`]].map(([k, l]) => `<button class="chip" data-gscope="${k}" aria-pressed="${(k === 'todas') === todas()}">${l}</button>`).join('')}</div>`;
+  const puede = candidatas(H.S.me).length > 1;
+  if (mias.length < 2 && !puede) return '';
+  return `<div class="gscope" role="tablist">${mias.length > 1 ? [['tienda', `Esta tienda · ${e(H.store()?.name || '')}`], ['todas', `Todas mis tiendas (${mias.length})`]].map(([k, l]) => `<button class="chip" data-gscope="${k}" aria-pressed="${(k === 'todas') === todas()}">${l}</button>`).join('') : ''}${puede ? '<button class="chip" data-mtpick>✏️ Elegir mis tiendas</button>' : ''}</div>${R.pick ? elegirHtml(H.S.me) : ''}`;
 }
 function bindGscope() {}
 

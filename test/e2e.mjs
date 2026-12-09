@@ -1518,6 +1518,14 @@ try {
     assert.equal(gt.totales.gasto, 88, JSON.stringify(gt.totales));
     assert.ok(gt.tiendas.length >= 1 && gt.tiendas.some((x) => x.id === store.id && x.gasto === 88), JSON.stringify(gt.tiendas));
     assert.equal(gt.totales.agendados, gt.tiendas.reduce((a, x) => a + x.agendados, 0));
+    // Elegir a mano cuáles son mis tiendas: solo esas se suman (ids ajenos se ignoran); vacío = regla de siempre
+    const mt = await call('PUT', '/api/me/mis-tiendas', { ids: [store.id, 999999] });
+    assert.deepEqual(mt.user.mis_tiendas, [store.id]);
+    const gt1 = await call('GET', `/api/ganancia-total?desde=${hoy}&hasta=${hoy}`);
+    assert.deepEqual(gt1.tiendas.map((x) => x.id), [store.id]);
+    const cg = await call('GET', `/api/control-guias?desde=${hoy}&hasta=${hoy}`);
+    assert.ok(cg.tiendas.length === 1 && cg.tiendas[0].id === store.id && Array.isArray(cg.filas), JSON.stringify(cg).slice(0, 300));
+    assert.equal((await call('PUT', '/api/me/mis-tiendas', { ids: [] })).user.mis_tiendas, null);
     // Reportes de todas mis tiendas juntas: resumen, dinero y embudo
     const rt = await call('GET', `/api/reportes-total?tipo=resumen&desde=${hoy}&hasta=${hoy}`);
     assert.ok(rt.tiendas.some((x) => x.id === store.id && !x.error), JSON.stringify(rt.tiendas));
@@ -1603,6 +1611,11 @@ try {
     await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH3', timestamp: ts(), type: 'image', image: { id: 'MEDIA_IMG1', mime_type: 'image/jpeg' } }] }));
     await new Promise((r) => setTimeout(r, 800));
     assert.equal(toWa().length, nr);
+    // 📋 Control de guías: el pedido sale como Enviado (tiene guía) con su paso
+    const hoyL = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
+    const ctl = await call('GET', `/api/control-guias?desde=${hoyL}&hasta=${hoyL}`);
+    const fc = ctl.filas.find((x) => x.id === p.id);
+    assert.ok(fc && fc.estado === 'enviado' && fc.proceso, JSON.stringify(ctl).slice(0, 600));
     await call('PATCH', `/api/stores/${store.id}/autos/enviado`, { on: false });
     await call('PATCH', `/api/stores/${store.id}/autos/en_agencia`, { on: false });
     assert.equal((await call('DELETE', `/api/pedidos/${p.id}`)).ok, true);

@@ -68,7 +68,7 @@ export async function currentUser(c) {
       return c.get('user');
     }
     user = await c.env.DB.prepare(
-      `SELECT u.id, u.email, u.name, u.is_admin, u.email_ok, s.expires_at, s.last_seen FROM sessions s JOIN users u ON u.id = s.user_id
+      `SELECT u.id, u.email, u.name, u.is_admin, u.email_ok, u.mis_tiendas, s.expires_at, s.last_seen FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.id = ? AND s.expires_at > ? AND u.disabled = 0`
     ).bind(id, now()).first();
     // Renueva la sesión si le quedan menos de 15 días; anota el último uso (como mucho una vez por hora)

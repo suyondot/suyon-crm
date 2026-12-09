@@ -7,6 +7,8 @@ import { getOrder, addEvent, shape } from './orders.js';
 import { setOrderStatus, loadAutos } from './automations.js';
 import { trackOrder } from './rastreo.js';
 import { listaCobranzas } from './cobranza.js';
+import { controlGuias } from './control-guias.js';
+import { misTiendas } from './api-reportes.js';
 import { guardarFotoGuia } from './guias.js';
 import { porCrear, crearGuias, cfgEfectivo, claveDelDia } from './crearguias.js';
 import { shpInstanceFor, shpKeyFor } from './shalompro.js';
@@ -87,6 +89,12 @@ async function crossAny(c, st, g, userId) {
   return { ...res, store: st, candidatos, text: `${res.text} Busqué en todas tus tiendas.${candidatos.length ? ' ¿Es alguna de estas?' : ''}` };
 }
 const sinStore = ({ store, ...x }) => x;
+
+// Control de guías: cada pedido de provincia agendado de MIS tiendas, por fecha, con su estado y en qué paso está
+r.get('/control-guias', async (c) => {
+  const { user, stores } = await loadAccess(c);
+  return c.json(await controlGuias(c.env, misTiendas(stores, user), c.req.query()));
+});
 
 // Cobranzas: todas las tiendas juntas (quien puede ver chats)
 r.get('/cobranzas', async (c) => {

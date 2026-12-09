@@ -1,11 +1,12 @@
 // Provincia (antes «Cobranzas», 7 dic 2026, pedido de Jordan): TODOS los WhatsApp juntos en un solo lugar, como una
 // bandeja: las clientas de provincia agendadas (por enviar guía), con guía en camino, en agencia, que falta abonar y
 // las que recogieron hace poco. Arriba las que mandaron su captura o piden la clave (🔑). Tocar una abre su chat.
+import { elegirHtml, guardarElegidas, candidatas, misTiendasDe } from './mistiendas.js';
 let H;
 export function initCobranzas(ctx) {
   H = ctx;
 }
-const CB = { data: null, f: 'todo', tienda: 0, q: '', up: null, subiendo: false, sig: '', cg: null };
+const CB = { data: null, f: 'todo', tienda: 0, q: '', up: null, subiendo: false, sig: '', cg: null, modo: 'bandeja', ct: null, ctf: 'todo', ctr: 'desde', ctd: '2026-12-07', cth: '', pick: false };
 export function resetCobranzas() {}
 // Firma de la lista: si no cambió nada, no se redibuja (así no salta la pantalla)
 const firma = (d) => d.lista.map((x) => `${x.id}.${x.status}.${x.unread}.${x.last_msg_at}.${x.pide_clave ? 1 : 0}.${x.guia_codigo || ''}`).join('|');
@@ -63,6 +64,7 @@ export async function renderCobranzas(content) {
     return;
   }
   if (H.S.view === 'cobranzas') draw(content);
+  if (CB.modo === 'control') cargarControl(content);
   vigilar();
 }
 
@@ -73,6 +75,7 @@ function vigilar() {
   if (timer) return;
   const tick = async () => {
     if (H.S.view !== 'cobranzas' || document.hidden || CB.subiendo || CB.cg) return;
+    if (CB.modo === 'control') return cargarControl(document.querySelector('.content'), true);
     const q = document.querySelector('#cobq');
     if (q && document.activeElement === q) return;
     try {
@@ -312,7 +315,143 @@ function filtrar(l, f = CB.f) {
   });
 }
 
+const modoBar = () => `<div class="seg cobmodo" role="tablist"><button data-cobmodo="bandeja" aria-pressed="${CB.modo === 'bandeja'}">📥 Bandeja</button><button data-cobmodo="control" aria-pressed="${CB.modo === 'control'}">📋 Control de guías</button></div>`;
+
+/* ---------- 📋 Control de guías: cada pedido agendado de MIS tiendas, por fecha, con su estado y su paso ---------- */
+const ymd = (t) => new Date(t - 5 * 3600e3).toISOString().slice(0, 10);
+function rangoControl() {
+  const hoy = ymd(Date.now());
+  if (CB.ctr === 'hoy') return [hoy, hoy];
+  if (CB.ctr === 'ayer') return [ymd(Date.now() - 864e5), ymd(Date.now() - 864e5)];
+  if (CB.ctr === 'rango') return [CB.ctd || hoy, CB.cth || hoy];
+  return ['2026-12-07', hoy];
+}
+async function cargarControl(content, quieto) {
+  const [d0, d1] = rangoControl();
+  if (!quieto) {
+    CB.ct = { cargando: true };
+    if (content) drawControl(content);
+  }
+  try {
+    const d = await H.api('GET', `/control-guias?desde=${d0}&hasta=${d1}`);
+    const sig = d.filas.map((f) => `${f.id}.${f.estado}.${f.proceso}`).join('|');
+    if (quieto && sig === CB.ct?.sig) return;
+    CB.ct = { ...d, sig };
+  } catch (er) {
+    if (!quieto) CB.ct = { error: er.message };
+  }
+  if (content && H.S.view === 'cobranzas' && CB.modo === 'control') drawControl(content);
+}
+const TONO = { ok: '#2E9E5E', espera: '#c78a0a', mal: '#c0392b' };
+function filtroCt(f) {
+  const q = H.sinTildes(CB.q);
+  if (CB.tienda && f.store_id !== CB.tienda) return false;
+  if (CB.ctf === 'registrado' && f.estado !== 'registrado') return false;
+  if (CB.ctf === 'enviado' && f.estado !== 'enviado') return false;
+  if (CB.ctf === 'mal' && f.tono !== 'mal') return false;
+  if (CB.ctf === 'espera' && !(f.estado === 'enviado' && f.tono === 'espera')) return false;
+  if (q && !H.sinTildes(`${f.nombre} ${f.dni} ${f.celular} ${f.destino} ${f.number} ${f.guia} ${f.guia_codigo} ${f.producto}`).includes(q)) return false;
+  return true;
+}
+function drawControl(content) {
+  const g = CB.ct;
+  const dia = (t) => new Date(t).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'America/Lima' });
+  const hm = (t) => new Date(t).toLocaleTimeString('es-PE', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Lima' });
+  const mias = misTiendasDe(H.S.me);
+  const head = `<div class="cobwrap">${modoBar()}
+    <p class="rsub" style="margin:8px 0 10px">Cada pedido de provincia agendado (✅) de tus tiendas: <b>Registrado</b> = solo tiene el ✅ (falta su guía) · <b>Enviado</b> = ya tiene su guía. En «Proceso» ves si a la clienta le llegó el aviso o qué falta.</p>
+    <div class="gscope"><span class="note">Tus tiendas: <b>${H.esc(mias.map((s) => s.name).join(', ') || '—')}</b></span>${candidatas(H.S.me).length > 1 ? '<button class="chip" data-mtpick>✏️ Elegir mis tiendas</button>' : ''}</div>
+    ${CB.pick ? elegirHtml(H.S.me) : ''}
+    <div class="rephead"><div class="seg">${[['desde', 'Desde el 7 dic'], ['hoy', 'Hoy'], ['ayer', 'Ayer'], ['rango', 'Elegir fechas']].map(([k, l]) => `<button data-ctr="${k}" aria-pressed="${CB.ctr === k}">${l}</button>`).join('')}</div>
+      <div class="repdates" ${CB.ctr === 'rango' ? '' : 'hidden'}><input type="date" id="ctd0" value="${e(rangoControl()[0])}"><span>a</span><input type="date" id="ctd1" value="${e(rangoControl()[1])}"></div>
+      <span class="grow"></span><button class="iconbtn sm" data-ctre>↻ Actualizar</button></div>`;
+  if (!g || g.cargando) return (content.innerHTML = `${head}<div class="empty"><span class="spin"></span></div></div>`);
+  if (g.error) return (content.innerHTML = `${head}<div class="empty"><b>No se pudo cargar</b><span>${e(g.error)}</span></div></div>`);
+  const r = g.resumen;
+  const filas = g.filas.filter(filtroCt);
+  const cnt = (k) => g.filas.filter((f) => (k === 'todo' || (k === 'registrado' && f.estado === 'registrado') || (k === 'enviado' && f.estado === 'enviado') || (k === 'mal' && f.tono === 'mal') || (k === 'espera' && f.estado === 'enviado' && f.tono === 'espera')) && (!CB.tienda || f.store_id === CB.tienda)).length;
+  // Agrupado por día de agendado
+  const grupos = new Map();
+  for (const f of filas) {
+    const k = ymd(f.agendado);
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(f);
+  }
+  content.innerHTML = `${head}
+    <div class="cobtiles">
+      <button class="cobtile" data-ctf="todo"><b>${r.total}</b><span>Agendados</span></button>
+      <button class="cobtile" data-ctf="registrado"><b>${r.registrados}</b><span>📝 Registrados (sin guía)</span></button>
+      <button class="cobtile" data-ctf="enviado"><b>${r.enviados}</b><span>🚚 Enviados (con guía)</span></button>
+      <button class="cobtile key" data-ctf="mal"><b>${r.sin_aviso}</b><span>❌ Guía sin aviso</span></button>
+    </div>
+    <div class="cobbar">
+      <div class="search"><span aria-hidden="true">⌕</span><input id="cobq" type="search" placeholder="Buscar nombre, DNI, destino, pedido" value="${e(CB.q)}" autocomplete="off"></div>
+      ${g.tiendas.length > 1 ? `<select id="cobt" aria-label="Tienda"><option value="0">Todas mis tiendas</option>${g.tiendas.map((t) => `<option value="${t.id}" ${CB.tienda === t.id ? 'selected' : ''}>${e(t.name)}</option>`).join('')}</select>` : ''}
+    </div>
+    <div class="chips" style="margin:8px 0 10px">${[['todo', 'Todos'], ['registrado', '📝 Registrado'], ['enviado', '🚚 Enviado'], ['espera', '⏳ Esperando que conteste'], ['mal', '❌ Con problema']].map(([k, l]) => `<button class="chip" data-ctf="${k}" aria-pressed="${CB.ctf === k}">${l} <span class="n">${cnt(k) || ''}</span></button>`).join('')}</div>
+    ${filas.length ? [...grupos.entries()].map(([k, l]) => `<h4 class="ctday">${e(dia(Date.parse(k + 'T12:00:00-05:00')))} · ${l.length} agendado${l.length === 1 ? '' : 's'} · ${l.filter((f) => f.estado === 'enviado').length} enviado${l.filter((f) => f.estado === 'enviado').length === 1 ? '' : 's'}</h4>
+      <div class="rtable ctable"><table><thead><tr><th>Hora</th><th>Destino</th><th>DNI</th><th>Nombre</th><th>Pedido</th><th>Producto</th><th>Estado</th><th>Proceso</th></tr></thead><tbody>
+      ${l.map((f) => `<tr ${f.chat_id ? `data-ctchat="${f.chat_id}" data-ctstore="${f.store_id}"` : ''}>
+        <td class="mono">${hm(f.agendado)}</td>
+        <td>${e(f.destino || '—')}${f.courier === 'Olva' ? ' <small class="note">(Olva)</small>' : ''}</td>
+        <td class="mono">${e(f.dni || '—')}</td>
+        <td><b>${e(f.nombre || '—')}</b></td>
+        <td class="mono">#${f.number}${g.tiendas.length > 1 ? `<br><small class="cobst" style="--c:${e(f.color || '#888')}">${e(f.tienda)}</small>` : ''}</td>
+        <td>${e(f.producto || '—')}</td>
+        <td><span class="cobpill" style="--c:${f.estado === 'enviado' ? '#2f6fd0' : '#7a6a58'}">${f.estado === 'enviado' ? '🚚 Enviado' : '📝 Registrado'}</span>${f.guia_codigo ? `<br><small class="mono">${e(f.guia)} · ${e(f.guia_codigo)}</small>` : ''}</td>
+        <td><span style="color:${TONO[f.tono]}">${e(f.proceso)}</span></td>
+      </tr>`).join('')}</tbody></table></div>`).join('') : '<div class="empty"><b>Nada en estas fechas</b><span>Cuando pongas ✅ PROVINCIA a una clienta de tus tiendas, aparece aquí.</span></div>'}
+  </div>`;
+  const q = content.querySelector('#cobq');
+  let deb;
+  q.oninput = () => {
+    CB.q = q.value.trim();
+    clearTimeout(deb);
+    deb = setTimeout(() => {
+      drawControl(content);
+      const n = content.querySelector('#cobq');
+      n.focus();
+      n.setSelectionRange(n.value.length, n.value.length);
+    }, 250);
+  };
+  const ts = content.querySelector('#cobt');
+  if (ts) ts.onchange = () => ((CB.tienda = Number(ts.value)), drawControl(content));
+  const d0 = content.querySelector('#ctd0');
+  const d1 = content.querySelector('#ctd1');
+  if (d0) d0.onchange = d1.onchange = () => ((CB.ctd = d0.value), (CB.cth = d1.value), cargarControl(content));
+  content.onclick = async (ev) => {
+    const m = ev.target.closest('[data-cobmodo]');
+    if (m) return cambiarModo(content, m.dataset.cobmodo);
+    if (ev.target.closest('[data-mtpick]')) return ((CB.pick = !CB.pick), drawControl(content));
+    if (ev.target.closest('[data-mtx]')) return ((CB.pick = false), drawControl(content));
+    if (ev.target.closest('[data-mtsave]')) {
+      try {
+        await guardarElegidas(content, H);
+        CB.pick = false;
+        return cargarControl(content);
+      } catch (er) {
+        return H.toast(er.message);
+      }
+    }
+    if (ev.target.closest('[data-ctre]')) return cargarControl(content);
+    const rr = ev.target.closest('[data-ctr]');
+    if (rr) return ((CB.ctr = rr.dataset.ctr), cargarControl(content));
+    const f = ev.target.closest('[data-ctf]');
+    if (f) return ((CB.ctf = f.dataset.ctf), drawControl(content));
+    const row = ev.target.closest('[data-ctchat]');
+    if (row && !ev.target.closest('input,select')) H.openIn(Number(row.dataset.ctstore), Number(row.dataset.ctchat), 'provincia');
+  };
+}
+function cambiarModo(content, modo) {
+  if (CB.modo === modo) return;
+  CB.modo = modo;
+  CB.q = '';
+  if (modo === 'control') return cargarControl(content);
+  draw(content);
+}
+
 function draw(content) {
+  if (CB.modo === 'control') return drawControl(content);
   const d = CB.data;
   const tname = Object.fromEntries(d.tiendas.map((t) => [t.id, t]));
   const L = porClienta(d.lista);
@@ -320,8 +459,8 @@ function draw(content) {
   const lista = filtrar(L).sort((a, b) => (b.pide_clave - a.pide_clave) || ((b.unread > 0) - (a.unread > 0)) || ((b.last_msg_at || 0) - (a.last_msg_at || 0)));
   const porCobrar = filtrar(L, 'todo').reduce((s, x) => s + (['en_agencia', 'falta_abonar'].includes(x.status) ? x.saldo : 0), 0);
   const chips = [['todo', 'En proceso'], ['clave', '🔑 Piden su clave'], ['guia', '📝 Por enviar guía'], ['camino', '🚚 En camino'], ['agencia', '📦 En agencia'], ['abonar', '💰 Falta abonar'], ['siete', '📞 7+ días en agencia'], ['recogido', '✅ Recogieron'], ['no_recogido', '↩️ No recogieron']];
-  content.innerHTML = `<div class="cobwrap">
-    <p class="rsub" style="margin:0 0 10px">Todas tus tiendas juntas, como una bandeja: las clientas de provincia desde que las agendas hasta que recogen. Toca una para abrir su chat y pasarle la clave.</p>
+  content.innerHTML = `<div class="cobwrap">${modoBar()}
+    <p class="rsub" style="margin:8px 0 10px">Todas tus tiendas juntas, como una bandeja: las clientas de provincia desde que las agendas hasta que recogen. Toca una para abrir su chat y pasarle la clave.</p>
     <div class="cobtiles">
       <button class="cobtile key" data-cobf="clave"><b>${cnt('clave')}</b><span>🔑 Piden su clave</span></button>
       <button class="cobtile" data-cobf="guia"><b>${cnt('guia')}</b><span>📝 Por enviar guía</span></button>
@@ -377,6 +516,8 @@ function draw(content) {
     if (files.length) subirGuias(content, files);
   };
   content.onclick = (ev) => {
+    const mo = ev.target.closest('[data-cobmodo]');
+    if (mo) return cambiarModo(content, mo.dataset.cobmodo);
     if (ev.target.closest('[data-cobupx]')) return ((CB.up = null), draw(content));
     if (ev.target.closest('[data-cgopen]')) return abrirCrear(content);
     if (ev.target.closest('[data-cgx]')) return ((CB.cg = null), draw(content));
