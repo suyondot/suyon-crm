@@ -1717,7 +1717,8 @@ export async function seguirBot(env, ctx, store, chatId) {
   if (ag) return { ok: true, respondio: false, motivo: `Tiene el pedido #${ag.number} agendado: el bot ya no le responde, atiéndela tú.` };
   await env.DB.prepare("UPDATE chats SET bot_paused = 0, handler = 'bot', bot_lock = NULL, updated_at = ? WHERE id = ?").bind(now(), chatId).run();
   const chat = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(chatId).first();
-  const last = await env.DB.prepare("SELECT id, direction, body, transcript FROM messages WHERE chat_id = ? AND sender != 'sys' ORDER BY id DESC LIMIT 1").bind(chatId).first();
+  // El «Estamos validando…» (la IA falló o llegó al tope) no cuenta: lo pendiente es lo que ella escribió antes
+  const last = await env.DB.prepare("SELECT id, direction, body, transcript FROM messages WHERE chat_id = ? AND sender != 'sys' AND COALESCE(bot_node, '') != 'error_ia' ORDER BY id DESC LIMIT 1").bind(chatId).first();
   const pendiente = last?.direction === 'in';
   let flow = chat.bot_flow_id ? await loadFlow(env, chat.bot_flow_id) : null;
   if (!flow) {
