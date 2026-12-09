@@ -1641,6 +1641,26 @@ try {
     await call('PATCH', `/api/stores/${store.id}/autos/enviado`, { on: false });
     assert.equal((await call('DELETE', `/api/pedidos/${p.id}`)).ok, true);
   });
+  await step('Guía en camino: pedir que escriba antes de que se cierre la ventana para avisarle gratis cuando llegue', async () => {
+    const WA = '51917772345';
+    const toWa = () => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body.to === WA);
+    const old = String(Math.floor((Date.now() - 22 * 3600e3) / 1000)); // le quedan ~2 h de ventana
+    await hook(md({ contacts: [{ profile: { name: 'Elsa Camino' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.GC1', timestamp: old, type: 'text', text: { body: 'Gracias' } }] }));
+    const ch = await until(async () => (await call('GET', `/api/stores/${store.id}/chats?q=917772345`)).chats[0]);
+    await call('PATCH', `/api/stores/${store.id}/autos/en_agencia`, { on: true });
+    const p = (await call('POST', `/api/stores/${store.id}/pedidos`, { chat_id: ch.id, modo: 'agencia', nombre: 'Elsa Camino Ruiz', celular: '917772345', dni: '70000078', ciudad: 'Piura', sede: 'Piura Centro', items: [{ talla: 'M', color: 'Negro', cantidad: 1 }], adelanto: 30, forzar: true })).pedido;
+    await call('PATCH', `/api/pedidos/${p.id}`, { status: 'validado' });
+    await call('PATCH', `/api/pedidos/${p.id}`, { guia: '30000001', guia_codigo: 'QWZX', status: 'enviado' });
+    const n0 = toWa().length;
+    await call('POST', '/__test/jobs');
+    const pide = await until(async () => toWa().slice(n0).find((x) => /te aviso por aquí apenas llegue a tu agencia/.test(x.body.text?.body || '')));
+    assert.match(pide.body.text.body, /Hola Elsa/);
+    assert.match(pide.body.text.body, /va en camino a Piura Centro/);
+    await hook(md({ contacts: [{ profile: { name: 'Elsa Camino' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.GC2', timestamp: ts(), type: 'text', text: { body: 'ok' } }] }));
+    await until(async () => toWa().find((x) => /Apenas llegue a tu agencia te aviso/.test(x.body.text?.body || '')));
+    await call('PATCH', `/api/stores/${store.id}/autos/en_agencia`, { on: false });
+    assert.equal((await call('DELETE', `/api/pedidos/${p.id}`)).ok, true);
+  });
   await step('mensajes por estado: apagados no salen; encendidos salen gratis en la ventana', async () => {
     const before = calls.filter((x) => x.path === `${PHONE_ID}/messages`).length;
     await call('PATCH', `/api/pedidos/${limaOrder.id}`, { status: 'confirmado' });

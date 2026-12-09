@@ -4,7 +4,7 @@
 // 2) Si la ventana estaba cerrada, el aviso sale como plantilla; apenas ella responda («OK», «hola»…) se le manda la foto sola.
 // 3) Mientras espera su guía (pedido Validado sin guía), cuando a su ventana le quedan ~4 h, se le pide que escriba
 //    algo: así la ventana se abre otras 24 h y la guía sale gratis. Una vez por mensaje suyo y hasta 3 veces por pedido.
-import { now, windowOpen, windowEnd, titulo, localParts, clip } from './util.js';
+import { now, windowOpen, windowEnd, titulo, sedeCorta, localParts, clip } from './util.js';
 import { sendText, uploadMedia, sendMediaById } from './whatsapp.js';
 import { addEvent } from './orders.js';
 import { PROV_DESDE } from './cobranza.js';
@@ -77,7 +77,9 @@ export async function respuestaVentana(env, store, chat, { type, body }) {
   const t = now();
   const o = await env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' ORDER BY id DESC LIMIT 1").bind(chat.id).first();
   const first = primerNombre(o, chat);
-  const text = `¡Gracias${first ? `, ${first}` : ''}! 🙌 Apenas salga tu pedido te mando tu guía por aquí 📦`;
+  const text = o?.guia
+    ? `¡Gracias${first ? `, ${first}` : ''}! 🙌 Apenas llegue a tu agencia te aviso por aquí 📦`
+    : `¡Gracias${first ? `, ${first}` : ''}! 🙌 Apenas salga tu pedido te mando tu guía por aquí 📦`;
   await env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = 0, updated_at = ? WHERE id = ?').bind(t, chat.id).run();
   if (store.status === 'activo') {
     try {
@@ -100,9 +102,11 @@ export async function respuestaVentana(env, store, chat, { type, body }) {
 export async function pedirVentanas(env) {
   const t = now();
   const { results } = await env.DB.prepare(
-    `SELECT o.id AS oid, o.number, o.nombre, o.courier, o.nudges, o.store_id, c.*
+    `SELECT o.id AS oid, o.number, o.nombre, o.courier, o.nudges, o.store_id, o.status AS ostatus, o.sede, o.ciudad, c.*
      FROM orders o JOIN chats c ON c.id = o.chat_id
-     WHERE o.modo = 'agencia' AND o.status = 'validado' AND o.guia IS NULL AND o.nudges < 3 AND o.created_at > ? AND COALESCE(o.status_at, o.created_at) >= ${PROV_DESDE.agendados} AND c.sim = 0
+     WHERE o.modo = 'agencia' AND o.created_at > ? AND c.sim = 0
+       AND ((o.status = 'validado' AND o.guia IS NULL AND o.nudges < 3 AND COALESCE(o.status_at, o.created_at) >= ${PROV_DESDE.agendados})
+         OR (o.status IN ('enviado', 'en_camino') AND o.guia IS NOT NULL AND o.nudges < 5 AND COALESCE(o.enviado_at, o.status_at) >= ${PROV_DESDE.guias}))
        AND ((c.last_inbound_at BETWEEN ? AND ?) OR c.referral_at > ?)
        AND (c.nudge_at IS NULL OR c.nudge_at < COALESCE(c.last_inbound_at, 0))
      ORDER BY o.id LIMIT 60`
@@ -115,23 +119,28 @@ export async function pedirVentanas(env) {
     if (!stores.has(r.store_id)) stores.set(r.store_id, await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(r.store_id).first());
     const store = stores.get(r.store_id);
     if (!store || store.status !== 'activo' || yaSalio.has(store.id)) continue;
-    // Solo donde la guía le llega sola (aviso «Guía enviada» prendido)
+    // Solo donde el aviso que sigue sale solo: «Guía enviada» (esperando guía) o «Llegó a la agencia» (guía en camino)
     if (!autos.has(store.id)) {
       const { loadAutos } = await import('./automations.js');
-      autos.set(store.id, !!(await loadAutos(env, store.id)).find((a) => a.key === 'enviado')?.on);
+      const l = await loadAutos(env, store.id);
+      autos.set(store.id, { guia: !!l.find((a) => a.key === 'enviado')?.on, agencia: !!l.find((a) => a.key === 'en_agencia')?.on });
     }
-    if (!autos.get(store.id)) continue;
+    const enCamino = r.ostatus !== 'validado';
+    if (!autos.get(store.id)[enCamino ? 'agencia' : 'guia']) continue;
     const chat = { ...r, id: r.id };
     if (!windowOpen(chat)) continue;
     const left = windowEnd(chat) - t;
     const h = localParts(t, store.timezone || 'America/Lima').h;
     if (((h < 8 || h >= 22) && !env.TEST_MODE) || left < 15 * 60e3) continue;
-    // Normal: cuando le quedan 4 h. De noche no se le escribe: si se va a cerrar antes de las 8 a.m., se le pide desde las 9 p.m.
-    if (!(left <= 4 * H || (h >= 21 && left <= 12 * H))) continue;
+    // Normal: cuando le quedan 4 h (guía en camino: 2 h y media). De noche no se le escribe: si se va a cerrar antes de las 8 a.m., se le pide desde las 9 p.m.
+    if (!(left <= (enCamino ? 2.5 : 4) * H || (h >= 21 && left <= 12 * H))) continue;
     const claim = await env.DB.prepare('UPDATE chats SET nudge_at = ? WHERE id = ? AND (nudge_at IS NULL OR nudge_at < COALESCE(last_inbound_at, 0))').bind(t, chat.id).run();
     if (!claim.meta.changes) continue;
     const first = primerNombre(r, chat);
-    const text = `Hola${first ? ` ${first}` : ''} 😊 Tu pedido ya está por salir por ${courierDe(r)} 📦\nEscríbeme cualquier cosita (un «hola» basta 🙌) para poder enviarte tu guía por aquí apenas la tengamos.`;
+    const destino = sedeCorta(r.sede || '') || titulo(r.ciudad || '');
+    const text = enCamino
+      ? `Hola${first ? ` ${first}` : ''} 😊 Tu pedido va en camino${destino ? ` a ${destino}` : ''} 🚚📦\nRespóndeme cualquier cosita (un «ok» basta 🙌) y te aviso por aquí apenas llegue a tu agencia.`
+      : `Hola${first ? ` ${first}` : ''} 😊 Tu pedido ya está por salir por ${courierDe(r)} 📦\nEscríbeme cualquier cosita (un «hola» basta 🙌) para poder enviarte tu guía por aquí apenas la tengamos.`;
     try {
       const wamid = await sendText(env, store, chat.wa_id, text);
       await env.DB.batch([
@@ -140,7 +149,7 @@ export async function pedirVentanas(env) {
         ).bind(chat.id, store.id, wamid || null, text, JSON.stringify({ auto: 'pide_ventana', order: r.oid }), t, t),
         env.DB.prepare("UPDATE chats SET last_msg_at = ?, last_preview = ?, last_dir = 'out', updated_at = ? WHERE id = ?").bind(t, clip(text.split('\n')[0], 120), t, chat.id),
         env.DB.prepare('UPDATE orders SET nudges = nudges + 1 WHERE id = ?').bind(r.oid),
-        env.DB.prepare("INSERT INTO order_events (order_id, kind, detail, created_at) VALUES (?, 'mensaje', ?, ?)").bind(r.oid, 'Se le pidió que escriba algo para mandarle su guía gratis (la ventana de 24 h estaba por cerrarse)', t),
+        env.DB.prepare("INSERT INTO order_events (order_id, kind, detail, created_at) VALUES (?, 'mensaje', ?, ?)").bind(r.oid, enCamino ? 'Se le pidió que escriba algo para avisarle gratis cuando llegue a la agencia (la ventana estaba por cerrarse)' : 'Se le pidió que escriba algo para mandarle su guía gratis (la ventana de 24 h estaba por cerrarse)', t),
         env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id),
       ]);
       n++;
