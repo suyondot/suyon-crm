@@ -10,7 +10,33 @@ import {
 } from './bot.js';
 import { flowPantalon, flowCargo, PROMPT_CARGO, PROMPT_PANTALON, KNOWLEDGE_PANTALON, PROMPT_GENERICO, TEMPLATE_ASSETS, assetsFor, flowVentasCT, PROMPT_VENTAS_CT, KNOWLEDGE_VENTAS_CT } from './bot-template.js';
 
+import { listar as listarGuardados, guardar as guardarProducto, activar as activarGuardado, borrar as borrarGuardado } from './guardados.js';
+
 const r = new Hono();
+
+/* ---------- Productos guardados (caja fuerte) ---------- */
+r.get('/stores/:id/guardados', async (c) => {
+  const st = await storeFor(c, c.req.param('id'), 'config');
+  return c.json({ guardados: await listarGuardados(c.env, st.id) });
+});
+r.post('/stores/:id/guardados', async (c) => {
+  const st = await storeFor(c, c.req.param('id'), 'config');
+  const u = await requireUser(c);
+  const b = await body(c);
+  await guardarProducto(c.env, st.id, b.name, u.id);
+  return c.json({ guardados: await listarGuardados(c.env, st.id) });
+});
+r.post('/stores/:id/guardados/:gid/activar', async (c) => {
+  const st = await storeFor(c, c.req.param('id'), 'config');
+  const u = await requireUser(c);
+  const res = await activarGuardado(c.env, st.id, Number(c.req.param('gid')), u.id);
+  return c.json({ ...res, guardados: await listarGuardados(c.env, st.id) });
+});
+r.delete('/stores/:id/guardados/:gid', async (c) => {
+  const st = await storeFor(c, c.req.param('id'), 'config');
+  await borrarGuardado(c.env, st.id, Number(c.req.param('gid')));
+  return c.json({ guardados: await listarGuardados(c.env, st.id) });
+});
 const body = async (c) => {
   try {
     return await c.req.json();
@@ -646,6 +672,11 @@ r.post('/admin/bot-ajustes', async (c) => {
     const f = await db.prepare('SELECT graph FROM bot_flows WHERE id = ? AND store_id = ?').bind(Number(b.flow_id), id).first();
     if (!f) fail(404, 'Ese flujo no es de esa tienda.');
     return c.json({ graph: JSON.parse(f.graph), resumen: await botResumen(c.env, id) });
+  }
+  // Borrar archivos del bot (true = todos; [claves] = esos). R2 no se toca: un producto guardado los puede seguir usando
+  if (b.borrar_archivos) {
+    if (Array.isArray(b.borrar_archivos)) for (const k of b.borrar_archivos) await db.prepare('DELETE FROM bot_assets WHERE store_id = ? AND key = ?').bind(id, String(k)).run();
+    else await db.prepare('DELETE FROM bot_assets WHERE store_id = ?').bind(id).run();
   }
   // Lista propia de archivos de la tienda ([[clave, descripción], …]; null = la de su plantilla)
   if ('archivos_lista' in b) {

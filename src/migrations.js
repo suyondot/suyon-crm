@@ -895,6 +895,21 @@ export const MIGRATIONS = [
       `ALTER TABLE companies ADD COLUMN shp_cfg TEXT`,
     ],
   },
+  {
+    id: 51,
+    name: 'Productos guardados por tienda (caja fuerte del bot)',
+    sql: [
+      `CREATE TABLE bot_guardados (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        data TEXT NOT NULL,
+        user_id INTEGER,
+        created_at INTEGER NOT NULL
+      )`,
+      `CREATE INDEX bot_guardados_store ON bot_guardados (store_id, created_at DESC)`,
+    ],
+  },
 ];
 
 let ready = null;

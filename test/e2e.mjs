@@ -3316,6 +3316,25 @@ try {
     assert.ok(ba.graph.nodes.length > 0);
     const ba2 = await call('POST', '/api/admin/bot-ajustes', { store: ns.store_id, ia_prompt: 'Jean stretch', flow_id: cp2.flujos[0].id, graph: ba.graph });
     assert.equal(ba2.resumen.ajustes.prompt_len, 'Jean stretch'.length);
+    // Productos guardados: guardar el Jumper, armar otro producto y volver a activar el Jumper con todo
+    await call('PATCH', `/api/stores/${ns.store_id}/pedidos-config`, { producto: 'Jumper Jean', precios: { 1: 89, 2: 129 } });
+    const g1 = await call('POST', `/api/stores/${ns.store_id}/guardados`, { name: 'Jumper Jean' });
+    assert.equal(g1.guardados.length, 1);
+    assert.equal(g1.guardados[0].name, 'Jumper Jean');
+    assert.equal(g1.guardados[0].flujos[0], 'Ventas Jumper Jean');
+    await call('POST', '/api/admin/bot-ajustes', { store: ns.store_id, ia_prompt: 'Polo cuello mao', borrar_archivos: true });
+    await call('PATCH', `/api/stores/${ns.store_id}/pedidos-config`, { producto: 'Polo Cuello Mao', precios: { 2: 79, 3: 99 } });
+    const act = await call('POST', `/api/stores/${ns.store_id}/guardados/${g1.guardados[0].id}/activar`);
+    assert.equal(act.activo, 'Jumper Jean', JSON.stringify(act));
+    assert.equal(act.guardado.name, 'Polo Cuello Mao', 'el actual se guarda solo con el nombre de su producto');
+    const desp = await call('POST', '/api/admin/bot-ajustes', { store: ns.store_id, ver_prompt: true });
+    assert.equal(desp.ia_prompt, 'Jean stretch');
+    const bres = (await call('POST', '/api/admin/bot-ajustes', { store: ns.store_id })).resumen;
+    assert.equal(bres.order_cfg.producto, 'Jumper Jean');
+    assert.equal(bres.flows[0].name, 'Ventas Jumper Jean');
+    assert.equal(bres.flows[0].active, 1, 'el flujo vuelve como estaba');
+    assert.deepEqual(act.guardados.map((x) => x.name), ['Polo Cuello Mao']);
+    assert.equal((await call('DELETE', `/api/stores/${ns.store_id}/guardados/${act.guardados[0].id}`)).guardados.length, 0);
     await call('DELETE', `/api/stores/${ns.store_id}`).catch(() => {});
   });
   await step('páginas para Meta', async () => {

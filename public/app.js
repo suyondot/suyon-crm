@@ -3216,7 +3216,7 @@ function refreshAvisos() {
   if (S.view === 'avisos' && $('#content')) renderAvisos($('#content'));
 }
 
-initBot({ api, esc, toast, $, $$, S, store, goChat, fmtPhone, listTime, renderFicha, refreshAvisos, renderConvHead, renderItems });
+initBot({ api, esc, toast, $, $$, S, store, goChat, fmtPhone, listTime, renderFicha, refreshAvisos, renderConvHead, renderItems, modal, closeModal });
 initClientes({
   api, esc, toast, $, $$, S, goChat, fmtPhone, listTime, tagHTML, owner,
   forgetMessages(id) {

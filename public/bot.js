@@ -148,6 +148,7 @@ function draw(body = C.$('#cfgbody')) {
   body.innerHTML = `
   <div class="ph"><div><h2>Bot Suyon AI</h2><p>${B.data.asistente || C.store()?.rubro === 'simple' || !C.S.me?.user?.is_admin ? 'Tu bot: lo gratis (foto, precios y la primera pregunta) va sin IA; la IA entra después con lo que respondiste en el asistente.' : 'Tu flujo de Botcake, aquí. Lo gratis (precios, talla, colores) va sin IA; la IA entra después, con tu mismo prompt.'}</p></div><span class="grow"></span>
     <button class="iconbtn" data-bact="asis" title="Responde preguntas de tu producto y se arma tu bot, tu IA y la lista de fotos y videos">✨ Asistente</button>
+    <button class="iconbtn" data-bact="guardados" title="Guarda este producto (bot, seguimientos, fotos, precios y stock) y activa otro; cuando vuelva el stock lo activas con un clic">📦 Productos guardados</button>
     <label class="bswitch"><input type="checkbox" id="bon" ${st.bot_on ? 'checked' : ''}><span>${st.bot_on ? 'Bot encendido' : 'Bot apagado'}</span></label></div>
   <div class="card bwho"><div class="field" style="flex:1 1 220px"><label for="baud">Responde a</label>
       <select id="baud"><option value="equipo" ${st.audience !== 'todas' ? 'selected' : ''}>Solo números de prueba</option><option value="todas" ${st.audience === 'todas' ? 'selected' : ''}>Todas las clientas</option></select></div>
@@ -1183,6 +1184,9 @@ document.addEventListener('click', async (ev) => {
       case 'zfit':
         B.zoom = null;
         return applyZoom();
+      case 'guardados':
+        if (B.dirty && !confirm('Tienes cambios sin guardar en el flujo. ¿Seguir igual?')) return;
+        return guardadosModal();
       case 'asis':
         if (B.dirty && !confirm('Tienes cambios sin guardar en el flujo. ¿Abrir el asistente igual?')) return;
         return window.dispatchEvent(new CustomEvent('ct:asistente'));
@@ -1375,3 +1379,48 @@ document.addEventListener('click', async (ev) => {
   await C.api('POST', `/stores/${C.S.storeId}/avisos/read`, id === 'all' ? {} : { id: Number(id) }).catch((er) => C.toast(er.message));
   C.refreshAvisos();
 });
+
+/* ---------- Productos guardados (caja fuerte) ---------- */
+async function guardadosModal() {
+  const sid = B.storeId;
+  const actual = C.store()?.name || 'esta tienda';
+  const pinta = (list) => {
+    const m = document.querySelector('#guardbox');
+    if (!m) return;
+    const precios = (p) => (p ? Object.entries(p).map(([n, v]) => `${n} × S/${v}`).join(' · ') : '');
+    m.innerHTML = list.length
+      ? list.map((g) => `<div class="card" style="padding:12px;margin:8px 0">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="flex:1">📦 ${e(g.name)}</b><span class="note">guardado ${new Date(g.created_at).toLocaleDateString('es-PE', { day: 'numeric', month: 'short' })}</span></div>
+          <div class="note" style="margin:4px 0 8px">${[precios(g.precios), g.colores?.length ? `${g.colores.length} colores` : '', g.archivos.length ? `${g.archivos.length} fotos/videos` : '', g.flujos.length ? `flujo «${e(g.flujos[0])}»` : ''].filter(Boolean).join(' · ')}</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="send" data-gact="on" data-gid="${g.id}">Activar este producto</button><button class="iconbtn" data-gact="del" data-gid="${g.id}">Borrar</button></div></div>`).join('')
+      : '<p class="note">Todavía no guardaste ningún producto.</p>';
+  };
+  C.modal(`<h3>📦 Productos guardados</h3>
+    <p class="note" style="margin:0 0 10px">Guarda el producto que vendes ahora (IA, flujo con sus seguimientos, fotos y videos, precios, colores y stock) para volver a activarlo cuando tengas stock. Al activar otro, el actual se guarda solo.</p>
+    <div class="row" style="gap:8px;align-items:flex-end"><div class="field" style="flex:1"><label for="gname">Nombre</label><input id="gname" placeholder="Ej: Jumper Corduroy"></div><button class="iconbtn" id="gsave">Guardar el producto actual</button></div>
+    <div id="guardbox"><p class="note">Cargando…</p></div>`);
+  const r0 = await C.api('GET', `/stores/${sid}/guardados`);
+  pinta(r0.guardados);
+  document.querySelector('#gsave').onclick = async () => {
+    const r = await C.api('POST', `/stores/${sid}/guardados`, { name: document.querySelector('#gname').value });
+    document.querySelector('#gname').value = '';
+    pinta(r.guardados);
+    C.toast('Producto guardado. Tu bot sigue igual hasta que actives otro.');
+  };
+  document.querySelector('#guardbox').onclick = async (ev) => {
+    const b = ev.target.closest('[data-gact]');
+    if (!b) return;
+    const gid = b.dataset.gid;
+    if (b.dataset.gact === 'del') {
+      if (!confirm('¿Borrar este producto guardado? No se puede deshacer.')) return;
+      return pinta((await C.api('DELETE', `/stores/${sid}/guardados/${gid}`)).guardados);
+    }
+    if (!confirm(`¿Activar este producto en ${actual}? Lo que vendes ahora se guarda solo y los seguimientos pendientes del producto actual se cancelan.`)) return;
+    b.disabled = true;
+    const r = await C.api('POST', `/stores/${sid}/guardados/${gid}/activar`);
+    C.closeModal();
+    C.toast(`Listo: ahora vende «${r.activo}». ${r.guardado ? `«${r.guardado.name}» quedó guardado.` : ''}`, 6000);
+    await load();
+    draw();
+  };
+}
