@@ -108,7 +108,7 @@ function ajustesCard() {
         <div id="sp-ol" style="display:grid;gap:4px;margin-top:4px"></div></div>
       <div class="field"><label for="sp-ct">Tamaño de paquete</label><select id="sp-ct" name="contenido">${AJ.contenidos.map((x) => `<option ${x === a.contenido ? 'selected' : ''}>${e(x)}</option>`).join('')}</select></div>
       <div class="field"><label for="sp-dj">Qué contiene (declaración jurada)</label><select id="sp-dj" name="declaracion">${AJ.declaraciones.map((x) => `<option ${x === a.declaracion ? 'selected' : ''}>${e(x)}</option>`).join('')}</select></div>
-      <div class="field"><label><input type="checkbox" id="sp-cd" ${a.claves ? 'checked' : ''}> Usar una clave de recojo por día</label>
+      <div class="field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="sp-cd" ${a.claves ? 'checked' : ''} style="width:auto;margin:0"> Usar una clave de recojo por día</label>
         <div id="sp-cl" style="display:${a.claves ? 'grid' : 'none'};grid-template-columns:repeat(2,1fr);gap:8px;margin-top:6px">
           <div><small>Lun · Mié · Vie</small><input name="lmv" inputmode="numeric" maxlength="4" value="${e(c.lmv || '')}"></div>
           <div><small>Mar · Jue · Sáb (y domingo)</small><input name="mjs" inputmode="numeric" maxlength="4" value="${e(c.mjs || '')}"></div>
