@@ -3112,14 +3112,18 @@ try {
     const otra = await call('POST', `/api/stores/${st.id}/pedidos`, { chat_id: ch.id, modo: 'agencia', nombre: 'Ana Ruiz', items: [{ talla: 'M', color: 'Negro', cantidad: 1 }], forzar: true });
     assert.equal(otra.status, 200);
     await call('DELETE', `/api/pedidos/${otra.pedido.id}`);
-    // Deshacer vuelve a «Por validar» (el pedido ya existe y queda agendado: no reaparece)
+    // Deshacer vuelve a «Por validar»: provincia ya agendada (✅) sigue pidiendo ver que el adelanto llegó (9 dic)
     await call('DELETE', `/api/pago-marks/${mk.id}`);
     r = await call('GET', `/api/stores/${st.id}/pagos`);
-    assert.ok(!r.pendientes.some((x) => x.chat_id === ch.id), 'con pedido ya validado no vuelve');
+    const back = r.pendientes.find((x) => x.chat_id === ch.id);
+    assert.equal(back?.agendado, true, 'agendada por el equipo pero sin confirmar el pago → Por validar');
     r = await call('GET', `/api/stores/${st.id}/pagos?tab=ok`);
-    const eq = r.marcas.find((x) => x.chat_id === ch.id);
-    assert.equal(eq?.via, 'equipo', 'sin marca, la captura sale como agendada por el equipo');
+    assert.ok(!r.marcas.some((x) => x.chat_id === ch.id), 'ya no sale como «agendado por tu equipo»');
     assert.equal(r.pagos.find((x) => x.monto === 30).chat_id, null);
+    const ok2 = await call('POST', `/api/chats/${ch.id}/pago`, { accion: 'ok', msg_id: back.captura.id, monto: 30 });
+    assert.equal(ok2.pedido.ya, true, 'el pedido ya estaba agendado: no se vuelve a mandar el mensaje');
+    r = await call('GET', `/api/stores/${st.id}/pagos`);
+    assert.ok(!r.pendientes.some((x) => x.chat_id === ch.id));
     await call('DELETE', `/api/pedidos/${o.id}`);
     const { parsePago } = await import('../src/api-pagos.js');
     assert.deepEqual(parsePago('Te plinearon S/ 30.00, Ana Ruiz'), { monto: 30, nombre: 'Ana Ruiz' });

@@ -898,7 +898,7 @@ const soloProvincia = (c) => {
   return !(c.referral_at && c.prov_desde && c.referral_at > c.prov_desde);
 };
 const matchChat = (c) =>
-  (S.filter === 'provincia' || S.filter === 'shalom' || !!S.q || !soloProvincia(c)) &&
+  (S.filter === 'provincia' || S.filter === 'shalom' || !!S.q || S.tagf.length > 0 || !soloProvincia(c)) &&
   (S.filter === 'todos' || (S.filter === 'unread' && c.unread > 0) || (S.filter === 'pending' && c.last_dir === 'in') || (S.filter === 'confirmar' && c.por_confirmar > 0) || (S.filter === 'shalom' && !!c.shalom) || (S.filter === 'provincia' && provDe(c) && (S.provf === 'todo' ? !['recogido', 'no_recogido'].includes(provDe(c)) : provDe(c) === S.provf))) &&
   S.tagf.every((t) => c.labels.includes(t)) &&
   (!S.q || matchQ(c));

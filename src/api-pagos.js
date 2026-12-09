@@ -61,6 +61,12 @@ function esperado(order, form) {
   return out;
 }
 
+// (9 dic, Jordan) Desde hoy, el adelanto de provincia queda «Por validar» aunque el equipo ya haya puesto ✅ PROVINCIA:
+// agendar no es lo mismo que ver que el Yape llegó. Lo de antes sigue en «Validados» como «Agendado por tu equipo».
+export const PAGOS_DESDE = Date.parse('2026-12-09T00:00:00-05:00');
+const YA_AGENDADO = ['validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar'];
+const pideRevision = (o) => !!o && o.modo !== 'lima' && YA_AGENDADO.includes(o.status) && o.created_at >= PAGOS_DESDE;
+
 const zonaDeForm = (f) => (/Shalom:|Sede:|Monto restante|Adelanto:/i.test(String(f || '')) ? 'provincia' : 'lima');
 
 // Chats con un pago por revisar (pedido «Yape por validar», Lima con captura, o YAPE PENDIENTE / formulario Shalom con captura)
@@ -70,7 +76,8 @@ async function pendientes(env, st) {
   const { results: chats } = await env.DB.prepare(
     `SELECT c.id, c.name, c.profile_name, c.wa_id, c.last_inbound_at FROM chats c
       WHERE c.store_id = ? AND c.sim = 0 AND COALESCE(c.last_msg_at, c.created_at) > ?
-        AND (EXISTS (SELECT 1 FROM orders o WHERE o.chat_id = c.id AND o.status IN ('por_pagar', 'nuevo') AND o.created_at > ?)
+        AND (EXISTS (SELECT 1 FROM orders o WHERE o.chat_id = c.id AND o.created_at > ? AND (o.status IN ('por_pagar', 'nuevo')
+              OR (o.modo != 'lima' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar') AND o.created_at >= ${PAGOS_DESDE})))
           OR EXISTS (SELECT 1 FROM chat_labels cl JOIN labels l ON l.id = cl.label_id WHERE cl.chat_id = c.id AND l.name = 'YAPE PENDIENTE')
           OR EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.direction = 'out' AND m.created_at > ? AND m.body LIKE '%Monto restante%'))
       ORDER BY COALESCE(c.last_msg_at, c.created_at) DESC LIMIT 80`
@@ -90,7 +97,9 @@ async function pendientes(env, st) {
     const mk = marks.results;
     const vista = (id, oid) => mk.some((x) => x.msg_id === id && (id || x.order_id === oid));
     const abierto = order && ['por_pagar', 'nuevo'].includes(order.status);
-    if (abierto) {
+    if (pideRevision(order)) {
+      if (!captura || vista(captura.id, order.id)) return null; // agendado sin captura o ya revisado
+    } else if (abierto) {
       if (order.status === 'nuevo' && !captura) return null; // Lima sin captura = paga al recibir
       if (vista(captura?.id || 0, order.id)) return null;
     } else {
@@ -104,6 +113,7 @@ async function pendientes(env, st) {
       captura: captura ? { id: captura.id, type: captura.type, mime: captura.media_mime, name: captura.media_name, at: captura.created_at } : null,
       order: order ? { id: order.id, number: order.number, status: order.status, modo: order.modo, total: order.total, adelanto: order.adelanto, nombre: order.nombre, created_at: order.created_at } : null,
       zona: order ? (order.modo === 'lima' ? 'lima' : 'provincia') : zonaDeForm(f?.body),
+      agendado: pideRevision(order),
       esperado: esperado(order, f),
       at: captura?.created_at || order?.created_at || c.last_inbound_at,
     };
@@ -145,6 +155,7 @@ async function delEquipo(env, st, t) {
        FROM orders o JOIN chats c ON c.id = o.chat_id
       WHERE o.store_id = ? AND o.created_at > ? AND o.status NOT IN ('por_pagar', 'nuevo', 'cancelado') AND c.sim = 0
         AND NOT EXISTS (SELECT 1 FROM pago_marks pm WHERE pm.chat_id = o.chat_id)
+        AND NOT (o.modo != 'lima' AND o.created_at >= ${PAGOS_DESDE})
       ORDER BY o.id DESC LIMIT 100`
   ).bind(t - 7 * DAY, st.id, t - 7 * DAY).all();
   const vistos = new Set();
@@ -220,15 +231,15 @@ r.post('/chats/:id/pago', async (c) => {
     } else if (['por_pagar', 'nuevo'].includes(order.status)) {
       order = await setOrderStatus(c.env, store, order, order.status === 'por_pagar' ? 'validado' : 'confirmado', u.id, 'Pago validado');
       pedido = { id: order.id, num: order.number, estado: order.status };
-    } else pedido = { id: order.id, num: order.number };
+    } else pedido = { id: order.id, num: order.number, ya: true };
     if (monto) {
       const adel = order.total && monto >= order.total ? order.total : monto;
       await c.env.DB.prepare('UPDATE orders SET adelanto = ?, updated_at = ? WHERE id = ?').bind(adel, now(), order.id).run();
     }
     await addEvent(c.env, order.id, 'pago', `Pago validado${monto ? ` · S/${monto}` : ''}${nota ? ` · ${nota}` : ''}`, u.id);
     await addLabel(c.env, store.id, chat.id, order.modo === 'lima' ? '✅ LIMA' : '✅ PROVINCIA');
-    await mensajeAlAgendar(c.env, store, chat.id, order.modo === 'lima' ? 'lima' : 'provincia', u.id).catch(() => null);
-    if (order.modo === 'agencia') await pedirSedeSiFalta(c.env, store, chat.id).catch(() => null);
+    if (!pedido.ya) await mensajeAlAgendar(c.env, store, chat.id, order.modo === 'lima' ? 'lima' : 'provincia', u.id).catch(() => null);
+    if (order.modo === 'agencia' && !pedido.ya) await pedirSedeSiFalta(c.env, store, chat.id).catch(() => null);
   } else if (order) {
     await addEvent(c.env, order.id, 'pago', `El pago no llegó${monto ? ` (decía S/${monto})` : ''}${nota ? ` · ${nota}` : ''}`, u.id);
   }

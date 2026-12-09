@@ -84,6 +84,7 @@ function card(p, app) {
         ${st ? `<span class="kpill ${st[0]}">${st[1]} · #${e(p.order.number)}</span>` : '<span class="kpill warn">Sin pedido todavía</span>'}
         <span class="grow"></span><span class="note">${p.captura ? `captura ${ago(p.captura.at)}` : ago(p.at)}</span></div>
       <div class="pgexp">${p.zona === 'lima' ? '🛵 Lima' : '🚚 Provincia'}${ex.adelanto ? ` · Adelanto <b>${money(ex.adelanto)}</b>` : ''}${ex.total ? ` · Total <b>${money(ex.total)}</b>` : ''}</div>
+      ${p.agendado ? '<div class="pgmatch no">📌 Tu equipo ya lo agendó (✅ PROVINCIA). Revisa en tu Yape que el adelanto llegó y confírmalo.</div>' : ''}
       ${matchLine(p, app)}
       <div class="pgact">
         <label class="pgmonto">Recibió S/ <input type="number" inputmode="decimal" min="0" step="0.01" value="${e(val)}" aria-label="Monto que llegó"></label>
