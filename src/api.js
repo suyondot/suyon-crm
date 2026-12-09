@@ -29,6 +29,7 @@ import { loadPlan } from './billing.js';
 import { mailReady, sendCode, checkCode, sendReset } from './correo.js';
 import { signupInfo, connectSignup, coexSync, parseCoex } from './signup.js';
 import { cfgEfectivo, claveDelDia } from './crearguias.js';
+import { provVigente, PROV_DESDE } from './cobranza.js';
 import { addEvent } from './orders.js';
 
 const api = new Hono();
@@ -973,9 +974,9 @@ async function conClave(env, st, rows) {
 
 const CHAT_COLS = `id, store_id, wa_id, name, profile_name, handler, unread, last_msg_at, last_preview, last_dir, last_inbound_at,
   ad_id, ad_headline, ad_source_url, referral_at, first_reply_at, notes, created_at, updated_at, bot_flow_id, bot_node, bot_wait, bot_paused, bot_vars, listo_at, pin_visto, clave_at,
-  (SELECT o.status FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') ORDER BY o.id DESC LIMIT 1) AS shalom,
-  (SELECT o.status FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar', 'recogido', 'no_recogido') ORDER BY o.id DESC LIMIT 1) AS prov,
-  (SELECT o.created_at FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar') ORDER BY o.id DESC LIMIT 1) AS prov_desde,
+  (SELECT o.status FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') AND ${provVigente('o')} ORDER BY o.id DESC LIMIT 1) AS shalom,
+  (SELECT o.status FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar', 'recogido', 'no_recogido') AND ${provVigente('o')} ORDER BY o.id DESC LIMIT 1) AS prov,
+  (SELECT o.created_at FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar') AND ${provVigente('o')} ORDER BY o.id DESC LIMIT 1) AS prov_desde,
   (SELECT COALESCE(o.clave, '') || '|' || COALESCE(o.enviado_at, o.guia_at, 0) FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.guia IS NOT NULL AND o.status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') ORDER BY o.id DESC LIMIT 1) AS guia_clave,
   (SELECT COUNT(*) FROM orders o WHERE o.chat_id = chats.id AND o.status IN ('nuevo', 'por_pagar')) AS por_confirmar,
   EXISTS(SELECT 1 FROM orders o WHERE o.chat_id = chats.id AND o.source = 'shopify') AS shop_lead,
@@ -1027,10 +1028,10 @@ api.get('/stores/:id/chats', async (c) => {
     // 🟢 Provincia (7 dic): las que tienen ✅ PROVINCIA o un pedido de agencia agendado (por enviar guía, en camino,
     // en agencia, falta abonar, recogido o no recogido)
     if (q.filter === 'provincia') {
-      where.push(`(id IN (SELECT cl.chat_id FROM chat_labels cl JOIN labels l ON l.id = cl.label_id WHERE l.store_id = chats.store_id AND l.name LIKE '%PROVINCIA%' AND l.name NOT LIKE '%PENDIENTE%')
-        OR id IN (SELECT chat_id FROM orders WHERE store_id = chats.store_id AND chat_id IS NOT NULL AND modo = 'agencia' AND status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar', 'recogido', 'no_recogido')))`);
+      where.push(`(id IN (SELECT cl.chat_id FROM chat_labels cl JOIN labels l ON l.id = cl.label_id WHERE l.store_id = chats.store_id AND l.name LIKE '%PROVINCIA%' AND l.name NOT LIKE '%PENDIENTE%' AND cl.created_at >= ${PROV_DESDE.agendados})
+        OR id IN (SELECT chat_id FROM orders WHERE store_id = chats.store_id AND chat_id IS NOT NULL AND modo = 'agencia' AND status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar', 'recogido', 'no_recogido') AND ${provVigente('')}))`);
     }
-    if (q.filter === 'shalom') where.push("id IN (SELECT chat_id FROM orders WHERE store_id = chats.store_id AND chat_id IS NOT NULL AND modo = 'agencia' AND status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar'))");
+    if (q.filter === 'shalom') where.push(`id IN (SELECT chat_id FROM orders WHERE store_id = chats.store_id AND chat_id IS NOT NULL AND modo = 'agencia' AND status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') AND ${provVigente('')})`);
     if (q.filter === 'confirmar') where.push("id IN (SELECT chat_id FROM orders WHERE store_id = chats.store_id AND chat_id IS NOT NULL AND status IN ('nuevo', 'por_pagar'))");
     const lab = ids(String(q.labels || '').split(','));
     if (lab.length) {

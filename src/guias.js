@@ -7,6 +7,7 @@
 import { now, windowOpen, windowEnd, titulo, localParts, clip } from './util.js';
 import { sendText, uploadMedia, sendMediaById } from './whatsapp.js';
 import { addEvent } from './orders.js';
+import { PROV_DESDE } from './cobranza.js';
 
 const H = 3600e3;
 const MIME = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
@@ -101,7 +102,7 @@ export async function pedirVentanas(env) {
   const { results } = await env.DB.prepare(
     `SELECT o.id AS oid, o.number, o.nombre, o.courier, o.nudges, o.store_id, c.*
      FROM orders o JOIN chats c ON c.id = o.chat_id
-     WHERE o.modo = 'agencia' AND o.status = 'validado' AND o.guia IS NULL AND o.nudges < 3 AND o.created_at > ? AND c.sim = 0
+     WHERE o.modo = 'agencia' AND o.status = 'validado' AND o.guia IS NULL AND o.nudges < 3 AND o.created_at > ? AND COALESCE(o.status_at, o.created_at) >= ${PROV_DESDE.agendados} AND c.sim = 0
        AND ((c.last_inbound_at BETWEEN ? AND ?) OR c.referral_at > ?)
        AND (c.nudge_at IS NULL OR c.nudge_at < COALESCE(c.last_inbound_at, 0))
      ORDER BY o.id LIMIT 60`

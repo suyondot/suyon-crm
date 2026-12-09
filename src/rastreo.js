@@ -2,6 +2,7 @@
 import { now, fail } from './util.js';
 import { track, trackSummary } from './shalom.js';
 import { shpKeyFor, shpCall } from './shalompro.js';
+import { provVigente } from './cobranza.js';
 import { getOrder, addEvent } from './orders.js';
 import { setOrderStatus } from './automations.js';
 import { notify } from './bot.js';
@@ -78,7 +79,7 @@ async function aplicar(env, store, order, t, userId = null) {
 export async function trackDue(env) {
   const { results } = await env.DB.prepare(
     `SELECT o.*, s.company_id AS _co FROM orders o JOIN stores s ON s.id = o.store_id
-     WHERE o.guia IS NOT NULL AND o.guia_codigo IS NOT NULL AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia')
+     WHERE o.guia IS NOT NULL AND o.guia_codigo IS NOT NULL AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia') AND ${provVigente('o')}
      AND (o.guia_at IS NULL OR o.guia_at < ?) ORDER BY COALESCE(o.guia_at, 0) LIMIT 100`
   ).bind(now() - 2 * 3600e3).all().catch(() => ({ results: [] }));
   const stores = new Map();

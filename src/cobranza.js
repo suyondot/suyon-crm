@@ -9,6 +9,13 @@ import { addEvent } from './orders.js';
 
 export const TRIVIAL = /^(ok+|okey|okay|oki|ok gracias|gracias|muchas gracias|mil gracias|listo|perfecto|genial|ya|ya ok|sí|si|dale|de acuerdo|entendido|bendiciones|gracias a ti|👍|👌|🙏|❤️|😊|🥰|🙌|✅|💕)[\s.!👍🙏❤️😊🥰🙌✨💕]*$/i;
 export const EN_CAMINO = ['enviado', 'en_camino', 'en_agencia', 'falta_abonar'];
+// Provincia empieza el 8 dic 2026 (pedido de Jordan): las guías de antes (sistema anterior, ya cobradas) y los agendados viejos
+// sin guía no se muestran, no se rastrean ni reciben avisos. Guías desde el lunes 7 dic; agendados sin guía desde el sábado 5 dic.
+export const PROV_DESDE = { guias: Date.parse('2026-12-07T00:00:00-05:00'), agendados: Date.parse('2026-12-05T00:00:00-05:00') };
+export const provVigente = (a = 'o') => {
+  const p = a ? `${a}.` : '';
+  return `((${p}status IN ('validado', 'por_pagar') AND COALESCE(${p}status_at, ${p}created_at) >= ${PROV_DESDE.agendados}) OR (${p}status NOT IN ('validado', 'por_pagar') AND COALESCE(${p}enviado_at, ${p}status_at, ${p}created_at) >= ${PROV_DESDE.guias}))`;
+};
 
 export async function cobranzaInbound(env, store, chat, { type, body }) {
   const captura = type === 'image' || type === 'document';
@@ -18,7 +25,7 @@ export async function cobranzaInbound(env, store, chat, { type, body }) {
   const dia = !captura && !clave && type === 'text' ? fechaDicha(body, store.timezone || 'America/Lima') : null;
   if (!captura && !clave && !okSolo && !dia) return false;
   const o = await env.DB.prepare(
-    `SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND status IN (${EN_CAMINO.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT 1`
+    `SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND status IN (${EN_CAMINO.map(() => '?').join(', ')}) AND ${provVigente('')} ORDER BY id DESC LIMIT 1`
   ).bind(chat.id, ...EN_CAMINO).first();
   if (!o) return false;
   const t = now();
@@ -116,7 +123,7 @@ export async function listaCobranzas(env, stores) {
             (SELECT MIN(j.run_at) FROM order_jobs j WHERE j.order_id = o.id AND j.kind = 'cobro_dia' AND j.done_at IS NULL AND j.canceled_at IS NULL) AS recoge_at
      FROM orders o LEFT JOIN chats c ON c.id = o.chat_id
      WHERE o.store_id IN (${q}) AND o.modo = 'agencia'
-       AND (o.status IN (${st}, 'validado') OR (o.status IN ('recogido', 'no_recogido') AND o.status_at > ?))
+       AND (o.status IN (${st}, 'validado') OR (o.status IN ('recogido', 'no_recogido') AND o.status_at > ?)) AND ${provVigente('o')}
      ORDER BY o.id DESC LIMIT 3000`
   ).bind(...ids, ...EN_CAMINO, now() - 15 * 864e5).all();
   return results.map((x) => ({
