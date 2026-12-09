@@ -63,7 +63,8 @@ const hm = (t) => new Date(t).toLocaleTimeString('es-PE', { hour: '2-digit', min
 const cfg = () => EV.data?.cfg || { productos: [], extras: [], remitentes: [], dias_aviso: 20, dias_devolver: 25 };
 const isExtra = (it) => cfg().extras.some((x) => x.nombre.toLowerCase() === String(it.producto || '').toLowerCase());
 const mainItems = (x) => x.items.filter((it) => !isExtra(it));
-const isOpen = (x) => ABIERTOS.includes(x.status);
+const isOpen = (x) => ABIERTOS.includes(x.status) && !x.viejo;
+const isReg = (x) => REG.includes(x.status) && !x.viejo;
 const ropa = () => H.store()?.rubro !== 'simple';
 const isDV = (x) => isOpen(x) && x.status !== 'falta_abonar' && days(sent(x)) >= cfg().dias_devolver;
 const isRR = (x) => isOpen(x) && x.status !== 'falta_abonar' && days(sent(x)) >= cfg().dias_aviso && !isDV(x);
@@ -121,7 +122,7 @@ async function load() {
 
 function counts() {
   const l = EV.data.envios;
-  return { cobrar: l.filter(isOpen).length, reg: l.filter((x) => REG.includes(x.status)).length, pag: l.filter((x) => x.status === 'recogido').length, dev: l.filter((x) => x.status === 'no_recogido').length };
+  return { cobrar: l.filter(isOpen).length, reg: l.filter(isReg).length, pag: l.filter((x) => x.status === 'recogido').length, dev: l.filter((x) => x.status === 'no_recogido').length };
 }
 
 function draw() {
@@ -144,7 +145,7 @@ function draw() {
 // Al entrar: si hay pedidos sin guía, aviso grande (máx. 1 vez cada 4 horas), como en el artifact
 function gav() {
   EV.gav = true;
-  const r = EV.data.envios.filter((x) => REG.includes(x.status));
+  const r = EV.data.envios.filter(isReg);
   if (!r.length) return;
   try {
     const lt = Number(localStorage.getItem('scrm:gav') || 0);
@@ -403,7 +404,7 @@ async function editCard(x, k, v, i) {
 
 /* ---------- Registro ---------- */
 function drawReg() {
-  const r = EV.data.envios.filter((x) => REG.includes(x.status)).sort((a, b) => a.created_at - b.created_at);
+  const r = EV.data.envios.filter(isReg).sort((a, b) => a.created_at - b.created_at);
   const ad = r.reduce((s, x) => s + (x.adelanto || 0), 0);
   const old = r.filter((x) => days(x.created_at) >= 2).length;
   const q = EV.q.toLowerCase().trim();

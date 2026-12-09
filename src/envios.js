@@ -5,6 +5,7 @@ import { iaAllowed, anthropicKeyFor } from './billetera.js';
 import { cfgOf, normPhone, priceFor, insertOrder, getOrder, addEvent, shape } from './orders.js';
 import { setOrderStatus } from './automations.js';
 import { strip } from './catalogo.js';
+import { PROV_DESDE } from './cobranza.js';
 
 export const ABIERTOS = ['enviado', 'en_camino', 'en_agencia', 'falta_abonar'];
 export const REGISTRO = ['por_pagar', 'validado'];
@@ -676,5 +677,8 @@ export function compact(o) {
     total: s.total, adelanto: s.adelanto, guia: s.guia, guia_codigo: s.guia_codigo, guia_qr: s.guia_qr, guia_estado: s.guia_estado, guia_at: s.guia_at,
     courier: s.courier || 'shalom', enviado_at: s.enviado_at, created_at: s.created_at, status_at: s.status_at, seg, no_quiere: !!s.no_quiere, rem: s.rem,
     chat_id: s.chat_id, notas: s.notas, source: s.source,
+    // Antes de que empiece Provincia (sistema anterior, ya cobrado): no va en Por cobrar ni en Registro
+    viejo: ['por_pagar', 'validado'].includes(s.status) ? (s.status_at || s.created_at) < PROV_DESDE.agendados
+      : ['enviado', 'en_camino', 'en_agencia', 'falta_abonar'].includes(s.status) ? (s.enviado_at || s.status_at || s.created_at) < PROV_DESDE.guias : false,
   };
 }
