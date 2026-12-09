@@ -121,7 +121,7 @@ async function subirGuias(content, files) {
   files = files.filter((f) => /^image\//.test(f.type));
   if (!files.length) return H.toast('Elige fotos de las guías');
   CB.subiendo = true;
-  CB.up = { total: files.length, hechas: 0, res: [] };
+  CB.up = { total: files.length, hechas: 0, res: [], storeId: CB.tienda || H.S.storeId };
   draw(content);
   const storeId = CB.tienda || H.S.storeId;
   for (let i = 0; i < files.length; i += 10) {
@@ -162,7 +162,7 @@ function panelSubida() {
   return `<div class="cobup">
     <div class="cobuph"><b>📸 ${ok.length} de ${u.total} guías registradas</b><button class="iconbtn sm" data-cobupx>Cerrar</button></div>
     ${ok.length ? `<p>${ok.length - ok.filter((x) => !x.aviso).length ? '📲 A cada clienta le llega sola «Tu pedido fue enviado» desde el WhatsApp de su tienda (una cada 2 minutos por número, de 8 a. m. a 10 p. m., para que WhatsApp no lo tome como spam). Ya están en 🚚 En camino.' : 'Ya están en 🚚 En camino.'}${sin.length ? ` <b>⚠️ En ${e(sin.join(', '))} el aviso «Guía enviada» está apagado:</b> a esas clientas no les llegó mensaje (se prende en Configuración → Pedidos).` : ''}</p>` : ''}
-    ${mal.length ? `<p><b>Revisa estas ${mal.length}:</b> si abajo sale «¿Es esta?», toca la clienta correcta y queda registrada (la guía está a nombre de otra persona). Las demás, crúzalas a mano en Envíos → Registro.</p><ul>${mal.map((x) => `<li>${e(x.text)}${candHtml(x)}</li>`).join('')}</ul>` : ''}
+    ${mal.length ? `<p><b>Revisa estas ${mal.length}:</b> si abajo sale «¿Es esta?», toca la clienta correcta y queda registrada (la guía está a nombre de otra persona). Si no sale ninguna, escribe el DNI o carnet de extranjería que dice la guía (o su celular) y toca 🔎 Buscar.</p><ul>${mal.map((x) => `<li>${e(x.text)}${candHtml(x)}</li>`).join('')}</ul>` : ''}
     ${ok.length ? `<details><summary>Ver las que se registraron</summary><ul>${ok.map((x) => `<li>${e(x.text)}</li>`).join('')}</ul></details>` : ''}
   </div>`;
 }
@@ -238,14 +238,39 @@ async function crearSel(content) {
 
 // Pedidos sin guía del mismo lugar, para elegir con un toque
 function candHtml(x) {
-  if (!x.candidatos?.length) return '';
   const i = CB.up.res.indexOf(x);
+  // Si no cruzó, se puede escribir el DNI o carnet (o el celular) que dice la guía y buscar otra vez
+  const mano = x.guia ? `<div class="cobmano"><input inputmode="numeric" maxlength="14" placeholder="DNI o carnet de la guía" data-cobdni="${i}" value="${e(x.guia.dni || '')}"><input inputmode="numeric" maxlength="12" placeholder="Celular (opcional)" data-cobcel="${i}" value="${e(x.guia.celular || '')}"><button class="iconbtn sm" data-cobbus="${i}">🔎 Buscar</button></div>` : '';
+  if (!x.candidatos?.length) return mano;
   const g = x.guia || {};
   const dia = (t) => new Date(t).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'America/Lima' });
   const de = [g.nombre && `a nombre de ${g.nombre}`, g.dni && `DNI ${g.dni}`, g.destino && `destino ${g.destino}`, g.fecha && Date.parse(g.fecha) && `enviada el ${dia(Date.parse(g.fecha))}`].filter(Boolean).join(' · ');
   return `<div class="cobcand">${de ? `<small>La guía dice: ${e(de)}</small>` : ''}${x.candidatos
     .map((k, j) => `<button class="iconbtn sm" data-cobasig="${i}:${j}">✅ Es ${e(k.nombre || 'ella')} · ${e(k.sede)} · #${k.number}${k.at ? ` · agendado ${e(dia(k.at))}` : ''}${k.prod ? ` · ${e(k.prod)}` : ''}${k.tienda ? ` · ${e(k.tienda)}` : ''}</button>`)
-    .join('')}</div>`;
+    .join('')}</div>${mano}`;
+}
+// Buscar otra vez con el DNI / carnet / celular escrito a mano
+async function buscarMano(content, i, btn) {
+  const x = CB.up.res[i];
+  if (!x?.guia) return;
+  const box = btn.closest('.cobmano');
+  const dni = box.querySelector('[data-cobdni]').value.replace(/\D/g, '');
+  const cel = box.querySelector('[data-cobcel]').value.replace(/\D/g, '');
+  if (!dni && !cel) return H.toast('Escribe el DNI o carnet que sale en la guía (o el celular).');
+  if (dni && !/^\d{8,12}$/.test(dni)) return H.toast('El DNI tiene 8 números y el carnet de extranjería 9 (o 12).');
+  btn.disabled = true;
+  try {
+    const r = await H.api('POST', `/stores/${CB.up.storeId || H.S.storeId}/envios/cruzar`, { ...x.guia, dni, celular: cel || x.guia.celular, foto_key: x.foto_key });
+    CB.up.res[i] = r.ok ? { ...r, ok: true } : { ...x, ...r, guia: { ...x.guia, dni, celular: cel || x.guia.celular }, foto_key: x.foto_key };
+    H.toast(r.ok ? `✅ ${r.text}` : r.text, 5000);
+    if (r.ok) {
+      CB.data = await H.api('GET', '/cobranzas').catch(() => CB.data);
+      CB.sig = firma(CB.data);
+    }
+  } catch (er) {
+    H.toast(er.message);
+  }
+  draw(content);
 }
 async function asignar(content, i, j) {
   const x = CB.up.res[i];
@@ -369,6 +394,8 @@ function draw(content) {
       else CB.cg.sel.delete(id);
       return draw(content);
     }
+    const bu = ev.target.closest('[data-cobbus]');
+    if (bu) return buscarMano(content, Number(bu.dataset.cobbus), bu);
     const as = ev.target.closest('[data-cobasig]');
     if (as) {
       const [i, j] = as.dataset.cobasig.split(':').map(Number);

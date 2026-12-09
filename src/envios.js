@@ -279,6 +279,9 @@ const fixOrden = (s) => {
   return olva ? `${olva[1]}-${olva[2]}` : dig(t).slice(0, 20);
 };
 
+// DNI o carnet de extranjería para comparar: solo números y sin ceros delante (el CE a veces viene con ceros hasta 12)
+export const docKey = (s) => dig(s).replace(/^0+/, '');
+
 export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, courier, nombre, destino, celular }, userId, flex = false) {
   const code = String(codigo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
   const ord = fixOrden(orden);
@@ -294,7 +297,7 @@ export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, co
     `SELECT * FROM orders WHERE store_id = ? AND modo = 'agencia' AND status IN ('por_pagar','validado') ORDER BY id LIMIT 2000`
   ).bind(store.id).all();
   let target = null;
-  if (d && !rems.includes(d)) target = reg.find((x) => dig(x.dni) === d);
+  if (d && !rems.includes(d)) target = reg.find((x) => docKey(x.dni) === docKey(d));
   if (!target && isOlva && nombre) {
     // Olva no trae DNI: se busca por nombre (puede venir recortado) y destino
     const w = nrm(nombre).split(' ').filter(Boolean);
@@ -326,10 +329,11 @@ export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, co
     // 1b) DNI con un solo número distinto (la foto se leyó mal o se escribió mal) y nadie más empata
     if (!target && d && d.length >= 8 && !rems.includes(d)) {
       const casi = reg.filter((x) => {
-        const xd = dig(x.dni);
-        if (xd.length !== d.length) return false;
+        const xd = docKey(x.dni);
+        const dk = docKey(d);
+        if (xd.length !== dk.length) return false;
         let n = 0;
-        for (let i = 0; i < d.length && n < 2; i++) if (xd[i] !== d[i]) n++;
+        for (let i = 0; i < dk.length && n < 2; i++) if (xd[i] !== dk[i]) n++;
         return n === 1;
       });
       if (casi.length === 1) { target = casi[0]; via = 'dni1'; }
@@ -353,7 +357,8 @@ export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, co
     }
   }
   if (!target) {
-    if (!d && !isOlva) return { ok: false, text: `Guía ${code || ord}: no se leyó el DNI. Escríbelo a mano.` };
+    // Sin documento leído igual se busca por celular, nombre o agencia (segunda vuelta); si nada, se escribe a mano
+    if (!d && !isOlva) return { ok: false, nf: true, sinDoc: true, text: `Guía ${code || ord}: no se leyó el DNI ni el carnet.` };
     const g = d ? await env.DB.prepare(`SELECT number, guia, guia_codigo FROM orders WHERE store_id = ? AND modo = 'agencia' AND dni = ? AND ${OPEN_ANY} AND status NOT IN ('por_pagar','validado')`).bind(store.id, d).first() : null;
     if (g) return { ok: false, text: `El DNI ${d} ya tiene guía ${g.guia_codigo || g.guia} (pedido #${g.number}).` };
     return { ok: false, nf: true, text: isOlva ? `Olva ${ord} (${nombre || '?'} · ${destino || '?'}): no encontré a quién corresponde. Crúzala a mano con el DNI.` : `Guía ${code || ord}${d ? ` · DNI ${d}` : ''}: no hay ningún pedido en Registro con ese DNI.` };
@@ -441,7 +446,7 @@ export async function candidatosGuia(env, stores, { destino, nombre, fecha }) {
 
 const READ_PROMPT = (n, rems) => `Te paso ${n} foto(s) de guías de envío peruanas, en orden (foto 1, foto 2, ...). Pueden ser tickets de SHALOM («DATOS TICKET») o boletas de OLVA COURIER. Para CADA foto devuelve un objeto. Responde SOLO un arreglo JSON, un objeto por foto en el mismo orden, con estas claves:
 {"foto":1,"tipo":"shalom"|"olva"|"otro","orden":"","codigo":"","dni":"","nombre":"","celular":"","destino":"","fecha":"YYYY-MM-DDTHH:MM:SS"}
-Shalom: orden = NRO. ORDEN (8 a 10 dígitos); codigo = CÓDIGO (4 caracteres); dni y nombre = los del DESTINATARIO${rems ? ` (NO el remitente: nunca uses estos DNI: ${rems})` : ' (no el remitente)'}; celular = el teléfono o celular del DESTINATARIO si aparece (9 dígitos, nunca el del remitente); destino = la agencia de destino con su distrito; fecha = Fecha de emisión.
+Shalom: orden = NRO. ORDEN (8 a 10 dígitos); codigo = CÓDIGO (4 caracteres); dni = el número de documento del DESTINATARIO: DNI (8 dígitos) o carnet de extranjería «CE» (9 dígitos; a veces viene con ceros delante hasta 12), solo los números; nombre = el del DESTINATARIO; los dos${rems ? ` (NO el remitente: nunca uses estos DNI: ${rems})` : ' (no el remitente)'}; celular = el teléfono o celular del DESTINATARIO si aparece (9 dígitos, nunca el del remitente); destino = la agencia de destino con su distrito; fecha = Fecha de emisión.
 Olva: orden = el número tipo 02865940-26; codigo = ""; dni = ""; nombre = el nombre que aparece (si viene recortado con *****, ponlo sin los asteriscos); destino = la línea tipo «LA LIBERTAD, CASCAS»; fecha = fecha de emisión + hora en formato 24 h.
 Si un dato no se lee, pon "". No inventes nada.`;
 
@@ -525,7 +530,7 @@ async function readGuidesOnce(env, store, files) {
     return {
       archivo: f.name, tipo: x.tipo === 'olva' ? 'olva' : x.tipo === 'shalom' ? 'shalom' : 'otro',
       orden: String(x.orden || '').replace(/[^\d-]/g, ''), codigo: String(x.codigo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8),
-      dni: dig(x.dni).slice(0, 8), celular: /^9\d{8}$/.test(dig(x.celular).slice(-9)) ? dig(x.celular).slice(-9) : '', nombre: clip(String(x.nombre || '').replace(/\*+/g, ' ').trim(), 80), destino: clip(String(x.destino || ''), 120), fecha,
+      dni: /^\d{8,12}$/.test(dig(x.dni)) ? dig(x.dni) : '', celular: /^9\d{8}$/.test(dig(x.celular).slice(-9)) ? dig(x.celular).slice(-9) : '', nombre: clip(String(x.nombre || '').replace(/\*+/g, ' ').trim(), 80), destino: clip(String(x.destino || ''), 120), fecha,
     };
   });
 }

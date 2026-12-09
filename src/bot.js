@@ -887,7 +887,7 @@ Sí se puede: NO la pases a una asesora por esto. Próximos días: ${proximosDia
 ## CÓMO DISTINGUIR CELULAR Y DOCUMENTO (Perú)
 - Celular: 9 dígitos y empieza con 9 (ej. 987 654 321).
 - DNI: 8 dígitos; puede empezar con cualquier número, también con 9 (ej. 73559594).
-- Carnet de extranjería: 12 dígitos (a veces 9 con letras). Guárdalo en "dni".
+- Carnet de extranjería (CE): 9 dígitos (casi siempre empieza con 0) o 12. Guárdalo en "dni". Si son 9 dígitos que empiezan con 9 y no sabes si es su celular o su carnet, pregúntale.
 Cuenta los dígitos antes de decidir: nunca guardes un número de 8 dígitos como celular ni uno de 9 que empieza con 9 como DNI. Si la clienta solo te dio uno, pide el que falta.
 
 ## DATOS YA GUARDADOS DE ESTA CLIENTA
@@ -1060,7 +1060,8 @@ const today = (tz) => localDay(now(), tz);
 export function fixIds(vars, text = '') {
   const dig = (x) => String(x || '').replace(/\D/g, '');
   const isCel = (d) => /^9\d{8}$/.test(d);
-  const isDoc = (d) => d.length === 8 || d.length === 12;
+  // DNI = 8 · carnet de extranjería = 9 (sin empezar con 9, para no confundirlo con un celular) o 12
+  const isDoc = (d) => d.length === 8 || d.length === 12 || (d.length === 9 && d[0] !== '9');
   let cel = dig(vars.celular).replace(/^51(?=9\d{8}$)/, '');
   let doc = dig(vars.dni);
   if (doc && isCel(doc) && !isCel(cel)) [cel, doc] = [doc, isDoc(cel) ? cel : ''];

@@ -152,8 +152,25 @@ r.post('/stores/:id/envios/cruzar', async (c) => {
   if (res.ok && res.track) {
     c.executionCtx.waitUntil(getOrder(c.env, res.id).then((o) => trackOrder(c.env, res.store, o, u.id)).catch((e) => console.error('rastreo', e)));
   }
+  if (res.ok) {
+    await fotoTmpAlPedido(c.env, b.foto_key, res.id);
+    if (res.otra) await bump(c.env, res.store.id);
+    return c.json({ ...sinStore(res), tienda: res.store.name, store_id: res.store.id, aviso: !!(await loadAutos(c.env, res.store.id)).find((a) => a.key === 'enviado')?.on });
+  }
   return c.json(sinStore(res));
 });
+
+// La foto de una guía que no cruzó sola (guardada aparte) pasa al pedido cuando se cruza a mano, para mandársela gratis
+async function fotoTmpAlPedido(env, fotoKey, orderId) {
+  const fk = String(fotoKey || '');
+  if (!fk.startsWith('guias/tmp/') || !orderId) return;
+  const obj = await env.MEDIA.get(fk);
+  if (!obj) return;
+  const k = `guias/o${orderId}/${now()}.${fk.endsWith('.png') ? 'png' : 'jpg'}`;
+  await env.MEDIA.put(k, await obj.arrayBuffer(), { httpMetadata: obj.httpMetadata });
+  await env.MEDIA.delete(fk).catch(() => {});
+  await env.DB.prepare('UPDATE orders SET guia_foto = ?, guia_foto_at = NULL WHERE id = ?').bind(k, orderId).run();
+}
 
 // «Es esta»: el equipo elige el pedido de una guía que no cruzó sola (otro nombre y otro DNI)
 r.post('/stores/:id/envios/asignar', async (c) => {
@@ -174,16 +191,7 @@ r.post('/stores/:id/envios/asignar', async (c) => {
   const code = String(g.codigo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
   const isOlva = g.courier === 'olva' || /^\d{8}-\d{2}$/.test(ord);
   const res = await linkGuide(c.env, st, o, { ord, code, qr: g.qr, fecha: g.fecha, isOlva, nombre: g.nombre, d: String(g.dni || '').replace(/\D/g, '').slice(0, 12), via: 'mano' }, u.id);
-  const fk = String(b.foto_key || '');
-  if (fk.startsWith('guias/tmp/')) {
-    const obj = await c.env.MEDIA.get(fk);
-    if (obj) {
-      const k = `guias/o${o.id}/${now()}.${fk.endsWith('.png') ? 'png' : 'jpg'}`;
-      await c.env.MEDIA.put(k, await obj.arrayBuffer(), { httpMetadata: obj.httpMetadata });
-      await c.env.MEDIA.delete(fk).catch(() => {});
-      await c.env.DB.prepare('UPDATE orders SET guia_foto = ?, guia_foto_at = NULL WHERE id = ?').bind(k, o.id).run();
-    }
-  }
+  await fotoTmpAlPedido(c.env, b.foto_key, o.id);
   if (res.track) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((x) => trackOrder(c.env, st, x, u.id)).catch(() => {}));
   await bump(c.env, st.id);
   const aviso = !!(await loadAutos(c.env, st.id)).find((a) => a.key === 'enviado')?.on;
@@ -253,12 +261,12 @@ r.post('/stores/:id/envios/fotos', async (c) => {
     }
     const res = await crossAny(c, st, { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino, celular: g.celular }, u.id);
     if (res.ok) await guardarFotoGuia(c.env, res.id, files[i]).catch((e) => console.error('foto guia', e));
-    if (!res.ok && res.candidatos?.length && /^image\/(jpeg|png)$/.test(files[i].type)) {
+    if (!res.ok && (res.candidatos?.length || res.nf) && /^image\/(jpeg|png)$/.test(files[i].type)) {
       const k = `guias/tmp/${now()}-${i}.${files[i].type === 'image/png' ? 'png' : 'jpg'}`;
       await c.env.MEDIA.put(k, await files[i].arrayBuffer(), { httpMetadata: { contentType: files[i].type } }).catch(() => {});
       res.foto_key = k;
     }
-    if (!res.ok && res.candidatos?.length) res.guia = { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino, celular: g.celular };
+    if (!res.ok && (res.candidatos?.length || res.nf)) res.guia = { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino, celular: g.celular };
     if (res.ok && res.track) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((o) => trackOrder(c.env, res.store, o, u.id)).catch(() => {}));
     if (res.otra) await bump(c.env, res.store.id);
     out.push({ ...sinStore(res), leido: g, ...(res.ok ? { tienda: res.store.name, store_id: res.store.id, aviso: await avisoOn(res.store) } : {}) });

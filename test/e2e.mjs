@@ -2831,6 +2831,15 @@ try {
     assert.match(cg.text, /revisa que sea ella/, 'avisa que la guía está a nombre de otra persona');
     assert.match((await call('GET', `/api/pedidos/${fr.resultados[0].id}`)).pedido.notas || '', /DNI 45454545/, 'la nota del pedido guarda el DNI de la guía');
     assert.equal((await call('POST', `/api/stores/${sid}/envios/cruzar`, { codigo: 'xxxx', dni: '45454546', orden: '20000010', nombre: 'PEDRO NADIE' })).ok, false, 'sin DNI ni nombre parecido no cruza');
+    // Carnet de extranjería de 9 dígitos: cruza por el carnet; y una guía sin documento leído cruza por el celular
+    const ce = (await call('POST', `/api/stores/${sid}/pedidos`, { modo: 'agencia', nombre: 'Yelitza Mora', celular: '912000077', dni: '001234567', sede: 'Ica Centro', ciudad: 'Ica', items: [{ talla: 'M', color: 'Negro', cantidad: 1 }] })).pedido;
+    await call('PATCH', `/api/pedidos/${ce.id}`, { status: 'validado' });
+    cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, { codigo: 'cext', dni: '001234567', orden: '20000077' });
+    assert.equal(cg.ok, true, cg.text);
+    const sd = (await call('POST', `/api/stores/${sid}/pedidos`, { modo: 'agencia', nombre: 'Rocio Sindoc', celular: '912000078', dni: '70000078', sede: 'Ica Centro', ciudad: 'Ica', items: [{ talla: 'M', color: 'Negro', cantidad: 1 }], forzar: true })).pedido;
+    await call('PATCH', `/api/pedidos/${sd.id}`, { status: 'validado' });
+    cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, { codigo: 'sdoc', dni: '', orden: '20000078', celular: '912000078' });
+    assert.equal(cg.ok, true, 'sin DNI leído igual cruza por el celular: ' + cg.text);
     // Otro nombre y otro DNI, mismo lugar: no se cruza sola, se ofrece «¿Es esta?» y se asigna con un toque
     fr = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Tambopata\nNombre: Rosa Molina Aragon\nDNI: 40109610\nCel: 912 000 010' });
     assert.equal(fr.resultados[0].ok, true, JSON.stringify(fr));
@@ -3248,6 +3257,7 @@ try {
     const { fixIds } = await import('../src/bot.js');
     assert.deepEqual(fixIds({ celular: '73559594' }, 'Jordan Suyon 73559594'), { dni: '73559594' });
     assert.deepEqual(fixIds({ dni: '987654321' }, ''), { celular: '987654321' });
+    assert.deepEqual(fixIds({}, 'Yelitza Mora 001234567 987654321'), { celular: '987654321', dni: '001234567' }, 'carnet de extranjería de 9 dígitos');
     assert.deepEqual(fixIds({}, 'JHORDAN SUYON\n73559594\n987 654 321'), { celular: '987654321', dni: '73559594' });
     assert.deepEqual(fixIds({}, 'ce 001234567890'), { dni: '001234567890' });
   });
