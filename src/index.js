@@ -95,6 +95,7 @@ app.post('/__test/jobs', async (c) => {
     await c.env.DB.prepare('UPDATE bot_jobs SET run_at = run_at - ? WHERE done_at IS NULL').bind(Number(c.req.query('shift'))).run();
     await c.env.DB.prepare('UPDATE order_jobs SET run_at = run_at - ? WHERE done_at IS NULL').bind(Number(c.req.query('shift'))).run();
   }
+  if (c.req.query('track')) await c.env.DB.prepare('UPDATE orders SET guia_at = NULL WHERE guia IS NOT NULL').run();
   await runJobs(c.env);
   await runOrderJobs(c.env);
   await trackDue(c.env);

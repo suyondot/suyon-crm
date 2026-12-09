@@ -9,7 +9,7 @@ import { trackOrder } from './rastreo.js';
 import { listaCobranzas } from './cobranza.js';
 import { guardarFotoGuia } from './guias.js';
 import { porCrear, crearGuias, cfgEfectivo, claveDelDia } from './crearguias.js';
-import { shpInstanceFor } from './shalompro.js';
+import { shpInstanceFor, shpKeyFor } from './shalompro.js';
 import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, linkGuide, candidatosGuia, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
 
 const r = new Hono();
@@ -124,7 +124,7 @@ r.get('/stores/:id/envios', async (c) => {
     envios: results.map(compact),
     cfg: { ...e, adelanto: Number(JSON.parse(st.order_cfg || '{}').adelanto ?? 30) },
     hoy: localDay(now(), st.timezone || 'America/Lima'),
-    shalom: !!c.env.SHALOM_API_KEY,
+    shalom: !!c.env.SHALOM_API_KEY || !!(await shpKeyFor(c.env, st.company_id).catch(() => null)),
     ia: !!(await anthropicKeyFor(c.env, st.id).catch(() => null)),
   });
 });
@@ -149,7 +149,7 @@ r.post('/stores/:id/envios/cruzar', async (c) => {
   const u = await requireUser(c);
   const b = await body(c);
   const res = await crossAny(c, st, b, u.id);
-  if (res.ok && res.track && c.env.SHALOM_API_KEY) {
+  if (res.ok && res.track) {
     c.executionCtx.waitUntil(getOrder(c.env, res.id).then((o) => trackOrder(c.env, res.store, o, u.id)).catch((e) => console.error('rastreo', e)));
   }
   return c.json(sinStore(res));
@@ -184,7 +184,7 @@ r.post('/stores/:id/envios/asignar', async (c) => {
       await c.env.DB.prepare('UPDATE orders SET guia_foto = ?, guia_foto_at = NULL WHERE id = ?').bind(k, o.id).run();
     }
   }
-  if (res.track && c.env.SHALOM_API_KEY) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((x) => trackOrder(c.env, st, x, u.id)).catch(() => {}));
+  if (res.track) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((x) => trackOrder(c.env, st, x, u.id)).catch(() => {}));
   await bump(c.env, st.id);
   const aviso = !!(await loadAutos(c.env, st.id)).find((a) => a.key === 'enviado')?.on;
   return c.json({ ...res, tienda: st.name, store_id: st.id, aviso });
@@ -223,7 +223,7 @@ r.post('/guias-pro/crear', async (c) => {
     if (!x.ok) continue;
     tocadas.add(x.store_id);
     const st = todas.find((s) => s.id === x.store_id);
-    if (x.track && c.env.SHALOM_API_KEY && st) c.executionCtx.waitUntil(getOrder(c.env, x.order_id).then((o) => trackOrder(c.env, st, o, u.id)).catch(() => {}));
+    if (x.track && st) c.executionCtx.waitUntil(getOrder(c.env, x.order_id).then((o) => trackOrder(c.env, st, o, u.id)).catch(() => {}));
   }
   for (const id of tocadas) await bump(c.env, id);
   return c.json({ resultados: res.map((x) => ({ ...x, tienda: todas.find((s) => s.id === x.store_id)?.name || '' })) });
@@ -259,7 +259,7 @@ r.post('/stores/:id/envios/fotos', async (c) => {
       res.foto_key = k;
     }
     if (!res.ok && res.candidatos?.length) res.guia = { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino, celular: g.celular };
-    if (res.ok && res.track && c.env.SHALOM_API_KEY) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((o) => trackOrder(c.env, res.store, o, u.id)).catch(() => {}));
+    if (res.ok && res.track) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((o) => trackOrder(c.env, res.store, o, u.id)).catch(() => {}));
     if (res.otra) await bump(c.env, res.store.id);
     out.push({ ...sinStore(res), leido: g, ...(res.ok ? { tienda: res.store.name, store_id: res.store.id, aviso: await avisoOn(res.store) } : {}) });
   }

@@ -1,6 +1,7 @@
 // Rastreo de guías Shalom en los pedidos: guarda el estado y avanza el pedido solo (agencia)
 import { now, fail } from './util.js';
-import { track } from './shalom.js';
+import { track, trackSummary } from './shalom.js';
+import { shpKeyFor, shpCall } from './shalompro.js';
 import { getOrder, addEvent } from './orders.js';
 import { setOrderStatus } from './automations.js';
 import { notify } from './bot.js';
@@ -8,10 +9,43 @@ import { notify } from './bot.js';
 const ORDEN = ['por_pagar', 'validado', 'enviado', 'en_camino', 'en_agencia', 'recogido'];
 const SEGUN = { registrado: 'enviado', origen: 'enviado', transito: 'en_camino', destino: 'en_agencia', reparto: 'en_agencia', entregado: 'recogido' };
 
+// Rastreo con Shalom API nueva (shalom-api.lat, clave de la empresa). Sin instanceId = rastreo público (sirve para guías de cualquier cuenta).
+const okNro = (o) => /^\d{8,12}$/.test(String(o.guia || '').trim()) && /^[\w]{4}$/.test(String(o.guia_codigo || '').trim());
+const KEYS = new Map(); // company_id → { at, k }
+async function keyDe(env, companyId) {
+  const m = KEYS.get(companyId);
+  if (m && now() - m.at < 120e3) return m.k;
+  const k = await shpKeyFor(env, companyId).catch(() => null);
+  if (k) KEYS.set(companyId, { at: now(), k });
+  return k;
+}
+function deNueva(x) {
+  if (!x || x.success === false) return { ok: false, error: String(x?.error || x?.message || 'Shalom no devolvió el estado de esa guía.').slice(0, 300) };
+  if (x.search && x.search.success === false) return { ok: false, error: 'Shalom no encuentra esa guía (revisa el nro. de orden y el código).' };
+  const st = x.statuses?.data;
+  if (!st) return { ok: false, error: 'Shalom no devolvió el estado de esa guía.' };
+  const summary = trackSummary({ status: st });
+  if (summary && /devuelto/i.test(x.statuses?.message || '')) summary.estado = 'Devuelto';
+  return { ok: !!summary, summary, error: summary ? null : 'Shalom no devolvió el estado de esa guía.' };
+}
+async function rastrearUna(env, store, order) {
+  const k = store?.company_id ? await keyDe(env, store.company_id) : null;
+  if (k) {
+    if (!okNro(order)) return { ok: false, error: 'El nro. de orden debe tener de 8 a 12 números y el código 4 letras o números.' };
+    const r = await shpCall(env, k.key, 'POST', '/track', { orderNumber: String(order.guia).trim(), orderCode: String(order.guia_codigo).trim().toUpperCase() });
+    if (!r.ok) return { ok: false, error: String(r.data?.message || r.data?.error || `Error ${r.status}`).slice(0, 300) };
+    return deNueva(r.data);
+  }
+  if (!env.SHALOM_API_KEY) fail(400, 'Conecta tu clave de Shalom API en Configuración → Shalom Pro para rastrear guías.');
+  return track(env, order.guia, order.guia_codigo);
+}
+
 export async function trackOrder(env, store, order, userId = null) {
-  if (!env.SHALOM_API_KEY) fail(400, 'Falta conectar Shalom (secreto SHALOM_API_KEY).');
   if (!order.guia || !order.guia_codigo) fail(400, 'Pon el número de orden y el código del ticket de Shalom.');
-  const t = await track(env, order.guia, order.guia_codigo);
+  return aplicar(env, store, order, await rastrearUna(env, store, order), userId);
+}
+
+async function aplicar(env, store, order, t, userId = null) {
   const t0 = now();
   if (!t.ok || !t.summary) {
     await env.DB.prepare('UPDATE orders SET guia_at = ? WHERE id = ?').bind(t0, order.id).run();
@@ -42,17 +76,62 @@ export async function trackOrder(env, store, order, userId = null) {
 
 // Cron: revisa cada 2 horas las guías de pedidos que siguen en camino
 export async function trackDue(env) {
-  if (!env.SHALOM_API_KEY) return;
   const { results } = await env.DB.prepare(
-    `SELECT * FROM orders WHERE guia IS NOT NULL AND guia_codigo IS NOT NULL AND modo = 'agencia' AND status IN ('validado', 'enviado', 'en_camino', 'en_agencia')
-     AND (guia_at IS NULL OR guia_at < ?) ORDER BY COALESCE(guia_at, 0) LIMIT 8`
+    `SELECT o.*, s.company_id AS _co FROM orders o JOIN stores s ON s.id = o.store_id
+     WHERE o.guia IS NOT NULL AND o.guia_codigo IS NOT NULL AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia')
+     AND (o.guia_at IS NULL OR o.guia_at < ?) ORDER BY COALESCE(o.guia_at, 0) LIMIT 100`
   ).bind(now() - 2 * 3600e3).all().catch(() => ({ results: [] }));
+  const stores = new Map();
+  const storeDe = async (id) => {
+    if (!stores.has(id)) stores.set(id, await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(id).first());
+    return stores.get(id);
+  };
+  // Agrupar por clave de Shalom API (de la empresa o de su grupo) → lotes de 50 = 1 operación cada uno
+  const grupos = new Map();
+  const viejas = [];
   for (const o of results) {
-    try {
-      const store = await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(o.store_id).first();
-      if (store) await trackOrder(env, store, o);
-    } catch (e) {
-      console.error('rastreo', o.id, e);
+    const k = await keyDe(env, o._co);
+    if (!k) {
+      viejas.push(o);
+      continue;
+    }
+    if (!okNro(o)) {
+      await env.DB.prepare('UPDATE orders SET guia_at = ? WHERE id = ?').bind(now(), o.id).run();
+      continue;
+    }
+    if (!grupos.has(k.key)) grupos.set(k.key, []);
+    grupos.get(k.key).push(o);
+  }
+  for (const [key, lista] of grupos) {
+    for (let i = 0; i < lista.length; i += 50) {
+      const lote = lista.slice(i, i + 50);
+      const r = await shpCall(env, key, 'POST', '/track/batch', { orders: lote.map((o) => ({ orderNumber: String(o.guia).trim(), orderCode: String(o.guia_codigo).trim().toUpperCase() })) });
+      const arr = Array.isArray(r.data) ? r.data : Array.isArray(r.data?.results) ? r.data.results : null;
+      if (!r.ok || !arr) {
+        console.error('rastreo lote', r.status, JSON.stringify(r.data).slice(0, 200));
+        continue;
+      }
+      for (let j = 0; j < lote.length; j++) {
+        const o = lote[j];
+        const x = arr.find((y) => String(y?.orderNumber) === String(o.guia).trim()) || arr[j];
+        try {
+          const st = await storeDe(o.store_id);
+          if (st) await aplicar(env, st, o, deNueva(x));
+        } catch (e) {
+          console.error('rastreo', o.id, e);
+        }
+      }
+    }
+  }
+  // Empresas sin Shalom API nueva: la API vieja (si su clave sigue viva), de a pocas
+  if (env.SHALOM_API_KEY) {
+    for (const o of viejas.slice(0, 8)) {
+      try {
+        const st = await storeDe(o.store_id);
+        if (st) await trackOrder(env, st, o);
+      } catch (e) {
+        console.error('rastreo', o.id, e);
+      }
     }
   }
 }
