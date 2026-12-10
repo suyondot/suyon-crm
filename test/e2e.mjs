@@ -1611,6 +1611,14 @@ try {
     await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH3', timestamp: ts(), type: 'image', image: { id: 'MEDIA_IMG1', mime_type: 'image/jpeg' } }] }));
     await new Promise((r) => setTimeout(r, 800));
     assert.equal(toWa().length, nr);
+    // La asesora le da la clave: ya no sale «🔑 pide su clave», ni aunque ella mande la foto de su pedido después
+    await call('POST', `/api/chats/${ch.id}/messages`, { text: '🔑 Tu clave para recoger tu pedido en la agencia es: *1234*' });
+    const cb3 = await call('GET', '/api/cobranzas');
+    assert.equal(cb3.lista.find((x) => x.chat_id === ch.id)?.pide_clave, false, 'tras darle la clave');
+    await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH4', timestamp: ts(), type: 'image', image: { id: 'MEDIA_IMG1', mime_type: 'image/jpeg' } }] }));
+    await until(async () => (await call('GET', `/api/stores/${store.id}/chats?filter=shalom`)).chats.find((x) => x.id === ch.id && x.unread > 0));
+    const cb4 = await call('GET', '/api/cobranzas');
+    assert.equal(cb4.lista.find((x) => x.chat_id === ch.id)?.pide_clave, false, 'su foto después de la clave no vuelve a pedirla');
     // 📋 Control de guías: el pedido sale como Enviado (tiene guía) con su paso
     const hoyL = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
     const ctl = await call('GET', `/api/control-guias?desde=${hoyL}&hasta=${hoyL}`);

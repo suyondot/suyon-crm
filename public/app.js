@@ -940,7 +940,18 @@ const teNecesita = (c) => {
 };
 // 🔑 Pide su clave (7 dic): guía en camino o en agencia, mandó su captura o pidió la clave y el equipo todavía no le escribió.
 // Va arriba de todo, en amarillo, hasta que alguien del equipo le responda.
-const pideClave = (c) => !!(c && c.clave_at && !['ase', 'cel'].includes(c.last_sender) && Date.now() - c.clave_at < 7 * 864e5);
+const pideClave = (c) => !!(c && c.clave_at && c.clave_at > (c.clave_dada_at || 0) && !['ase', 'cel'].includes(c.last_sender) && Date.now() - c.clave_at < 7 * 864e5);
+// Se le dio la clave (botón o escrita a mano): se quita al toque de 🔑 y del aviso flotante (el servidor ya lo guardó)
+function claveDadaLocal(chatId, text) {
+  const c = S.chats.get(chatId);
+  const s = String(text || '');
+  if (!/\bclaves?\b/i.test(s) && !(c?.clave_recojo && s.includes(String(c.clave_recojo)))) return;
+  if (c) c.clave_dada_at = Date.now();
+  if (S.claveLista) {
+    S.claveLista = S.claveLista.map((x) => (x.chat_id === chatId ? { ...x, pide_clave: false } : x));
+    pintarClaves(S.claveLista);
+  }
+}
 // 🟢 Provincia (7 dic): en qué va cada clienta de provincia. ✅ PROVINCIA sin pedido de agencia = falta enviar su guía
 const PROV_TXT = { clave: '🔑 Piden su clave', guia: '📝 Por enviar guía', camino: '🚚 En camino', agencia: '📦 En agencia', abonar: '💰 Falta abonar', recogido: '✅ Recogió', no_recogido: '↩️ No recogió' };
 function provDe(c) {
@@ -1497,6 +1508,7 @@ async function sendText() {
     const r = await api('POST', `/chats/${chatId}/messages`, { text, reply_to: replyTo || undefined });
     replaceLocal(chatId, tmp, r.message);
     if (r.pedido_actualizado) toast(`📋 Pedido #${r.pedido_actualizado.num} actualizado con tu formulario`);
+    claveDadaLocal(chatId, text);
   } catch (e) {
     replaceLocal(chatId, tmp, null);
     if (S.openId === chatId && !$('#draft').value) {

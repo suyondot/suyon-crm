@@ -29,7 +29,7 @@ import { loadPlan } from './billing.js';
 import { mailReady, sendCode, checkCode, sendReset } from './correo.js';
 import { signupInfo, connectSignup, coexSync, parseCoex } from './signup.js';
 import { cfgEfectivo, claveDelDia } from './crearguias.js';
-import { provVigente, PROV_DESDE } from './cobranza.js';
+import { provVigente, PROV_DESDE, claveEntregada } from './cobranza.js';
 import { addEvent } from './orders.js';
 
 const api = new Hono();
@@ -988,7 +988,7 @@ async function conClave(env, st, rows) {
 }
 
 const CHAT_COLS = `id, store_id, wa_id, name, profile_name, handler, unread, last_msg_at, last_preview, last_dir, last_inbound_at,
-  ad_id, ad_headline, ad_source_url, referral_at, first_reply_at, notes, created_at, updated_at, bot_flow_id, bot_node, bot_wait, bot_paused, bot_vars, listo_at, pin_visto, clave_at,
+  ad_id, ad_headline, ad_source_url, referral_at, first_reply_at, notes, created_at, updated_at, bot_flow_id, bot_node, bot_wait, bot_paused, bot_vars, listo_at, pin_visto, clave_at, clave_dada_at,
   (SELECT o.status FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') AND ${provVigente('o')} ORDER BY o.id DESC LIMIT 1) AS shalom,
   (SELECT o.status FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar', 'recogido', 'no_recogido') AND ${provVigente('o')} ORDER BY o.id DESC LIMIT 1) AS prov,
   (SELECT o.created_at FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar') AND ${provVigente('o')} ORDER BY o.id DESC LIMIT 1) AS prov_desde,
@@ -1065,7 +1065,7 @@ api.get('/stores/:id/chats', async (c) => {
       `SELECT ${CHAT_COLS} FROM chats WHERE store_id = ? AND sim = 0 AND COALESCE(last_msg_at, created_at) > ?
          AND ((listo_at > COALESCE(pin_visto, 0) AND listo_at > ?)
            OR (bot_paused = 1 AND COALESCE(last_msg_at, created_at) > ?)
-           OR clave_at > ?
+           OR (clave_at > ? AND clave_at > COALESCE(clave_dada_at, 0))
            OR id IN (SELECT chat_id FROM orders WHERE store_id = ? AND chat_id IS NOT NULL AND status IN ('nuevo', 'por_pagar')))
        ORDER BY COALESCE(last_msg_at, created_at) DESC LIMIT 60`
     ).bind(st.id, t - 7 * 864e5, t - 3 * 864e5, t - 3 * 864e5, t - 3 * 864e5, st.id).all();
@@ -1405,6 +1405,7 @@ async function deliver(env, store, chat, msg) {
     await env.DB.prepare("UPDATE messages SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").bind(clip(e.message, 300), now(), msg.id).run();
   }
   await afterSend(env, store, chat, msg.type, msg.body);
+  if (msg.body) await claveEntregada(env, store, chat, msg.body).catch(() => {});
   const row = await env.DB.prepare(`SELECT ${MSG_COLS} FROM messages m LEFT JOIN users u ON u.id = m.user_id WHERE m.id = ?`).bind(msg.id).first();
   return shapeMsg(row);
 }

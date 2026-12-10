@@ -915,6 +915,15 @@ export const MIGRATIONS = [
     name: 'Tiendas que la persona cuenta como suyas en «Todas mis tiendas» (elegidas a mano)',
     sql: [`ALTER TABLE users ADD COLUMN mis_tiendas TEXT`],
   },
+  {
+    id: 53,
+    name: 'Clave de recojo ya entregada (no vuelve a salir «🔑 Pide su clave»)',
+    sql: [
+      `ALTER TABLE chats ADD COLUMN clave_dada_at INTEGER`,
+      `UPDATE chats SET clave_dada_at = (SELECT MAX(m.created_at) FROM messages m WHERE m.chat_id = chats.id AND m.direction = 'out' AND m.sender IN ('ase', 'cel') AND LOWER(m.body) LIKE '%clave%')
+       WHERE clave_at IS NOT NULL`,
+    ],
+  },
 ];
 
 let ready = null;

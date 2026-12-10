@@ -5,7 +5,7 @@ import { onInbound, notify, loadSettings, marcarListo, addLabel } from './bot.js
 import { transcribe } from './voz.js';
 import { handleOrderReply } from './automations.js';
 import { handleProvinciaStep } from './provincia.js';
-import { cobranzaInbound } from './cobranza.js';
+import { cobranzaInbound, claveEntregada } from './cobranza.js';
 import { guiaPendiente, respuestaVentana } from './guias.js';
 
 const MEDIA_TYPES = ['image', 'audio', 'video', 'document', 'sticker'];
@@ -292,6 +292,7 @@ async function handleEcho(env, ctx, store, msg) {
   if (!ins.meta.changes) return;
   await env.DB.prepare(`UPDATE chats SET last_msg_at = ?, last_preview = ?, last_dir = 'out', updated_at = ? WHERE id = ?`)
     .bind(t, preview(msg.type, body), now(), chat.id).run();
+  if (body) await claveEntregada(env, store, chat, body).catch(() => {});
   if (isMedia && media.id) {
     const job = fetchMediaToR2(env, store, { id: ins.meta.last_row_id, chat_id: chat.id, media_id: media.id }).catch(() => {});
     if (ctx?.waitUntil) ctx.waitUntil(job);

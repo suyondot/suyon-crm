@@ -444,8 +444,9 @@ export async function runOrderJobs(env) {
         const o = await getOrder(env, j.order_id);
         if (!o || o.status !== 'en_agencia') continue;
         // Ya mandó su captura o pidió la clave desde que llegó: no se le recuerda
-        const ch = o.chat_id ? await env.DB.prepare('SELECT clave_at FROM chats WHERE id = ?').bind(o.chat_id).first() : null;
+        const ch = o.chat_id ? await env.DB.prepare('SELECT clave_at, clave_dada_at FROM chats WHERE id = ?').bind(o.chat_id).first() : null;
         if (ch?.clave_at && ch.clave_at > (o.status_at || 0)) continue;
+        if (ch?.clave_dada_at && ch.clave_dada_at > (o.status_at || 0)) continue;
         if (j.kind === 'cobro' || j.kind === 'cobro_dia') await sendAuto(env, store, 'recordatorio_recojo', { order: o });
         else {
           await notify(env, store.id, { kind: 'asesora', chatId: o.chat_id, title: `📞 ${o.nombre || 'Una clienta'} lleva 7 días sin recoger (pedido #${o.number})`, body: `Está en la agencia ${titulo(o.sede || '')}. Llámala para que recoja.` });

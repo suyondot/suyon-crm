@@ -6,6 +6,7 @@ import { fechaDicha, diaTexto } from './fecha.js';
 import { sendText } from './whatsapp.js';
 import { notify, cancelJobs } from './bot.js';
 import { addEvent } from './orders.js';
+import { cfgEfectivo, claveDelDia } from './crearguias.js';
 
 export const TRIVIAL = /^(ok+|okey|okay|oki|ok gracias|gracias|muchas gracias|mil gracias|listo|perfecto|genial|ya|ya ok|sí|si|dale|de acuerdo|entendido|bendiciones|gracias a ti|👍|👌|🙏|❤️|😊|🥰|🙌|✅|💕)[\s.!👍🙏❤️😊🥰🙌✨💕]*$/i;
 export const EN_CAMINO = ['enviado', 'en_camino', 'en_agencia', 'falta_abonar'];
@@ -30,6 +31,13 @@ export async function cobranzaInbound(env, store, chat, { type, body }) {
   if (!o) return false;
   const t = now();
   if (dia && !captura && !clave) return await anotarDia(env, store, chat, o, dia);
+  // Ya le dieron la clave (botón «Enviar clave» o escrita a mano): su foto del pedido o un «gracias por la clave» no vuelve a
+  // ponerla en 🔑 ni salta el aviso; queda como mensaje sin leer para el equipo
+  if (!okSolo && chat.clave_dada_at && chat.clave_dada_at > (o.enviado_at || o.status_at || 0)) {
+    await env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, chat.id).run();
+    await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+    return true;
+  }
   if (okSolo) {
     await env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = 0, updated_at = ? WHERE id = ?').bind(t, chat.id).run();
     await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
@@ -118,7 +126,7 @@ export async function listaCobranzas(env, stores) {
   const { results } = await env.DB.prepare(
     `SELECT o.id, o.number, o.store_id, o.chat_id, o.nombre, o.celular, o.dni, o.sede, o.ciudad, o.status, o.status_at, o.enviado_at, o.created_at,
             o.total, o.adelanto, o.guia, o.guia_codigo, o.guia_estado, o.courier, o.clave, o.guia_at,
-            c.name AS chat_name, c.wa_id, c.last_msg_at, c.last_preview, c.last_dir, c.unread, c.clave_at,
+            c.name AS chat_name, c.wa_id, c.last_msg_at, c.last_preview, c.last_dir, c.unread, c.clave_at, c.clave_dada_at,
             (SELECT m.sender FROM messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_sender,
             (SELECT MIN(j.run_at) FROM order_jobs j WHERE j.order_id = o.id AND j.kind = 'cobro_dia' AND j.done_at IS NULL AND j.canceled_at IS NULL) AS recoge_at
      FROM orders o LEFT JOIN chats c ON c.id = o.chat_id
@@ -129,6 +137,33 @@ export async function listaCobranzas(env, stores) {
   return results.map((x) => ({
     ...x,
     saldo: Math.max(0, (x.total || 0) - (x.adelanto || 0)),
-    pide_clave: EN_CAMINO.includes(x.status) && !!(x.clave_at && !['ase', 'cel'].includes(x.last_sender) && now() - x.clave_at < 7 * 864e5),
+    pide_clave: EN_CAMINO.includes(x.status) && !!(x.clave_at && x.clave_at > (x.clave_dada_at || 0) && !['ase', 'cel'].includes(x.last_sender) && now() - x.clave_at < 7 * 864e5),
   }));
+}
+
+// 🔑 La clave ya se entregó (pedido de Jordan, 9 dic): cuando alguien del equipo le manda un mensaje con la palabra «clave»
+// o con los 4 números de su clave (botón «📤 Enviar clave», escrito a mano en la app o desde el celular) se marca
+// `chats.clave_dada_at` y ya no sale como «🔑 Pide su clave» ni en el aviso flotante, aunque ella vuelva a escribir.
+export async function claveEntregada(env, store, chat, text) {
+  const s = String(text || '');
+  if (!chat?.id || !s) return false;
+  const palabra = /\bclaves?\b/i.test(s);
+  const nums = s.match(/\b\d{4}\b/g);
+  if (!palabra && !nums) return false;
+  const o = await env.DB.prepare(
+    `SELECT id, clave, enviado_at, status_at FROM orders WHERE chat_id = ? AND modo = 'agencia' AND status IN (${EN_CAMINO.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT 1`
+  ).bind(chat.id, ...EN_CAMINO).first();
+  if (!o) return false;
+  if (!palabra) {
+    let clave = o.clave;
+    if (!clave) {
+      const cfg = await cfgEfectivo(env, store.company_id).catch(() => null);
+      clave = claveDelDia(cfg?.claves, o.enviado_at || o.status_at || now());
+    }
+    if (!clave || !nums.includes(String(clave))) return false;
+  }
+  const t = now();
+  await env.DB.prepare('UPDATE chats SET clave_dada_at = ?, updated_at = ? WHERE id = ?').bind(t, t, chat.id).run();
+  await addEvent(env, o.id, 'nota', '🔑 Se le dio la clave de recojo').catch(() => {});
+  return true;
 }
