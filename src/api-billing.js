@@ -454,6 +454,37 @@ r.post('/admin/dar-acceso', async (c) => {
   return c.json({ ok: true, usuario: u.email, rol: role, tiendas: tiendas.map((t) => t.name), company_id: coIds[0] });
 });
 
+// Clave de recojo de un día (10 dic: el miércoles 9 se usó 1212 en vez de la del día). Cambia `orders.clave` de las guías
+// subidas ese día (hora de Lima) en las tiendas indicadas; sin run solo cuenta. No toca otros días.
+r.post('/admin/clave-dia', async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const b = await body(c);
+  const fecha = String(b.fecha || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) fail(400, 'Fecha AAAA-MM-DD.');
+  const clave = String(b.clave || '').trim();
+  if (!/^\d{4}$/.test(clave)) fail(400, 'La clave son 4 números.');
+  const ids = [...new Set((b.store_ids || []).map(Number).filter(Boolean))];
+  if (!ids.length) fail(400, 'Elige las tiendas.');
+  const ini = Date.parse(`${fecha}T00:00:00-05:00`);
+  const ph = ids.map(() => '?').join(', ');
+  const { results } = await db.prepare(
+    `SELECT id, number, store_id, chat_id, nombre, clave FROM orders WHERE store_id IN (${ph}) AND modo = 'agencia' AND guia IS NOT NULL AND enviado_at >= ? AND enviado_at < ?`
+  ).bind(...ids, ini, ini + 864e5).all();
+  if (b.run && results.length) {
+    const t = now();
+    const stmts = [];
+    for (const o of results) {
+      stmts.push(db.prepare('UPDATE orders SET clave = ?, updated_at = ? WHERE id = ?').bind(clave, t, o.id));
+      stmts.push(db.prepare("INSERT INTO order_events (order_id, kind, detail, created_at) VALUES (?, 'edicion', ?, ?)").bind(o.id, `Clave de recojo de las guías del ${fecha}: ${clave}`, t));
+      if (o.chat_id) stmts.push(db.prepare('UPDATE chats SET updated_at = ? WHERE id = ?').bind(t, o.chat_id));
+    }
+    for (const id of ids) stmts.push(db.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(id));
+    await db.batch(stmts);
+  }
+  return c.json({ ok: true, run: !!b.run, total: results.length, pedidos: results.map((o) => ({ id: o.id, number: o.number, store_id: o.store_id, nombre: o.nombre, antes: o.clave })) });
+});
+
 /* ---------- Agenda de demos (página pública + Panel) ---------- */
 
 r.get('/agenda', async (c) => {
