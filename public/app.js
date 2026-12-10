@@ -1239,7 +1239,7 @@ function renderConvHead() {
     <button class="iconbtn back" data-act="back" aria-label="Volver a la lista">←</button>
     <span class="av" style="background:${avColor(c.id)};width:34px;height:34px;font-size:12px">${esc(initials(chatName(c)))}</span>
     <div class="t" style="min-width:0;flex:1"><b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(chatName(c))}</b><span class="mono">${esc(fmtPhone(c.wa_id))}</span></div>
-    ${c.clave_recojo ? `<button class="clavepill" data-copy="${esc(c.clave_recojo)}" title="Clave de recojo de su guía de Shalom. Tócala para copiarla.">🔒 ${esc(c.clave_recojo)}</button><button class="iconbtn sm" data-act="clave" title="Cambiar la clave de esta guía (por ejemplo 2525 si ese día se usó otra)" aria-label="Cambiar clave de recojo" style="padding:2px 6px">✎</button>` : ''}
+    ${c.clave_recojo ? `<button class="clavepill" data-copy="${esc(c.clave_recojo)}" title="Clave de recojo de su guía de Shalom. Tócala para copiarla.">🔒 ${esc(c.clave_recojo)}</button><button class="iconbtn sm" data-act="clave" title="Cambiar la clave de esta guía (por ejemplo 2525 si ese día se usó otra)" aria-label="Cambiar clave de recojo" style="padding:2px 6px">✎</button><button class="iconbtn sm clavesend" data-act="clave-enviar" title="Le manda su clave de recojo y le pide una foto de su pedido para tus redes">📤 Enviar clave</button>` : ''}
     <span class="window ${w.canSend ? '' : 'off'}" title="${esc(w.title)}">${esc(w.label)}</span>
     ${store()?.canal === 'shopify' ? '' : c.bot_paused ? '<button class="botpill off" data-cbot="resume" title="El bot está en pausa: tócalo para que retome y conteste lo pendiente">⏸️ Bot en pausa · Seguir</button>' : c.bot_flow_id ? '<button class="botpill" data-cbot="pause" title="El bot atiende este chat. Toca para pausarlo">🤖 Bot</button>' : ''}
     <button class="iconbtn" data-act="ficha">${S.ficha ? 'Ocultar ficha' : 'Ficha'}</button>`;
@@ -3092,6 +3092,16 @@ document.addEventListener('click', async (e) => {
         toast(er.message);
       }
       return;
+    }
+    case 'clave-enviar': {
+      const c = S.chats.get(S.openId);
+      if (!c?.clave_recojo) return;
+      const ta = $('#draft');
+      if (!ta) return;
+      if (ta.value.trim() && !confirm('Se va a mandar la clave y se borrará lo que tenías escrito. ¿Seguimos?')) return;
+      ta.value = `🔑 Tu clave para recoger tu pedido en la agencia es: *${c.clave_recojo}*\nLlévala junto con tu DNI 🪪\n\n📸 Cuando lo recojas, tómale una fotito a tu pedido y envíanosla por aquí para compartirla en nuestras redes 💕`;
+      S.replyTo = null;
+      return sendText();
     }
     case 'ficha':
       S.ficha = !S.ficha;
