@@ -1,12 +1,14 @@
 // Gestión Shalom (pedido de Jordan, 7 dic 2026): la clienta con guía en camino o en agencia manda la captura del saldo
 // (o pide la clave). El bot NO da la clave: le dice que una asesora se la manda enseguida, deja el chat en 🔑 amarillo
 // arriba de todo y avisa al equipo. La clave la manda la asesora a mano.
-import { now, windowOpen, titulo, localDay, localParts, tzOffset } from './util.js';
+import { now, windowOpen, titulo, localDay, localParts, tzOffset, sedeCorta } from './util.js';
 import { fechaDicha, diaTexto } from './fecha.js';
 import { sendText } from './whatsapp.js';
 import { notify, cancelJobs } from './bot.js';
 import { addEvent } from './orders.js';
 import { cfgEfectivo, claveDelDia } from './crearguias.js';
+import { anthropicKeyFor, iaAllowed } from './billetera.js';
+import { addSpend } from './saldo.js';
 
 export const TRIVIAL = /^(ok+|okey|okay|oki|ok gracias|gracias|muchas gracias|mil gracias|listo|perfecto|genial|ya|ya ok|sí|si|dale|de acuerdo|entendido|bendiciones|gracias a ti|👍|👌|🙏|❤️|😊|🥰|🙌|✅|💕)[\s.!👍🙏❤️😊🥰🙌✨💕]*$/i;
 export const EN_CAMINO = ['enviado', 'en_camino', 'en_agencia', 'falta_abonar'];
@@ -18,22 +20,123 @@ export const provVigente = (a = 'o') => {
   return `((${p}status IN ('validado', 'por_pagar') AND COALESCE(${p}status_at, ${p}created_at) >= ${PROV_DESDE.agendados}) OR (${p}status NOT IN ('validado', 'por_pagar') AND COALESCE(${p}enviado_at, ${p}status_at, ${p}created_at) >= ${PROV_DESDE.guias}))`;
 };
 
-export async function cobranzaInbound(env, store, chat, { type, body }) {
-  const captura = type === 'image' || type === 'document';
-  const clave = type === 'text' && /\bclaves?\b/i.test(String(body || ''));
+// «¿Ya llegó?», «¿dónde está mi pedido?», «¿cuándo llega?»… (pedido de Jordan, 10 dic)
+export const PREGUNTA_ESTADO = /(ya\s+lleg[oó]|cu[aá]ndo\s+(me\s+)?llega|cu[aá]ndo\s+sale|a[uú]n\s+no\s+(me\s+)?llega|todav[ií]a\s+no\s+(me\s+)?llega|no\s+(me\s+)?ha\s+llegado|no\s+llega|d[oó]nde\s+(est[aá]|va|se\s+encuentra)\s+mi\s+(pedido|paquete|encomienda)|estado\s+de\s+mi\s+(pedido|paquete|env[ií]o)|ya\s+(sali[oó]|enviaron|lo\s+enviaron|est[aá]\s+en\s+(la\s+)?agencia)|seguimiento|rastreo|lleg[oó]\s+mi\s+(pedido|paquete)|mi\s+pedido\s*\?)/i;
+const ANTES = ['enviado', 'en_camino']; // guía hecha, todavía no llega a la agencia
+
+// ¿La foto es la captura de un pago (Yape, Plin, Interbank, BCP, transferencia, depósito) o es otra cosa (sus prendas,
+// su paquete, un sticker)? Lo decide la IA mirando la foto: un pago trae un monto en soles, números de operación,
+// fecha y hora. Si no se puede saber (sin IA, sin foto, error) → se trata como pago (mejor revisar de más que perder un pago).
+export async function tipoImagen(env, store, msgId) {
+  try {
+    if (!msgId) return 'pago';
+    const m = await env.DB.prepare('SELECT media_key, media_mime FROM messages WHERE id = ?').bind(msgId).first();
+    if (!m?.media_key || !/^image\/(jpeg|png|webp|gif)$/.test(m.media_mime || '')) return 'pago';
+    if (!(await iaAllowed(env, store.id)).ok) return 'pago';
+    const key = await anthropicKeyFor(env, store.id);
+    if (!key) return 'pago';
+    const obj = await env.MEDIA.get(m.media_key);
+    if (!obj) return 'pago';
+    const bytes = new Uint8Array(await obj.arrayBuffer());
+    if (bytes.length > 4.5 * 1048576) return 'pago';
+    let b = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) b += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const res = await fetch((env.ANTHROPIC_API || 'https://api.anthropic.com') + '/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-haiku-5-5', max_tokens: 60,
+        system: 'CLASIFICA LA IMAGEN que mandó una clienta de una tienda de ropa en Perú. Responde SOLO un JSON: {"tipo":"pago"|"pedido"|"otro","monto":número o null}. "pago" = captura o foto de un pago o transferencia (Yape, Plin, Interbank, BCP, BBVA, Scotiabank, agente, depósito, voucher) donde se ve un monto de dinero (números grandes como S/ 59.00, número de operación, fecha y hora). "pedido" = foto de prendas, ropa, su paquete o la caja. "otro" = cualquier otra cosa (guía de envío, sticker, selfie, captura de un chat sin monto).',
+        messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: m.media_mime, data: btoa(b) } }, { type: 'text', text: '¿Qué es esta imagen?' }] }],
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return 'pago';
+    const cost = ((data.usage?.input_tokens || 0) * 0.1 + (data.usage?.output_tokens || 0) * 0.5) / 1e6;
+    await addSpend(env, 'anthropic', cost, store.timezone, store.id).catch(() => {});
+    const txt = (data.content || []).map((c) => c.text || '').join('');
+    const j = JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1));
+    return ['pago', 'pedido', 'otro'].includes(j.tipo) ? j.tipo : 'pago';
+  } catch (e) {
+    console.error('tipoImagen', e);
+    return 'pago';
+  }
+}
+
+async function responder(env, store, chat, o, text, auto) {
+  const t = now();
+  // Una vez cada 6 h por tipo de respuesta (si manda 3 mensajes seguidos no se le repite)
+  const ya = await env.DB.prepare(`SELECT 1 FROM messages WHERE chat_id = ? AND direction = 'out' AND extra LIKE ? AND created_at > ? LIMIT 1`).bind(chat.id, `%"auto":"${auto}"%`, t - 6 * 3600e3).first();
+  if (ya || store.status !== 'activo' || !windowOpen({ ...chat, last_inbound_at: t })) return false;
+  try {
+    const wamid = await sendText(env, store, chat.wa_id, text);
+    await env.DB.prepare(
+      `INSERT INTO messages (chat_id, store_id, wamid, direction, sender, type, body, status, extra, created_at, updated_at) VALUES (?, ?, ?, 'out', 'bot', 'text', ?, 'sent', ?, ?, ?)`
+    ).bind(chat.id, store.id, wamid || null, text, JSON.stringify({ auto, order: o.id }), t + 1, t + 1).run();
+    await env.DB.prepare("UPDATE chats SET last_msg_at = ?, last_preview = ?, last_dir = 'out', updated_at = ? WHERE id = ?").bind(t + 1, text.slice(0, 120), t + 1, chat.id).run();
+    return true;
+  } catch (e) {
+    console.error(auto, e);
+    return false;
+  }
+}
+
+export async function cobranzaInbound(env, store, chat, { type, body, msgId }) {
+  let captura = type === 'image' || type === 'document';
+  const txt = String(body || '').trim();
+  const clave = type === 'text' && /\bclaves?\b/i.test(txt);
   // «OK», «gracias», 👍 a la guía: abre la ventana de 24 h (los avisos que siguen salen gratis) y no necesita respuesta
-  const okSolo = type === 'sticker' || (type === 'text' && TRIVIAL.test(String(body || '').trim()));
-  const dia = !captura && !clave && type === 'text' ? fechaDicha(body, store.timezone || 'America/Lima') : null;
-  if (!captura && !clave && !okSolo && !dia) return false;
+  const okSolo = type === 'sticker' || (type === 'text' && TRIVIAL.test(txt));
+  const estadoQ = !clave && type === 'text' && txt.length <= 200 && PREGUNTA_ESTADO.test(txt);
+  const dia = !captura && !clave && !estadoQ && type === 'text' ? fechaDicha(body, store.timezone || 'America/Lima') : null;
+  if (!captura && !clave && !okSolo && !dia && !estadoQ) return false;
   const o = await env.DB.prepare(
     `SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND status IN (${EN_CAMINO.map(() => '?').join(', ')}) AND ${provVigente('')} ORDER BY id DESC LIMIT 1`
   ).bind(chat.id, ...EN_CAMINO).first();
   if (!o) return false;
   const t = now();
-  if (dia && !captura && !clave) return await anotarDia(env, store, chat, o, dia);
-  // Ya le dieron la clave (botón «Enviar clave» o escrita a mano): su foto del pedido o un «gracias por la clave» no vuelve a
-  // ponerla en 🔑 ni salta el aviso; queda como mensaje sin leer para el equipo
+  if (dia) return await anotarDia(env, store, chat, o, dia);
+  // Ya le dieron la clave (botón «Enviar clave» o escrita a mano): su foto del pedido, un «gracias por la clave» o una
+  // queja no vuelve a ponerla en 🔑 ni salta el aviso; queda como mensaje sin leer para el equipo (Provincia → 🔑✅ Clave enviada)
   if (!okSolo && chat.clave_dada_at && chat.clave_dada_at > (o.enviado_at || o.status_at || 0)) {
+    await env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, chat.id).run();
+    await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+    return true;
+  }
+  const first = titulo(String(o.nombre || '').trim().split(/\s+/)[0] || '');
+  const sede = titulo(sedeCorta(o.sede || o.ciudad || '')) || 'tu agencia';
+  const courier = o.courier === 'olva' ? 'Olva' : 'Shalom';
+  const llego = !ANTES.includes(o.status);
+  const saldo = Math.max(0, (o.total || 0) - (o.adelanto || 0));
+  // ¿Es de verdad la captura de un pago? Si mandó la foto de sus prendas o de otra cosa no es «pide su clave»
+  let tipo = null;
+  if (type === 'image') {
+    tipo = await tipoImagen(env, store, msgId);
+    if (tipo !== 'pago') captura = false;
+  }
+  const noEsPago = type === 'image' && tipo !== 'pago';
+  // Todavía no llega a la agencia: pregunta cómo va, pide la clave antes de tiempo o manda una foto que no es un pago
+  // → se le responde «va en camino, te avisamos apenas llegue» y NO sale el 🔑 (la asesora no tiene que darle la clave aún)
+  if (!llego && (estadoQ || clave || noEsPago)) {
+    const text = clave
+      ? `¡Hola${first ? `, ${first}` : ''}! 😊 Tu pedido todavía va en camino a ${sede} 🚚 Apenas llegue te avisamos por aquí y te pasamos tu clave 🔑 No te preocupes, linda 💕`
+      : `¡Hola${first ? `, ${first}` : ''}! 😊 Tu pedido va en camino a ${sede} por ${courier} 🚚 Apenas llegue a tu agencia te avisamos por aquí, no te preocupes, linda 💕`;
+    await responder(env, store, chat, o, text, 'estado');
+    // Una pregunta de estado ya quedó respondida; una foto o un pedido de clave lo puede querer ver la asesora
+    await env.DB.prepare(`UPDATE chats SET bot_paused = 1, unread = ${estadoQ ? 0 : 'MAX(unread, 1)'}, updated_at = ? WHERE id = ?`).bind(t, chat.id).run();
+    await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+    return true;
+  }
+  // Ya está en la agencia y pregunta cómo va: dónde está y qué falta para recogerlo (con saldo pendiente no es 🔑 todavía)
+  if (llego && estadoQ && saldo > 0) {
+    const text = `¡Hola${first ? `, ${first}` : ''}! 😊 Tu pedido ya está en la agencia ${courier} *${sede}* 📦 Para recogerlo envíanos la captura del saldo de *S/${saldo}* y te pasamos tu clave 🔑`;
+    await responder(env, store, chat, o, text, 'estado');
+    await env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = 0, updated_at = ? WHERE id = ?').bind(t, chat.id).run();
+    await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+    return true;
+  }
+  // Foto que no es un pago con el pedido ya en la agencia (por ejemplo, la foto de su paquete): para el equipo, sin 🔑
+  if (noEsPago) {
     await env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, chat.id).run();
     await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
     return true;
@@ -53,22 +156,9 @@ export async function cobranzaInbound(env, store, chat, { type, body }) {
     body: `Revisa el pago y pásale la clave. Pedido en ${titulo(o.sede || 'su agencia')}.`,
   });
   // Respuesta corta, una vez cada 6 h (si manda 3 fotos seguidas no se le repite)
-  const ya = await env.DB.prepare(`SELECT 1 FROM messages WHERE chat_id = ? AND direction = 'out' AND extra LIKE '%"auto":"clave"%' AND created_at > ? LIMIT 1`).bind(chat.id, t - 6 * 3600e3).first();
-  if (!ya && store.status === 'activo' && windowOpen({ ...chat, last_inbound_at: t })) {
-    const first = String(o.nombre || '').trim().split(/\s+/)[0];
-    const text = captura
-      ? `¡Gracias${first ? `, ${titulo(first)}` : ''}! 🙌 Recibimos tu captura. Una asesora te mandará la clave enseguida 🔑`
-      : `¡Hola${first ? `, ${titulo(first)}` : ''}! 😊 Una asesora te mandará la clave enseguida 🔑`;
-    try {
-      const wamid = await sendText(env, store, chat.wa_id, text);
-      await env.DB.prepare(
-        `INSERT INTO messages (chat_id, store_id, wamid, direction, sender, type, body, status, extra, created_at, updated_at) VALUES (?, ?, ?, 'out', 'bot', 'text', ?, 'sent', ?, ?, ?)`
-      ).bind(chat.id, store.id, wamid || null, text, JSON.stringify({ auto: 'clave', order: o.id }), t + 1, t + 1).run();
-      await env.DB.prepare("UPDATE chats SET last_msg_at = ?, last_preview = ?, last_dir = 'out', updated_at = ? WHERE id = ?").bind(t + 1, text.slice(0, 120), t + 1, chat.id).run();
-    } catch (e) {
-      console.error('clave', e);
-    }
-  }
+  await responder(env, store, chat, o, captura
+    ? `¡Gracias${first ? `, ${first}` : ''}! 🙌 Recibimos tu captura. Una asesora te mandará la clave enseguida 🔑`
+    : `¡Hola${first ? `, ${first}` : ''}! 😊 Una asesora te mandará la clave enseguida 🔑`, 'clave');
   await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
   return true;
 }
@@ -138,6 +228,10 @@ export async function listaCobranzas(env, stores) {
     ...x,
     saldo: Math.max(0, (x.total || 0) - (x.adelanto || 0)),
     pide_clave: EN_CAMINO.includes(x.status) && !!(x.clave_at && x.clave_at > (x.clave_dada_at || 0) && !['ase', 'cel'].includes(x.last_sender) && now() - x.clave_at < 7 * 864e5),
+    // 🔑✅ Ya se le dio la clave: pasa a su propia bandeja hasta que recoja (pedido de Jordan, 10 dic)
+    clave_dada: EN_CAMINO.includes(x.status) && !!(x.clave_dada_at && x.clave_dada_at > (x.enviado_at || 0) && !(x.clave_at > x.clave_dada_at && !['ase', 'cel'].includes(x.last_sender))),
+    // …y volvió a escribir después (¿ya recogió?, ¿una queja?)
+    escribio: !!(x.clave_dada_at && x.last_dir === 'in' && x.unread > 0),
   }));
 }
 

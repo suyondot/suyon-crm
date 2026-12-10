@@ -47,6 +47,12 @@ const meta = http.createServer(async (req, res) => {
       if (req.headers['x-api-key'] === 'ia-test-key' || String(req.headers['x-api-key']).startsWith('sk-ant-alumna')) return json(200, { content: [{ type: 'text', text: 'Hola' }], usage: { input_tokens: 8, output_tokens: 1 } });
       return json(401, { error: { type: 'authentication_error', message: 'invalid x-api-key' } });
     }
+    // ¿Captura de pago o foto de prendas? (la foto falsa de prendas trae «PRENDA» al final)
+    if (/CLASIFICA LA IMAGEN/.test(body.system || '')) {
+      const d = body.messages[0].content.find((x) => x.type === 'image')?.source?.data || '';
+      const prenda = Buffer.from(d, 'base64').toString('latin1').includes('PRENDA');
+      return json(200, { content: [{ type: 'text', text: JSON.stringify({ tipo: prenda ? 'pedido' : 'pago', monto: prenda ? null : 59 }) }], usage: { input_tokens: 300, output_tokens: 10 } });
+    }
     iaCalls.push(body);
     if (req.headers['x-api-key'] !== 'ia-test-key' && !String(req.headers['x-api-key']).startsWith('sk-ant-alumna')) return json(401, { error: { message: 'bad key' } });
     iaKeys.push(req.headers['x-api-key']);
@@ -215,7 +221,7 @@ const meta = http.createServer(async (req, res) => {
   }
   if (req.method === 'DELETE' && p === `${WABA_ID}/message_templates`) return json(200, { success: true });
   if (req.method === 'GET' && p === `${WABA_ID}/message_templates`) return json(200, { data: [{ name: url.searchParams.get('name'), status: 'APPROVED', language: 'es' }] });
-  if (p.startsWith('file/')) { res.writeHead(200, { 'content-type': 'image/jpeg' }); return res.end(IMG); }
+  if (p.startsWith('file/')) { res.writeHead(200, { 'content-type': 'image/jpeg' }); return res.end(p.includes('PRENDA') ? Buffer.concat([IMG, Buffer.from('PRENDA')]) : IMG); }
   if (req.method === 'GET' && p === PHONE_ID) return json(200, { display_phone_number: '+51 924 000 111', verified_name: 'Porte Perú', quality_rating: 'GREEN', name_status: 'APPROVED', new_name_status: 'APPROVED', new_display_name: 'Porte', id: PHONE_ID });
   if (req.method === 'POST' && p === `${WABA_ID}/subscribed_apps`) return json(200, { success: true });
   if (req.method === 'POST' && p.endsWith('/subscribed_apps')) return json(400, { error: { code: 100, message: 'Unsupported post request. Object does not exist' } });
@@ -1575,6 +1581,16 @@ try {
     await until(async () => (await call('GET', `/api/stores/${store.id}/chats?filter=shalom`)).chats.find((x) => x.id === ch.id && x.unread === 0 && /Ok gracias/.test(x.last_preview || '')));
     await new Promise((r) => setTimeout(r, 600));
     assert.equal(toWa().length, nOk, 'al OK no se le responde');
+    // Todavía no llega: «¿ya llegó?» → el bot responde que va en camino; la foto de sus prendas NO es «pide su clave»
+    await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SHq', timestamp: ts(), type: 'text', text: { body: 'Hola, ¿ya llegó mi pedido?' } }] }));
+    const vc = await until(async () => toWa().slice(nOk).find((x) => /va en camino a Trujillo Av España/.test(x.body.text?.body || '')));
+    assert.match(vc.body.text.body, /te avisamos por aquí/);
+    await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SHpr', timestamp: ts(), type: 'image', image: { id: 'MEDIA_PRENDA', mime_type: 'image/jpeg' } }] }));
+    await until(async () => (await call('GET', `/api/stores/${store.id}/chats?filter=shalom`)).chats.find((x) => x.id === ch.id && x.unread > 0));
+    await new Promise((r) => setTimeout(r, 400));
+    const cbp = await call('GET', '/api/cobranzas');
+    assert.equal(cbp.lista.find((x) => x.chat_id === ch.id)?.pide_clave, false, 'una foto de prendas no pide clave');
+    assert.ok(!(await call('GET', `/api/stores/${store.id}/chats?filter=shalom`)).chats.find((x) => x.id === ch.id).clave_at, 'sin 🔑');
     await call('PATCH', `/api/pedidos/${p.id}`, { status: 'en_agencia' });
     await call('POST', '/__test/jobs?shift=' + 2 * 60e3);
     const a = await until(async () => toWa().find((x) => /listo para recoger/.test(x.body.text?.body || '')));
@@ -1619,6 +1635,9 @@ try {
     await until(async () => (await call('GET', `/api/stores/${store.id}/chats?filter=shalom`)).chats.find((x) => x.id === ch.id && x.unread > 0));
     const cb4 = await call('GET', '/api/cobranzas');
     assert.equal(cb4.lista.find((x) => x.chat_id === ch.id)?.pide_clave, false, 'su foto después de la clave no vuelve a pedirla');
+    // 🔑✅ Clave enviada: pasa a su bandeja y se marca que volvió a escribir
+    const c4 = cb4.lista.find((x) => x.chat_id === ch.id);
+    assert.ok(c4.clave_dada && c4.escribio, JSON.stringify(c4));
     // 📋 Control de guías: el pedido sale como Enviado (tiene guía) con su paso
     const hoyL = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
     const ctl = await call('GET', `/api/control-guias?desde=${hoyL}&hasta=${hoyL}`);

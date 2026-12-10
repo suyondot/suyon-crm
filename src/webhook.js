@@ -201,7 +201,7 @@ async function handleInbound(env, ctx, store, msg, profileName) {
       // Respondió «hola» a «escríbeme algo para mandarte tu guía»: se le agradece y no molesta a la asesora
       if (await respuestaVentana(env, store, chat, { type: msg.type, body: said })) return;
       // Guía en camino o en agencia: captura del saldo o «¿la clave?» → 🔑 para la asesora (el bot no da la clave)
-      if (await cobranzaInbound(env, store, chat, { type: msg.type, body: said })) return;
+      if (await cobranzaInbound(env, store, chat, { type: msg.type, body: said, msgId })) return;
       // Tienda por Shopify: el bot no contesta (para no gastar). Lo que pregunte queda ATENDER PENDIENTE para la asesora
       // (un «gracias», «ok» o un emoji no cuenta)
       if (store.canal === 'shopify') {

@@ -9,12 +9,13 @@ export function initCobranzas(ctx) {
 const CB = { data: null, f: 'todo', tienda: 0, q: '', up: null, subiendo: false, sig: '', cg: null, modo: 'bandeja', ct: null, ctf: 'todo', ctday: '', ctr: 'desde', ctd: '2026-12-06', cth: '', pick: false };
 export function resetCobranzas() {}
 // Firma de la lista: si no cambió nada, no se redibuja (así no salta la pantalla)
-const firma = (d) => d.lista.map((x) => `${x.id}.${x.status}.${x.unread}.${x.last_msg_at}.${x.pide_clave ? 1 : 0}.${x.guia_codigo || ''}`).join('|');
+const firma = (d) => d.lista.map((x) => `${x.id}.${x.status}.${x.unread}.${x.last_msg_at}.${x.pide_clave ? 1 : 0}${x.clave_dada ? 1 : 0}.${x.guia_codigo || ''}`).join('|');
 const e = (s) => H.esc(s ?? '');
 const DAY = 864e5;
 // Estado de cada clienta (mismo nombre que en el filtro 🟢 Provincia de Chats)
 const ST = {
   clave: ['🔑 Pide su clave', '#b07d00'],
+  dada: ['🔑✅ Clave enviada', '#0f8a7a'],
   guia: ['📝 Por enviar guía', '#7a6a58'],
   camino: ['🚚 En camino', '#2f6fd0'],
   agencia: ['📦 En agencia', '#c78a0a'],
@@ -23,7 +24,7 @@ const ST = {
   no_recogido: ['↩️ No recogió', '#c0392b'],
 };
 const MAP = { validado: 'guia', enviado: 'camino', en_camino: 'camino', en_agencia: 'agencia', falta_abonar: 'abonar', recogido: 'recogido', no_recogido: 'no_recogido' };
-const estado = (x) => (x.pide_clave ? 'clave' : MAP[x.status] || 'guia');
+const estado = (x) => (x.pide_clave ? 'clave' : x.clave_dada ? 'dada' : MAP[x.status] || 'guia');
 const cerrado = (x) => ['recogido', 'no_recogido'].includes(x.status);
 const soles = (n) => `S/${Number(n || 0).toLocaleString('es-PE', { maximumFractionDigits: 2 })}`;
 const dias = (t) => (t ? Math.max(0, Math.floor((Date.now() - t) / DAY)) : null);
@@ -308,7 +309,7 @@ function filtrar(l, f = CB.f) {
   return l.filter((x) => {
     if (CB.tienda && x.store_id !== CB.tienda) return false;
     const s = estado(x);
-    if (f === 'todo' && cerrado(x)) return false;
+    if (f === 'todo' && (cerrado(x) || estado(x) === 'dada')) return false;
     if (f === 'siete' && !(x.status === 'en_agencia' && dias(x.status_at) >= 7)) return false;
     if (!['todo', 'siete'].includes(f) && s !== f) return false;
     if (q && !H.sinTildes(`${x.nombre} ${x.chat_name} ${x.celular} ${x.dni} ${x.sede} ${x.guia_codigo} ${x.guia}`).includes(q)) return false;
@@ -517,15 +518,16 @@ function draw(content) {
   const tname = Object.fromEntries(d.tiendas.map((t) => [t.id, t]));
   const L = porClienta(d.lista);
   const cnt = (f) => filtrar(L, f).length;
-  const lista = filtrar(L).sort((a, b) => (b.pide_clave - a.pide_clave) || ((b.unread > 0) - (a.unread > 0)) || ((b.last_msg_at || 0) - (a.last_msg_at || 0)));
+  const lista = filtrar(L).sort((a, b) => (b.pide_clave - a.pide_clave) || (b.escribio - a.escribio) || ((b.unread > 0) - (a.unread > 0)) || ((b.last_msg_at || 0) - (a.last_msg_at || 0)));
   const porCobrar = filtrar(L, 'todo').reduce((s, x) => s + (['en_agencia', 'falta_abonar'].includes(x.status) ? x.saldo : 0), 0);
-  const chips = [['todo', 'En proceso'], ['clave', '🔑 Piden su clave'], ['guia', '📝 Por enviar guía'], ['camino', '🚚 En camino'], ['agencia', '📦 En agencia'], ['abonar', '💰 Falta abonar'], ['siete', '📞 7+ días en agencia'], ['recogido', '✅ Recogieron'], ['no_recogido', '↩️ No recogieron']];
+  const chips = [['todo', 'En proceso'], ['clave', '🔑 Piden su clave'], ['guia', '📝 Por enviar guía'], ['camino', '🚚 En camino'], ['agencia', '📦 En agencia'], ['abonar', '💰 Falta abonar'], ['siete', '📞 7+ días en agencia'], ['dada', '🔑✅ Clave enviada'], ['recogido', '✅ Recogieron'], ['no_recogido', '↩️ No recogieron']];
   content.innerHTML = `<div class="cobwrap">${modoBar()}
     <p class="rsub" style="margin:8px 0 10px">Todas tus tiendas juntas, como una bandeja: las clientas de provincia desde que las agendas hasta que recogen. Toca una para abrir su chat y pasarle la clave.</p>
     <div class="cobtiles">
       <button class="cobtile key" data-cobf="clave"><b>${cnt('clave')}</b><span>🔑 Piden su clave</span></button>
       <button class="cobtile" data-cobf="guia"><b>${cnt('guia')}</b><span>📝 Por enviar guía</span></button>
       <button class="cobtile" data-cobf="agencia"><b>${cnt('agencia')}</b><span>📦 En agencia</span></button>
+      <button class="cobtile" data-cobf="dada"><b>${cnt('dada')}</b><span>🔑✅ Clave enviada${filtrar(L, 'dada').filter((x) => x.escribio).length ? ` · <em style="color:#c0392b;font-style:normal">💬 ${filtrar(L, 'dada').filter((x) => x.escribio).length} escribieron</em>` : ''}</span></button>
       <div class="cobtile"><b>${soles(porCobrar)}</b><span>Por cobrar en agencia</span></div>
     </div>
     <div class="cobguias">
@@ -551,7 +553,7 @@ function draw(content) {
         <span class="cobmid">
           <span class="cobtop"><b>${e(nombre)}</b>${d.tiendas.length > 1 ? `<span class="cobst" style="--c:${e(t?.color || '#888')}">${e(t?.name || '')}</span>` : ''}</span>
           <span class="coblm">${x.last_preview ? `${x.last_dir === 'out' ? 'Tú: ' : ''}${e(String(x.last_preview).slice(0, 90))}` : `${e(x.sede || x.ciudad || '')}`}</span>
-          <span class="cobinfo"><span class="cobpill" style="--c:${col}">${stx}${x.pide_clave ? ` · ${hace(x.clave_at)}` : dd != null ? ` · ${dd === 0 ? 'hoy' : `${dd} día${dd === 1 ? '' : 's'}`}` : ''}</span>${x.recoge_at ? `<span class="shb">📅 Recoge ${new Date(x.recoge_at).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric' })}</span>` : ''}${dd >= 7 && !x.recoge_at ? '<span class="needb">📞 Llamar</span>' : ''}${x.guia_codigo ? `<span class="cobcode">${e(x.guia_codigo)}</span>` : ''}${x.clave_recojo ? `<span class="cobcode">🔒 ${e(x.clave_recojo)}</span>` : ''}</span>
+          <span class="cobinfo"><span class="cobpill" style="--c:${col}">${stx}${x.pide_clave ? ` · ${hace(x.clave_at)}` : dd != null ? ` · ${dd === 0 ? 'hoy' : `${dd} día${dd === 1 ? '' : 's'}`}` : ''}</span>${x.recoge_at ? `<span class="shb">📅 Recoge ${new Date(x.recoge_at).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric' })}</span>` : ''}${dd >= 7 && !x.recoge_at ? '<span class="needb">📞 Llamar</span>' : ''}${s === 'dada' ? `<span class="${x.escribio ? 'needb' : 'shb'}">${x.escribio ? '💬 Escribió después de la clave' : `🔑 Clave dada hace ${hace(x.clave_dada_at)}`}</span>` : ''}${x.guia_codigo ? `<span class="cobcode">${e(x.guia_codigo)}</span>` : ''}${x.clave_recojo ? `<span class="cobcode">🔒 ${e(x.clave_recojo)}</span>` : ''}</span>
         </span>
         <span class="cobend"><small>${hora(x.last_msg_at)}</small>${x.unread ? `<span class="unread">${x.unread}</span>` : ''}<b class="${x.saldo ? '' : 'gpos'}">${x.saldo ? soles(x.saldo) : 'Pagado'}</b></span>
       </button>`;
