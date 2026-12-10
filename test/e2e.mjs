@@ -1623,7 +1623,7 @@ try {
     const hoyL = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
     const ctl = await call('GET', `/api/control-guias?desde=${hoyL}&hasta=${hoyL}`);
     const fc = ctl.filas.find((x) => x.id === p.id);
-    assert.ok(fc && fc.estado === 'enviado' && fc.proceso, JSON.stringify(ctl).slice(0, 600));
+    assert.ok(fc && fc.estado === 'enviado' && fc.proceso && ['camino', 'agencia', 'abonar'].includes(fc.etapa) && typeof fc.saldo === 'number', JSON.stringify(ctl).slice(0, 600));
     await call('PATCH', `/api/stores/${store.id}/autos/enviado`, { on: false });
     await call('PATCH', `/api/stores/${store.id}/autos/en_agencia`, { on: false });
     assert.equal((await call('DELETE', `/api/pedidos/${p.id}`)).ok, true);

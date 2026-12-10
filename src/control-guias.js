@@ -26,6 +26,9 @@ const parse = (s) => {
 };
 const visto = (st) => (st === 'read' ? ' · ✓✓ lo vio' : st === 'delivered' ? ' · le llegó' : '');
 const ENVIADOS = ['enviado', 'en_camino', 'en_agencia', 'falta_abonar', 'recogido', 'no_recogido'];
+// Etapa para el tablero por día: sin guía → en camino → en agencia → (falta abonar) → recogido / devuelto
+const ETAPA = { enviado: 'camino', en_camino: 'camino', en_agencia: 'agencia', falta_abonar: 'abonar', recogido: 'recogido', no_recogido: 'devuelto' };
+const etapaDe = (o) => ETAPA[o.status] || (o.guia ? 'camino' : 'sin_guia');
 const RASTREO = { en_agencia: '📦 Ya está en su agencia', falta_abonar: '💰 Recogió · falta abonar', recogido: '✅ Ya recogió', no_recogido: '↩️ No recogió (devuelto)' };
 
 function producto(o) {
@@ -92,7 +95,7 @@ export async function controlGuias(env, tiendas, q = {}) {
   const [{ results: ords }, { results: evs }, { results: msgs }, { results: jobs }] = await env.DB.batch([
     env.DB.prepare(
       `SELECT o.id, o.number, o.store_id, o.chat_id, o.nombre, o.dni, o.celular, o.sede, o.ciudad, o.courier, o.items, o.status, o.status_at, o.created_at,
-              o.guia, o.guia_codigo, o.guia_estado, o.enviado_at, o.guia_foto, o.guia_foto_at, o.guia_creando, o.clave,
+              o.total, o.adelanto, o.guia, o.guia_codigo, o.guia_estado, o.enviado_at, o.guia_foto, o.guia_foto_at, o.guia_creando, o.clave,
               c.last_inbound_at, c.referral_at, c.first_reply_at, c.name AS chat_name
          FROM orders o LEFT JOIN chats c ON c.id = o.chat_id
         WHERE o.store_id IN (${ph}) AND o.modo = 'agencia' AND o.created_at > ?
@@ -146,6 +149,9 @@ export async function controlGuias(env, tiendas, q = {}) {
       destino: titulo(sedeCorta(o.sede || '')) || titulo(o.ciudad || ''), courier: o.courier === 'olva' ? 'Olva' : 'Shalom',
       producto: producto(o), estado: o.guia || ENVIADOS.includes(o.status) ? 'enviado' : 'registrado',
       guia: o.guia || '', guia_codigo: o.guia_codigo || '', status: o.status, proceso: p.txt, tono: p.tono,
+      etapa: etapaDe(o), total: o.total || 0, adelanto: o.adelanto || 0,
+      saldo: ['recogido', 'no_recogido'].includes(o.status) ? 0 : Math.max(0, (o.total || 0) - (o.adelanto || 0)),
+      dias_sin_guia: o.guia ? 0 : Math.floor((now() - agendado) / 864e5),
     });
   }
   filas.sort((a, b) => b.agendado - a.agendado);

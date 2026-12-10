@@ -6,7 +6,7 @@ let H;
 export function initCobranzas(ctx) {
   H = ctx;
 }
-const CB = { data: null, f: 'todo', tienda: 0, q: '', up: null, subiendo: false, sig: '', cg: null, modo: 'bandeja', ct: null, ctf: 'todo', ctr: 'desde', ctd: '2026-12-06', cth: '', pick: false };
+const CB = { data: null, f: 'todo', tienda: 0, q: '', up: null, subiendo: false, sig: '', cg: null, modo: 'bandeja', ct: null, ctf: 'todo', ctday: '', ctr: 'desde', ctd: '2026-12-06', cth: '', pick: false };
 export function resetCobranzas() {}
 // Firma de la lista: si no cambió nada, no se redibuja (así no salta la pantalla)
 const firma = (d) => d.lista.map((x) => `${x.id}.${x.status}.${x.unread}.${x.last_msg_at}.${x.pide_clave ? 1 : 0}.${x.guia_codigo || ''}`).join('|');
@@ -344,15 +344,39 @@ async function cargarControl(content, quieto) {
   if (content && H.S.view === 'cobranzas' && CB.modo === 'control') drawControl(content);
 }
 const TONO = { ok: '#2E9E5E', espera: '#c78a0a', mal: '#c0392b' };
-function filtroCt(f) {
+// Etapas del tablero por día (pedido de Jordan, 10 dic: «tipo lunes, todos los pedidos y su estado»)
+const ETAPAS = [
+  ['sin_guia', '📝 Sin guía', '#9a8a78'],
+  ['camino', '🚚 En camino', '#2f6fd0'],
+  ['agencia', '📦 En agencia', '#d9822b'],
+  ['abonar', '💰 Falta abonar', '#b8860b'],
+  ['recogido', '✅ Recogido', '#2E9E5E'],
+  ['devuelto', '↩️ Devuelto', '#c0392b'],
+];
+const ETQ = Object.fromEntries(ETAPAS.map(([k, l, c]) => [k, { l, c }]));
+const PASOS = ['sin_guia', 'camino', 'agencia', 'recogido'];
+function baseCt(f) {
   const q = H.sinTildes(CB.q);
   if (CB.tienda && f.store_id !== CB.tienda) return false;
-  if (CB.ctf === 'registrado' && f.estado !== 'registrado') return false;
-  if (CB.ctf === 'enviado' && f.estado !== 'enviado') return false;
-  if (CB.ctf === 'mal' && f.tono !== 'mal') return false;
-  if (CB.ctf === 'espera' && !(f.estado === 'enviado' && f.tono === 'espera')) return false;
   if (q && !H.sinTildes(`${f.nombre} ${f.dni} ${f.celular} ${f.destino} ${f.number} ${f.guia} ${f.guia_codigo} ${f.producto}`).includes(q)) return false;
   return true;
+}
+function filtroCt(f) {
+  if (!baseCt(f)) return false;
+  if (CB.ctday && ymd(f.agendado) !== CB.ctday) return false;
+  const k = CB.ctf;
+  if (k === 'todo') return true;
+  if (k === 'mal') return f.tono === 'mal';
+  if (k === 'espera') return f.etapa !== 'sin_guia' && f.tono === 'espera';
+  if (k === 'atrasado') return f.etapa === 'sin_guia' && f.dias_sin_guia >= 1;
+  return f.etapa === k;
+}
+// Paso a paso de cada pedido: Agendado → Guía → En camino → En agencia → Recogido
+function stepper(f) {
+  if (f.etapa === 'devuelto') return '<span class="ctstep"><i class="on" style="--c:#c0392b"></i><b style="color:#c0392b">↩️ Devuelto</b></span>';
+  const idx = f.etapa === 'abonar' ? 2 : PASOS.indexOf(f.etapa);
+  const c = ETQ[f.etapa]?.c || '#888';
+  return `<span class="ctstep" title="${e(ETQ[f.etapa]?.l || '')}">${PASOS.map((p, i) => `<i class="${i <= idx ? 'on' : ''}" style="--c:${c}"></i>`).join('')}<b style="color:${c}">${e(ETQ[f.etapa]?.l || '')}</b></span>`;
 }
 function drawControl(content) {
   const g = CB.ct;
@@ -360,7 +384,7 @@ function drawControl(content) {
   const hm = (t) => new Date(t).toLocaleTimeString('es-PE', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Lima' });
   const mias = misTiendasDe(H.S.me);
   const head = `<div class="cobwrap ctwide">${modoBar()}
-    <p class="rsub" style="margin:8px 0 10px">Cada pedido de provincia agendado (✅) de tus tiendas: <b>Registrado</b> = solo tiene el ✅ (falta su guía) · <b>Enviado</b> = ya tiene su guía. En «Proceso» ves si a la clienta le llegó el aviso o qué falta.</p>
+    <p class="rsub" style="margin:8px 0 10px">Cada pedido de provincia agendado (✅) de tus tiendas, día por día. Toca un día para ver sus pedidos y en qué estado está cada uno.</p>
     <div class="gscope"><span class="note">Tus tiendas: <b>${H.esc(mias.map((s) => s.name).join(', ') || '—')}</b></span>${candidatas(H.S.me).length > 1 ? '<button class="chip" data-mtpick>✏️ Elegir mis tiendas</button>' : ''}</div>
     ${CB.pick ? elegirHtml(H.S.me) : ''}
     <div class="rephead"><div class="seg">${[['desde', 'Desde el 6 dic'], ['hoy', 'Hoy'], ['ayer', 'Ayer'], ['rango', 'Elegir fechas']].map(([k, l]) => `<button data-ctr="${k}" aria-pressed="${CB.ctr === k}">${l}</button>`).join('')}</div>
@@ -368,40 +392,74 @@ function drawControl(content) {
       <span class="grow"></span><button class="iconbtn sm" data-ctre>↻ Actualizar</button></div>`;
   if (!g || g.cargando) return (content.innerHTML = `${head}<div class="empty"><span class="spin"></span></div></div>`);
   if (g.error) return (content.innerHTML = `${head}<div class="empty"><b>No se pudo cargar</b><span>${e(g.error)}</span></div></div>`);
-  const r = g.resumen;
+  const base = g.filas.filter(baseCt);
+  // Días con pedidos (tarjetas de arriba)
+  const porDia = new Map();
+  for (const f of base) {
+    const k = ymd(f.agendado);
+    if (!porDia.has(k)) porDia.set(k, []);
+    porDia.get(k).push(f);
+  }
+  if (CB.ctday && !porDia.has(CB.ctday)) CB.ctday = '';
+  const dias = [...porDia.keys()].sort().reverse();
+  const hoyK = ymd(Date.now());
+  const ayerK = ymd(Date.now() - 864e5);
+  const nomDia = (k) => (k === hoyK ? 'Hoy' : k === ayerK ? 'Ayer' : new Date(Date.parse(k + 'T12:00:00-05:00')).toLocaleDateString('es-PE', { weekday: 'long', timeZone: 'America/Lima' }));
+  const numDia = (k) => new Date(Date.parse(k + 'T12:00:00-05:00')).toLocaleDateString('es-PE', { day: 'numeric', month: 'short', timeZone: 'America/Lima' });
+  const barra = (l) => `<span class="ctbar">${ETAPAS.map(([k, , c]) => {
+    const n = l.filter((f) => f.etapa === k).length;
+    return n ? `<i style="flex:${n};background:${c}" title="${n} ${e(ETQ[k].l)}"></i>` : '';
+  }).join('')}</span>`;
+  const mini = (l) => ETAPAS.map(([k, lab]) => {
+    const n = l.filter((f) => f.etapa === k).length;
+    return n ? `<span>${lab.split(' ')[0]} ${n}</span>` : '';
+  }).join('');
+  const strip = `<div class="ctdays">
+    <button class="ctdaycard${!CB.ctday ? ' sel' : ''}" data-ctday=""><span class="ctdn">Todos</span><b>${base.length}</b><small>pedidos</small>${barra(base)}<span class="ctmini">${mini(base)}</span></button>
+    ${dias.map((k) => {
+      const l = porDia.get(k);
+      const sg = l.filter((f) => f.etapa === 'sin_guia').length;
+      return `<button class="ctdaycard${CB.ctday === k ? ' sel' : ''}${sg && k < hoyK ? ' warn' : ''}" data-ctday="${k}"><span class="ctdn">${e(nomDia(k))}</span><small>${e(numDia(k))}</small><b>${l.length}</b>${barra(l)}<span class="ctmini">${mini(l)}</span>${sg && k < hoyK ? `<em>${sg} sin guía</em>` : ''}</button>`;
+    }).join('')}
+  </div>`;
+  const sel = CB.ctday ? porDia.get(CB.ctday) || [] : base;
+  const n = (k) => sel.filter((f) => f.etapa === k).length;
+  const saldo = sel.reduce((s, f) => s + (f.saldo || 0), 0);
+  const vendido = sel.reduce((s, f) => s + (f.total || 0), 0);
+  const tiles = `<div class="cobtiles cttiles">
+    <button class="cobtile" data-ctf="todo"><b>${sel.length}</b><span>${CB.ctday ? `Agendados ${e(nomDia(CB.ctday).toLowerCase())}` : 'Agendados'}</span></button>
+    ${ETAPAS.map(([k, l, c]) => (n(k) || ['sin_guia', 'camino', 'agencia', 'recogido'].includes(k) ? `<button class="cobtile" data-ctf="${k}" style="--c:${c}"><b style="color:${c}">${n(k)}</b><span>${l}</span></button>` : '')).join('')}
+    <div class="cobtile ctmoney"><b>${soles(saldo)}</b><span>💰 Por cobrar · vendido ${soles(vendido)}</span></div>
+  </div>`;
+  const cnt = (k) => sel.filter((f) => (k === 'todo' ? true : k === 'mal' ? f.tono === 'mal' : k === 'espera' ? f.etapa !== 'sin_guia' && f.tono === 'espera' : k === 'atrasado' ? f.etapa === 'sin_guia' && f.dias_sin_guia >= 1 : f.etapa === k)).length;
+  const chips = [['todo', 'Todos'], ...ETAPAS.map(([k, l]) => [k, l]), ['atrasado', '⏰ Sin guía de días antes'], ['espera', '⏳ No contesta el aviso'], ['mal', '❌ Con problema']]
+    .filter(([k]) => k === 'todo' || cnt(k) || CB.ctf === k)
+    .map(([k, l]) => `<button class="chip" data-ctf="${k}" aria-pressed="${CB.ctf === k}">${l} <span class="n">${cnt(k) || ''}</span></button>`).join('');
   const filas = g.filas.filter(filtroCt);
-  const cnt = (k) => g.filas.filter((f) => (k === 'todo' || (k === 'registrado' && f.estado === 'registrado') || (k === 'enviado' && f.estado === 'enviado') || (k === 'mal' && f.tono === 'mal') || (k === 'espera' && f.estado === 'enviado' && f.tono === 'espera')) && (!CB.tienda || f.store_id === CB.tienda)).length;
-  // Agrupado por día de agendado
   const grupos = new Map();
   for (const f of filas) {
     const k = ymd(f.agendado);
     if (!grupos.has(k)) grupos.set(k, []);
     grupos.get(k).push(f);
   }
+  const tabla = (l) => `<div class="rtable ctable"><table><thead><tr><th>Hora</th><th>Clienta</th><th>Destino</th><th>Pedido</th><th>Estado</th><th>Proceso</th></tr></thead><tbody>
+      ${l.map((f) => `<tr ${f.chat_id ? `data-ctchat="${f.chat_id}" data-ctstore="${f.store_id}"` : ''}>
+        <td class="mono">${hm(f.agendado)}</td>
+        <td><b>${e(f.nombre || '—')}</b><br><small class="mono">${e(f.dni || '—')}</small></td>
+        <td>${e(f.destino || '—')}${f.courier === 'Olva' ? ' <span class="ctolva">Olva</span>' : ''}</td>
+        <td><span class="mono">#${f.number}</span>${g.tiendas.length > 1 ? ` <small class="cobst" style="--c:${e(f.color || '#888')}">${e(f.tienda)}</small>` : ''}<br><small>${e(f.producto || '—')}</small>${f.saldo ? `<br><small class="note">Saldo ${soles(f.saldo)}</small>` : ''}</td>
+        <td>${stepper(f)}${f.etapa === 'sin_guia' && f.dias_sin_guia >= 1 ? `<br><small style="color:#c0392b">⏰ ${f.dias_sin_guia} día${f.dias_sin_guia === 1 ? '' : 's'} sin guía</small>` : ''}${f.guia_codigo ? `<br><small class="mono">${e(f.guia)} · ${e(f.guia_codigo)}</small>` : ''}</td>
+        <td><span style="color:${TONO[f.tono]}">${e(f.proceso)}</span></td>
+      </tr>`).join('')}</tbody></table></div>`;
   content.innerHTML = `${head}
-    <div class="cobtiles">
-      <button class="cobtile" data-ctf="todo"><b>${r.total}</b><span>Agendados</span></button>
-      <button class="cobtile" data-ctf="registrado"><b>${r.registrados}</b><span>📝 Registrados (sin guía)</span></button>
-      <button class="cobtile" data-ctf="enviado"><b>${r.enviados}</b><span>🚚 Enviados (con guía)</span></button>
-      <button class="cobtile key" data-ctf="mal"><b>${r.sin_aviso}</b><span>❌ Guía sin aviso</span></button>
-    </div>
+    ${strip}
+    ${tiles}
     <div class="cobbar">
       <div class="search"><span aria-hidden="true">⌕</span><input id="cobq" type="search" placeholder="Buscar nombre, DNI, destino, pedido" value="${e(CB.q)}" autocomplete="off"></div>
       ${g.tiendas.length > 1 ? `<select id="cobt" aria-label="Tienda"><option value="0">Todas mis tiendas</option>${g.tiendas.map((t) => `<option value="${t.id}" ${CB.tienda === t.id ? 'selected' : ''}>${e(t.name)}</option>`).join('')}</select>` : ''}
     </div>
-    <div class="chips" style="margin:8px 0 10px">${[['todo', 'Todos'], ['registrado', '📝 Registrado'], ['enviado', '🚚 Enviado'], ['espera', '⏳ Esperando que conteste'], ['mal', '❌ Con problema']].map(([k, l]) => `<button class="chip" data-ctf="${k}" aria-pressed="${CB.ctf === k}">${l} <span class="n">${cnt(k) || ''}</span></button>`).join('')}</div>
-    ${filas.length ? [...grupos.entries()].map(([k, l]) => `<h4 class="ctday">${e(dia(Date.parse(k + 'T12:00:00-05:00')))} · ${l.length} agendado${l.length === 1 ? '' : 's'} · ${l.filter((f) => f.estado === 'enviado').length} enviado${l.filter((f) => f.estado === 'enviado').length === 1 ? '' : 's'}</h4>
-      <div class="rtable ctable"><table><thead><tr><th>Hora</th><th>Destino</th><th>DNI</th><th>Nombre</th><th>Pedido</th><th>Producto</th><th>Estado</th><th>Proceso</th></tr></thead><tbody>
-      ${l.map((f) => `<tr ${f.chat_id ? `data-ctchat="${f.chat_id}" data-ctstore="${f.store_id}"` : ''}>
-        <td class="mono">${hm(f.agendado)}</td>
-        <td>${e(f.destino || '—')}${f.courier === 'Olva' ? ' <small class="note">(Olva)</small>' : ''}</td>
-        <td class="mono">${e(f.dni || '—')}</td>
-        <td><b>${e(f.nombre || '—')}</b></td>
-        <td class="mono">#${f.number}${g.tiendas.length > 1 ? `<br><small class="cobst" style="--c:${e(f.color || '#888')}">${e(f.tienda)}</small>` : ''}</td>
-        <td>${e(f.producto || '—')}</td>
-        <td><span class="cobpill" style="--c:${f.estado === 'enviado' ? '#2f6fd0' : '#7a6a58'}">${f.estado === 'enviado' ? '🚚 Enviado' : '📝 Registrado'}</span>${f.guia_codigo ? `<br><small class="mono">${e(f.guia)} · ${e(f.guia_codigo)}</small>` : ''}</td>
-        <td><span style="color:${TONO[f.tono]}">${e(f.proceso)}</span></td>
-      </tr>`).join('')}</tbody></table></div>`).join('') : '<div class="empty"><b>Nada en estas fechas</b><span>Cuando pongas ✅ PROVINCIA a una clienta de tus tiendas, aparece aquí.</span></div>'}
+    <div class="chips" style="margin:8px 0 10px">${chips}</div>
+    ${filas.length ? (CB.ctday ? tabla(filas) : [...grupos.entries()].map(([k, l]) => `<h4 class="ctday">${e(nomDia(k))} · ${e(numDia(k))} · ${l.length} pedido${l.length === 1 ? '' : 's'}</h4>${tabla(l)}`).join('')) : '<div class="empty"><b>Nada aquí</b><span>Prueba con otro día u otro estado.</span></div>'}
   </div>`;
   const q = content.querySelector('#cobq');
   let deb;
@@ -437,6 +495,8 @@ function drawControl(content) {
     if (ev.target.closest('[data-ctre]')) return cargarControl(content);
     const rr = ev.target.closest('[data-ctr]');
     if (rr) return ((CB.ctr = rr.dataset.ctr), cargarControl(content));
+    const dd = ev.target.closest('[data-ctday]');
+    if (dd) return ((CB.ctday = dd.dataset.ctday), (CB.ctf = 'todo'), drawControl(content));
     const f = ev.target.closest('[data-ctf]');
     if (f) return ((CB.ctf = f.dataset.ctf), drawControl(content));
     const row = ev.target.closest('[data-ctchat]');
