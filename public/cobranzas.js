@@ -358,7 +358,7 @@ function drawControl(content) {
   const dia = (t) => new Date(t).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'America/Lima' });
   const hm = (t) => new Date(t).toLocaleTimeString('es-PE', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Lima' });
   const mias = misTiendasDe(H.S.me);
-  const head = `<div class="cobwrap">${modoBar()}
+  const head = `<div class="cobwrap ctwide">${modoBar()}
     <p class="rsub" style="margin:8px 0 10px">Cada pedido de provincia agendado (✅) de tus tiendas: <b>Registrado</b> = solo tiene el ✅ (falta su guía) · <b>Enviado</b> = ya tiene su guía. En «Proceso» ves si a la clienta le llegó el aviso o qué falta.</p>
     <div class="gscope"><span class="note">Tus tiendas: <b>${H.esc(mias.map((s) => s.name).join(', ') || '—')}</b></span>${candidatas(H.S.me).length > 1 ? '<button class="chip" data-mtpick>✏️ Elegir mis tiendas</button>' : ''}</div>
     ${CB.pick ? elegirHtml(H.S.me) : ''}
