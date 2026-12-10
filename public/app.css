@@ -1747,3 +1747,4 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .ctstep i.on { background: var(--c); }
 .ctstep b { margin-left: 5px; font-size: 12px; }
 .ctolva { font-size: 10px; padding: 1px 6px; border-radius: 8px; background: #fde8d0; color: #9a5a10; font-weight: 600; }
+.ctable .cobst { display: inline-block; width: auto; }
