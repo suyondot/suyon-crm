@@ -42,6 +42,7 @@ const hora = (t) => {
 const AV = ['#7b1f3a', '#2f6fd0', '#2E9E5E', '#c78a0a', '#7b4fc9', '#c0392b', '#0f8a8a'];
 const iniciales = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 
+export const cobranzasLista = () => CB.data?.lista || [];
 export async function cobranzasCount() {
   try {
     const r = await H.api('GET', '/cobranzas');

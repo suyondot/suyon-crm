@@ -9,7 +9,7 @@ const LOGO = '<img src="/logo-mark.png" alt="" width="128" height="128">';
 import { kpiBar } from './kpi.js';
 import { initPedidos, renderPedidos, resetPedidos, fichaPedidos, renderPedidosConfig } from './pedidos.js';
 import { initEnvios, renderEnvios, resetEnvios } from './envios.js';
-import { initCobranzas, renderCobranzas, cobranzasCount } from './cobranzas.js';
+import { initCobranzas, renderCobranzas, cobranzasCount, cobranzasLista } from './cobranzas.js';
 import { initAsistente, renderAsistente, resetAsistente, rubroPicker } from './asistente.js';
 import { initCarritos, renderCarritos, resetCarritos } from './carritos.js';
 import { initPagos, renderPagos, resetPagos } from './pagos.js';
@@ -3256,7 +3256,7 @@ function setCobCount(n) {
 }
 // Desde Provincia: abre el chat en su tienda con el filtro 🟢 Provincia puesto (la lista de la izquierda = sus clientas
 // de provincia en ese mismo estado) y una franja para volver
-initCobranzas({ api, esc, toast, S, sinTildes, setCount: setCobCount, async openIn(storeId, chatId, estado) {
+const openProv = async (storeId, chatId, estado) => {
   S.filter = 'provincia';
   S.provf = ['recogido', 'no_recogido'].includes(estado) ? estado : 'todo';
   S.fromProv = true;
@@ -3270,9 +3270,84 @@ initCobranzas({ api, esc, toast, S, sinTildes, setCount: setCobCount, async open
     loadChats();
   } else loadChats();
   goChat(chatId);
-} });
-setInterval(async () => !document.hidden && S.me && setCobCount(await cobranzasCount()), 90e3);
-setTimeout(async () => S.me && setCobCount(await cobranzasCount()), 4000);
+};
+initCobranzas({ api, esc, toast, S, sinTildes, setCount: setCobCount, openIn: openProv });
+
+/* ---------- 🔑 Aviso flotante: clienta pide su clave (todas tus tiendas) ---------- */
+// (9 dic, Jordan) Queda abajo a la derecha en cualquier pantalla hasta que alguien le escriba o se abra su chat;
+// suena al llegar una nueva y, si la app está en segundo plano, sale notificación del navegador.
+const CLAVE_KEY = 'scrm:clave-luego';
+let claveVistas = null;
+function claveLuego() {
+  try {
+    return JSON.parse(localStorage.getItem(CLAVE_KEY) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+function pintarClaves(lista) {
+  const luego = claveLuego();
+  const t = Date.now();
+  const L = lista.filter((x) => x.pide_clave && !(luego[x.chat_id] > t) && x.chat_id !== S.openId).sort((a, b) => (b.clave_at || 0) - (a.clave_at || 0));
+  let box = document.getElementById('claveAlert');
+  if (!L.length) return box?.remove();
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'claveAlert';
+    box.setAttribute('role', 'alert');
+    document.body.appendChild(box);
+    box.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-ca]');
+      if (!b) return;
+      const chat = Number(b.dataset.chat);
+      if (b.dataset.ca === 'abrir') {
+        const x = (S.claveLista || []).find((y) => y.chat_id === chat);
+        if (x) openProv(x.store_id, chat, x.status);
+        pintarClaves((S.claveLista || []).filter((y) => y.chat_id !== chat));
+      } else {
+        const l = claveLuego();
+        l[chat] = Date.now() + 10 * 60e3;
+        try {
+          localStorage.setItem(CLAVE_KEY, JSON.stringify(l));
+        } catch {}
+        pintarClaves(S.claveLista || []);
+      }
+    });
+  }
+  const tienda = (id) => S.me.stores.find((s) => s.id === id)?.name || '';
+  const hace = (x) => {
+    const m = Math.max(1, Math.round((t - (x.clave_at || t)) / 60e3));
+    return m < 60 ? `hace ${m} min` : `hace ${Math.round(m / 60)} h`;
+  };
+  box.innerHTML = `${L.slice(0, 3).map((x) => `<div class="cacard"><div class="catxt"><b>🔑 ${esc(x.chat_name || x.nombre || fmtPhone(x.wa_id || ''))}</b> pide su clave<small>${esc(tienda(x.store_id))} · ${hace(x)}</small></div><div class="cabtns"><button class="iconbtn btn-solid" data-ca="abrir" data-chat="${x.chat_id}">Abrir chat</button><button class="iconbtn sm" data-ca="luego" data-chat="${x.chat_id}" title="Esconder 10 minutos">Luego</button></div></div>`).join('')}${L.length > 3 ? `<div class="camore">y ${L.length - 3} más en Provincia</div>` : ''}`;
+}
+async function revisarClaves() {
+  if (!S.me || !S.me.stores.some((s) => ['dueno', 'asesora', 'tienda'].includes(s.role))) return;
+  const n = await cobranzasCount();
+  setCobCount(n);
+  const lista = cobranzasLista();
+  S.claveLista = lista;
+  const ahora = lista.filter((x) => x.pide_clave).map((x) => `${x.chat_id}:${x.clave_at}`);
+  const nuevas = claveVistas ? ahora.filter((k) => !claveVistas.has(k)) : [];
+  claveVistas = new Set(ahora);
+  pintarClaves(lista);
+  if (nuevas.length) {
+    ding();
+    const x = lista.find((y) => `${y.chat_id}:${y.clave_at}` === nuevas[0]);
+    if (document.hidden && x && 'Notification' in window && Notification.permission === 'granted') {
+      try {
+        const reg = await navigator.serviceWorker?.getRegistration();
+        const title = `🔑 ${x.chat_name || x.nombre || 'Una clienta'} pide su clave`;
+        const opt = { body: nuevas.length > 1 ? `y ${nuevas.length - 1} más · Provincia` : 'Toca para abrir Control Total', tag: 'scrm-clave', icon: '/icon-192.png' };
+        if (reg) reg.showNotification(title, opt);
+        else new Notification(title, opt);
+      } catch {}
+    }
+  }
+}
+setInterval(() => !document.hidden && revisarClaves(), 40e3);
+setTimeout(revisarClaves, 4000);
+document.addEventListener('visibilitychange', () => !document.hidden && revisarClaves());
 initShalomPro({ api, esc, toast });
 initAlumnos({ api, esc, toast, norm: sinTildes, reloadMe: async () => {
   try {
