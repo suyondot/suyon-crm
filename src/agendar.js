@@ -10,6 +10,13 @@ export async function pedidoAlAgendar(env, store, chatId, zona, userId) {
   const open = await env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND status NOT IN ('cancelado') AND created_at > ? ORDER BY id DESC LIMIT 1").bind(chatId, now() - 7 * 864e5).first();
   if (open) {
     // El pedido que creó la IA (🟡 Terminar de agendar) pasa a agendado: Lima → Confirmado, Shalom → Validado
+    // (9 dic) ✅ PROVINCIA sobre un pedido que quedó como Lima (etiqueta equivocada antes, o formulario «Lima - Wanchaq»):
+    // la etiqueta manda → pasa a Agencia · Validado
+    if (zona !== 'lima' && open.modo === 'lima' && ['nuevo', 'confirmado', 'reprogramado'].includes(open.status) && !open.guia) {
+      await env.DB.prepare("UPDATE orders SET modo = 'agencia', status = 'validado', status_at = ?, courier = COALESCE(courier, 'shalom'), updated_at = ? WHERE id = ?").bind(now(), now(), open.id).run();
+      await addEvent(env, open.id, 'estado', 'Estaba como Lima → Validado (le pusieron ✅ PROVINCIA): pasó a Agencia', userId);
+      return { id: open.id, num: open.number, ya: true, estado: 'validado' };
+    }
     const to = open.status === 'nuevo' ? 'confirmado' : open.status === 'por_pagar' ? 'validado' : null;
     if (to) await setOrderStatus(env, store, open, to, userId, `Etiqueta ✅ ${zona === 'lima' ? 'LIMA' : 'PROVINCIA'}`);
     return { id: open.id, num: open.number, ya: true, estado: to };

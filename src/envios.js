@@ -298,6 +298,19 @@ export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, co
   ).bind(store.id).all();
   let target = null;
   if (d && !rems.includes(d)) target = reg.find((x) => docKey(x.dni) === docKey(d));
+  if (!target && d && d.length >= 8 && !rems.includes(d) && !isOlva) {
+    // (9 dic) Pedido agendado como Lima / contra entrega pero llegó su guía de Shalom con ese DNI: es de agencia.
+    // Solo con el DNI exacto y un único pedido abierto; se pasa a Agencia · Validado y se cruza.
+    const { results: otros } = await env.DB.prepare(
+      `SELECT * FROM orders WHERE store_id = ? AND modo != 'agencia' AND status IN ('nuevo','confirmado','reprogramado') AND guia IS NULL AND created_at > ? ORDER BY id DESC LIMIT 400`
+    ).bind(store.id, now() - 20 * 864e5).all();
+    const m = otros.filter((x) => docKey(x.dni) === docKey(d));
+    if (m.length === 1) {
+      await env.DB.prepare("UPDATE orders SET modo = 'agencia', status = 'validado', status_at = COALESCE(status_at, ?), courier = COALESCE(courier, 'shalom'), updated_at = ? WHERE id = ?").bind(now(), now(), m[0].id).run();
+      await addEvent(env, m[0].id, 'edicion', `Estaba como ${m[0].modo === 'lima' ? 'Lima' : 'contra entrega'} pero llegó su guía de Shalom (DNI ${d}): pasó a Agencia`, userId);
+      target = await getOrder(env, m[0].id);
+    }
+  }
   if (!target && isOlva && nombre) {
     // Olva no trae DNI: se busca por nombre (puede venir recortado) y destino
     const w = nrm(nombre).split(' ').filter(Boolean);

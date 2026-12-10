@@ -2836,6 +2836,14 @@ try {
     cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, { codigo: 'npjk', dni: '70000001', orden: '20000001' });
     assert.equal(cg.ok, false, 'la misma guía no se registra dos veces');
     assert.equal((await call('POST', `/api/stores/${sid}/envios/cruzar`, { codigo: 'zzzz', dni: '11112222', orden: '1' })).ok, false, 'el DNI del remitente no cruza');
+    // Pedido que quedó como Lima pero llegó su guía de Shalom con su DNI: pasa a Agencia y se cruza
+    const pl = await call('POST', `/api/stores/${sid}/pedidos`, { modo: 'lima', status: 'confirmado', nombre: 'Noe Lima Mal', dni: '70828561', celular: '910129241', distrito: 'Wanchaq', items: [{ talla: 'S', color: 'Negro', cantidad: 1 }] });
+    cg = await call('POST', `/api/stores/${sid}/envios/cruzar`, { codigo: 'nlmx', dni: '70828561', orden: '20000077' });
+    assert.equal(cg.ok, true, cg.text);
+    const plo = (await call('GET', `/api/pedidos/${pl.pedido.id}`)).pedido;
+    assert.equal(plo.modo, 'agencia', 'pasó a agencia');
+    assert.equal(plo.guia, '20000077');
+    await call('DELETE', `/api/pedidos/${pl.pedido.id}`);
     // Guía a nombre/DNI de otra persona: se cruza por el nombre (segunda vuelta) y queda anotado
     fr = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Nombre: Ana Torres Rojas\nDNI: 70000009\nCel: 912 000 009\nShalom: Cusco' });
     assert.equal(fr.resultados[0].ok, true);
