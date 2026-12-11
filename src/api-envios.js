@@ -178,7 +178,8 @@ r.post('/stores/:id/envios/cruzar', async (c) => {
 // La foto de una guía que no cruzó sola (guardada aparte) pasa al pedido cuando se cruza a mano, para mandársela gratis
 async function fotoTmpAlPedido(env, fotoKey, orderId) {
   const fk = String(fotoKey || '');
-  if (!fk.startsWith('guias/tmp/') || !orderId || fk.endsWith('.webp')) return null;
+  // la foto entera de una boleta de Olva nunca va al pedido (trae a otras clientas)
+  if (!fk.startsWith('guias/tmp/') || fk.startsWith('guias/tmp/boleta-') || !orderId || fk.endsWith('.webp')) return null;
   const obj = await env.MEDIA.get(fk);
   if (!obj) return null;
   const k = `guias/o${orderId}/${now()}.${fk.endsWith('.png') ? 'png' : 'jpg'}`;
@@ -286,7 +287,7 @@ r.post('/guias-pend/:id/leer', async (c) => {
 // Boleta de Olva: la IA lee cada envío (número, destino, nombre recortado, dónde está en la foto) y lo cruza con su pedido
 r.post('/stores/:id/envios/olva', async (c) => {
   const st = await storeFor(c, c.req.param('id'), 'any');
-  await requireUser(c);
+  const u = await requireUser(c);
   const form = await c.req.formData();
   const f = form.get('foto');
   if (!f || typeof f === 'string' || !f.size) fail(400, 'Elige la foto de la boleta de Olva.');
@@ -307,6 +308,16 @@ r.post('/stores/:id/envios/olva', async (c) => {
       e.match = null;
     }
     if (e.match) ya.add(e.match.order_id);
+  }
+  // Los envíos que no se cruzaron quedan en «⚠️ Guías por resolver» (con la boleta y la franja de cada una)
+  const sueltos = b.envios.filter((e) => !e.ya && !e.match);
+  if (sueltos.length) {
+    const k = `guias/tmp/boleta-${now()}.${f.type === 'image/png' ? 'png' : 'jpg'}`;
+    const ok = await c.env.MEDIA.put(k, await f.arrayBuffer(), { httpMetadata: { contentType: f.type || 'image/jpeg' } }).then(() => true).catch(() => false);
+    for (const e of sueltos) {
+      const guia = { orden: e.tracking, courier: 'olva', boleta: true, nombre: e.nombre, destino: e.destino, fecha: b.fecha, y0: e.y0, y1: e.y1, entrega: e.entrega };
+      e.pend_id = await guardarPend(c.env, { st, userId: u.id, fotoKey: ok ? k : null, guia, motivo: `Boleta de Olva ${e.tracking}: no encontré con seguridad a quién corresponde (${e.nombre || '?'} · ${e.destino || '?'}).`, candidatos: e.candidatos }).catch(() => null);
+    }
   }
   return c.json({ fecha: b.fecha, envios: b.envios });
 });

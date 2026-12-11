@@ -403,65 +403,72 @@ export async function linkGuide(env, store, target, { ord, code, qr, fecha, isOl
   }
   const cur = await setOrderStatus(env, store, await getOrder(env, target.id), 'enviado', userId, 'se registró la guía');
   // Si esa guía estaba en «Guías por resolver», queda resuelta
-  if (ord) await resolverPend(env, { orden: ord, orderId: cur.id, orderStoreId: store.id, userId, como: COMO_PEND[via] || 'se cruzó por el DNI' }).catch(() => {});
+  if (ord) await resolverPend(env, { orden: ord, orderId: cur.id, orderStoreId: store.id, userId, como: COMO_PEND[via] || (isOlva ? 'se registró con la boleta de Olva' : 'se cruzó por el DNI') }).catch(() => {});
   return { ok: true, id: cur.id, track: !!(cur.guia && (cur.guia_codigo || isOlva)), text: `Guía ${code || ord} cruzada con ${cur.nombre} → Por cobrar (pedido #${cur.number})${otra && via !== 'mano' ? ` · ⚠️ ${otra}: revisa que sea ella` : otra ? ` · ${otra}` : ''}`, via };
 }
 
 // Pedidos sin guía del mismo lugar que dice la guía (para elegir con un toque cuando el nombre y el DNI no coinciden)
 const DEST_STOP = new Set(['shalom', 'olva', 'agencia', 'sede', 'calle', 'jiron', 'avenida', 'pasaje', 'mz', 'lote', 'peru', 'nro', 'numero', 'frente', 'cerca', 'altura', 'cuadra', 'centro', 'santa', 'santo', 'nueva', 'nuevo', 'norte', 'sur', 'este', 'oeste', 'alto', 'baja', 'bajo', 'puerto', 'terminal', 'plaza', 'mercado', 'principal']);
 // Pedidos que pudieron salir con esa guía: agendados el día anterior al envío o ese mismo día (hora de Lima)
-export function ventanaGuia(fecha) {
+export function ventanaGuia(fecha, dias = 2) {
   const t = Date.parse(fecha || '');
   if (!t) return null;
   const dia = new Date(t - 5 * 3600e3).toISOString().slice(0, 10);
   const fin = Date.parse(`${dia}T23:59:59.999-05:00`);
   // con hora en la guía, el límite es esa hora exacta (no se pudo agendar después de enviarse)
   const conHora = /T\d{2}:\d{2}/.test(fecha) && !/T00:00(:00)?/.test(fecha);
-  return { desde: fin + 1 - 2 * 86400e3, hasta: conHora ? t : fin };
+  return { desde: fin + 1 - dias * 86400e3, hasta: conHora ? t : fin };
 }
 
-export async function candidatosGuia(env, stores, { destino, nombre, fecha }) {
+// Olva no sale todos los días (11 dic, Jordan): una guía de Olva puede ser de pedidos agendados en los 8 días anteriores.
+// Se muestran también los de ese lugar que YA tienen guía (marcados, no se pueden elegir) para descartar con la vista.
+export async function candidatosGuia(env, stores, { destino, nombre, fecha, courier, tipo, orden }) {
+  const olva = courier === 'olva' || tipo === 'olva' || /^\d{8}-\d{2}$/.test(String(orden || '').trim());
   const dz = ` ${nrm(destino)} `;
   const toks = [...new Set(nrm(destino).split(' ').filter((p) => p.length >= 4 && !DEST_STOP.has(p)))];
   if (!toks.length || !stores.length) return [];
   const ids = stores.map((s) => s.id);
-  const v = ventanaGuia(fecha);
-  // solo pedidos AGENDADOS (pago validado / ✅ PROVINCIA): una guía no sale de un pedido que no se confirmó
+  const v = ventanaGuia(fecha, olva ? 8 : 2) || (olva ? { desde: Date.now() - 8 * 86400e3, hasta: Date.now() } : null);
+  // solo pedidos AGENDADOS (pago validado / ✅ PROVINCIA): una guía no sale de un pedido que no se confirmó.
+  // En Olva también los que ya salieron con guía (para verlos y descartarlos), marcados con ya_guia.
   const { results } = await env.DB.prepare(
-    `SELECT id, store_id, number, nombre, dni, sede, ciudad, items, total, created_at FROM orders
-     WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia' AND status = 'validado' AND guia IS NULL
+    `SELECT id, store_id, number, nombre, dni, sede, ciudad, distrito, items, total, created_at, status_at, status, guia, courier FROM orders
+     WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia'
+       AND ${olva ? "(status = 'validado' OR (status IN ('enviado','en_camino','en_agencia','falta_abonar','recogido') AND guia IS NOT NULL))" : "status = 'validado' AND guia IS NULL"}
        ${v ? 'AND ((created_at BETWEEN ? AND ?) OR (status_at BETWEEN ? AND ?))' : ''}
      ORDER BY id DESC LIMIT 3000`
   ).bind(...ids, ...(v ? [v.desde, v.hasta, v.desde, v.hasta] : [])).all();
-  const nw = new Set(nrm(nombre).split(' ').filter((p) => p.length > 2));
+  const nw = [...new Set(nrm(nombre).split(' ').filter((p) => p.length > 2))];
   // ¿la agencia del pedido es exactamente la de la guía? (todas las palabras del nombre de la agencia están en el destino)
   const exacta = (x) => {
     const ag = nrm(String(x.sede || '').split(/—|\(/)[0]).split(' ').filter((p) => (p.length >= 3 || /^\d+$/.test(p)) && !['shalom', 'olva', 'agencia', 'sede'].includes(p));
     return ag.some((p) => p.length >= 4 && !DEST_STOP.has(p)) && ag.every((p) => dz.includes(` ${p} `));
   };
   let sc = results.map((x) => {
-    const lugar = ` ${nrm(`${x.sede || ''} ${x.ciudad || ''}`)} `;
+    const lugar = ` ${nrm(`${x.sede || ''} ${x.ciudad || ''} ${olva ? x.distrito || '' : ''}`)} `;
     let s = exacta(x) ? 100 : toks.filter((t) => lugar.includes(` ${t} `) || lugar.includes(t)).length * 2;
-    if (s && nrm(x.nombre).split(' ').some((p) => nw.has(p))) s += 1;
+    // el nombre de Olva viene recortado («LARI RAM*****»): basta con que empiece igual
+    if (s && nrm(x.nombre).split(' ').some((p) => nw.some((w) => p === w || (w.length >= 3 && p.startsWith(w))))) s += 1;
     return [s, x];
-  }).filter((a) => a[0] > 0).sort((a, b) => b[0] - a[0]);
-  if (sc.some((a) => a[0] >= 100)) sc = sc.filter((a) => a[0] >= 100);
+  }).filter((a) => a[0] > 0).sort((a, b) => b[0] - a[0] || (a[1].guia ? 1 : 0) - (b[1].guia ? 1 : 0) || b[1].id - a[1].id);
+  if (!olva && sc.some((a) => a[0] >= 100)) sc = sc.filter((a) => a[0] >= 100);
   if (!sc.length) return [];
-  const top = sc[0][0];
+  const top = sc.find((a) => !a[1].guia)?.[0] ?? sc[0][0];
   const name = Object.fromEntries(stores.map((s) => [s.id, s.name]));
-  return sc.filter((a) => a[0] >= top - 1).slice(0, 6).map(([, x]) => {
+  const quedan = olva ? sc.filter((a) => a[0] >= Math.min(2, top)).slice(0, 15) : sc.filter((a) => a[0] >= top - 1).slice(0, 6);
+  return quedan.map(([, x]) => {
     let it = [];
     try {
       it = JSON.parse(x.items || '[]');
     } catch {}
     const prod = it.map((i) => `${i.cantidad || 1} ${i.producto || ''}`.trim()).join(' + ');
-    return { order_id: x.id, store_id: x.store_id, at: x.created_at, number: x.number, nombre: x.nombre, sede: x.sede || x.ciudad || '', tienda: name[x.store_id] || '', prod: clip(prod, 60), total: x.total };
+    return { order_id: x.id, store_id: x.store_id, at: x.status_at || x.created_at, number: x.number, nombre: x.nombre, sede: x.sede || x.ciudad || '', tienda: name[x.store_id] || '', prod: clip(prod, 60), total: x.total, ya_guia: x.guia ? `${x.courier === 'olva' ? 'Olva' : 'Shalom'} ${x.guia}` : '', courier: x.courier || '' };
   });
 }
 
 /* ---------------- Leer fotos de guías con la IA ---------------- */
 
-const READ_PROMPT = (n, rems) => `Te paso ${n} foto(s) de guías de envío peruanas, en orden (foto 1, foto 2, ...). Pueden ser tickets de SHALOM («DATOS TICKET») o boletas de OLVA COURIER. Para CADA foto devuelve un objeto. Responde SOLO un arreglo JSON, un objeto por foto en el mismo orden, con estas claves:
+const READ_PROMPT = (n, rems) => `Te paso ${n} foto(s) de guías de envío peruanas, en orden (foto 1, foto 2, ...). Pueden ser tickets de SHALOM («DATOS TICKET», la guía impresa, el ticket virtual de Shalom Pro o una captura de pantalla de ellos; también fotos movidas, giradas, recortadas o reenviadas por WhatsApp) o boletas de OLVA COURIER. Si en la foto se ve CUALQUIER dato de un envío de Shalom (logo, NRO. ORDEN, código, destinatario, agencia de destino) es tipo «shalom» aunque no se lea todo: pon lo que sí se lee. Usa «otro» solo si de verdad no es una guía (una prenda, un chat, un Yape…). Para CADA foto devuelve un objeto. Responde SOLO un arreglo JSON, un objeto por foto en el mismo orden, con estas claves:
 {"foto":1,"tipo":"shalom"|"olva"|"otro","orden":"","codigo":"","dni":"","nombre":"","celular":"","destino":"","fecha":"YYYY-MM-DDTHH:MM:SS"}
 Shalom: orden = NRO. ORDEN (8 a 10 dígitos); codigo = CÓDIGO (4 caracteres); dni = el número de documento del DESTINATARIO: DNI (8 dígitos) o carnet de extranjería «CE» (9 dígitos; a veces viene con ceros delante hasta 12), solo los números; nombre = el del DESTINATARIO; los dos${rems ? ` (NO el remitente: nunca uses estos DNI: ${rems})` : ' (no el remitente)'}; celular = el teléfono o celular del DESTINATARIO si aparece (9 dígitos, nunca el del remitente); destino = la agencia de destino con su distrito; fecha = Fecha de emisión.
 Olva: orden = el número tipo 02865940-26; codigo = ""; dni = ""; nombre = el nombre que aparece (si viene recortado con *****, ponlo sin los asteriscos); destino = la línea tipo «LA LIBERTAD, CASCAS»; fecha = fecha de emisión + hora en formato 24 h.
@@ -481,11 +488,24 @@ async function anotarError(env, p, e) {
 
 // Lee las guías; si la IA no devuelve nada usable para un grupo, vuelve a leerlas en grupos más chicos
 export async function readGuides(env, store, files, depth = 0) {
+  const r = await readGuidesLote(env, store, files, depth);
+  if (depth || files.length < 2) return r;
+  // Las que salieron «no parece una guía» se leen otra vez SOLAS (en grupo la IA a veces se salta una foto)
+  const malas = r.map((g, k) => (g.tipo === 'otro' && !g.orden && !g.dni ? k : -1)).filter((k) => k >= 0).slice(0, 8);
+  if (!malas.length) return r;
+  const otra = await Promise.all(malas.map((k) => readGuidesOnce(env, store, [files[k]]).then((x) => x[0]).catch(() => null)));
+  malas.forEach((k, j) => {
+    const g = otra[j];
+    if (g && (g.orden || g.dni || g.tipo !== 'otro')) r[k] = { ...g, foto: r[k].foto, archivo: r[k].archivo };
+  });
+  return r;
+}
+async function readGuidesLote(env, store, files, depth = 0) {
   const r = await readGuidesOnce(env, store, files);
   if (files.length < 2 || depth > 2) return r;
   if (r.filter((g) => g.tipo !== 'otro' || g.orden || g.dni).length * 2 >= files.length) return r;
   const mid = Math.ceil(files.length / 2);
-  const [a, b] = await Promise.all([readGuides(env, store, files.slice(0, mid), depth + 1), readGuides(env, store, files.slice(mid), depth + 1)]);
+  const [a, b] = await Promise.all([readGuidesLote(env, store, files.slice(0, mid), depth + 1), readGuidesLote(env, store, files.slice(mid), depth + 1)]);
   const out = [...a, ...b];
   // nos quedamos con la mejor lectura de cada foto
   return out.map((g, k) => (g.tipo === 'otro' && !g.orden && !g.dni && r[k] && (r[k].orden || r[k].dni) ? r[k] : g));

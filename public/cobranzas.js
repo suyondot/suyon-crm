@@ -177,7 +177,7 @@ function panelSubida() {
     <div class="cobuph"><b>📸 ${ok.length} de ${u.total} guías registradas</b><button class="iconbtn sm" data-cobupx>Cerrar</button></div>
     ${ok.length ? `<p>${ok.length - ok.filter((x) => !x.aviso).length ? '📲 A cada clienta le llega sola «Tu pedido fue enviado» desde el WhatsApp de su tienda (una cada 2 minutos por número, de 8 a. m. a 10 p. m., para que WhatsApp no lo tome como spam). Ya están en 🚚 En camino.' : 'Ya están en 🚚 En camino.'}${sin.length ? ` <b>⚠️ En ${e(sin.join(', '))} el aviso «Guía enviada» está apagado:</b> a esas clientas no les llegó mensaje (se prende en Configuración → Pedidos).` : ''}</p>` : ''}
     ${mal.some((x) => x.pend_id) ? `<p>⚠️ Las que no se cruzaron quedan guardadas en <button class="linkbtn" data-cobmodo="pend">⚠️ Por resolver</button> para resolverlas después (no se pierden si cierras).</p>` : ''}
-    ${mal.length ? `<p><b>Revisa estas ${mal.length}:</b> si abajo sale «¿Es esta?», toca la clienta correcta y queda registrada (la guía está a nombre de otra persona). Si no sale ninguna, escribe el DNI o carnet de extranjería que dice la guía (o su celular) y toca 🔎 Buscar.</p><ul>${mal.map((x) => `<li>${e(x.text)}${candHtml(x)}</li>`).join('')}</ul>` : ''}
+    ${mal.length ? `<p><b>Revisa estas ${mal.length}:</b> si abajo sale «¿Es esta?», toca la clienta correcta y queda registrada (la guía está a nombre de otra persona). Si no sale ninguna, escribe el DNI o carnet de extranjería que dice la guía (o su celular) y toca 🔎 Buscar.</p><ul class="mallist">${mal.map((x) => `<li class="malrow">${fotoPend(x.pend_id)}<div>${e(x.text)}${candHtml(x)}</div></li>`).join('')}</ul>` : ''}
     ${ok.length ? `<details><summary>Ver las que se registraron</summary><ul>${ok.map((x) => `<li>${e(x.text)}</li>`).join('')}</ul></details>` : ''}
   </div>`;
 }
@@ -285,7 +285,7 @@ function panelOlva() {
       <div class="obtxt"><b>${e(x.tracking)}</b> · ${e(x.destino)} · ${e(x.nombre)}*****
         ${x.ya ? `<div class="note">Ya registrada: ${e(x.ya)}</div>` : x.hecho ? `<div class="gpos">✅ ${e(x.hecho)}</div>` : x.err ? `<div class="needb">${e(x.err)}</div>` : ''}
         ${!x.ya && !x.hecho && x.pick ? `<div>→ <b>${e(x.pick.nombre)}</b> · #${x.pick.number} · ${e(x.pick.sede)} · ${e(x.pick.producto)} · ${e(x.pick.tienda)}</div>` : ''}
-        ${!x.ya && !x.hecho && !x.match && x.candidatos?.length ? `<div class="note">¿Es alguna de estas?</div>${x.candidatos.map((k, j) => `<button class="chip" data-obpick="${i}:${j}" aria-pressed="${x.pick?.order_id === k.order_id}">${e(k.nombre)} · #${k.number} · ${e(k.sede)} · ${e(k.tienda)}</button>`).join(' ')}` : ''}
+        ${!x.ya && !x.hecho && !x.match && x.candidatos?.length ? `<div class="note">¿Es alguna de estas?</div>${x.candidatos.map((k, j) => (k.ya_guia ? `<span class="candya">✈️ Ya salió (${e(k.ya_guia)}) · ${e(k.nombre)} · #${k.number} · ${e(k.sede)}${k.at ? ` · agendado ${e(diaCorto(k.at))}` : ''}</span>` : `<button class="chip" data-obpick="${i}:${j}" aria-pressed="${x.pick?.order_id === k.order_id}">${e(k.nombre)} · #${k.number} · ${e(k.sede)}${k.at ? ` · agendado ${e(diaCorto(k.at))}` : ''} · ${e(k.tienda)}</button>`)).join(' ')}` : ''}
         ${!x.ya && !x.hecho && !x.match && !x.candidatos?.length ? '<div class="needb">No encontré su pedido (agendado y sin guía). Revísalo a mano.</div>' : ''}
       </div></div>`).join('')}
     <button class="iconbtn btn-solid" data-obenviar ${n ? '' : 'disabled'}>✅ Registrar y avisar a ${n} clienta${n === 1 ? '' : 's'}</button>
@@ -386,6 +386,14 @@ async function crearSel(content) {
 }
 
 // Pedidos sin guía del mismo lugar, para elegir con un toque
+// Botón «✅ Es …» de una clienta posible; las que ya salieron con guía se ven en gris y no se pueden elegir
+const diaCorto = (t) => new Date(t).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'America/Lima' });
+function candBtn(k, attr) {
+  const info = `${e(k.nombre || 'ella')} · ${e(k.sede || '')} · #${k.number}${k.at ? ` · agendado ${e(diaCorto(k.at))}` : ''}${k.prod || k.producto ? ` · ${e(k.prod || k.producto)}` : ''}${k.tienda ? ` · ${e(k.tienda)}` : ''}`;
+  if (k.ya_guia) return `<span class="candya" title="Este pedido ya salió con su guía">✈️ Ya salió (${e(k.ya_guia)}) · ${info}</span>`;
+  return `<button class="iconbtn sm" ${attr}>✅ Es ${info}</button>`;
+}
+const fotoPend = (id) => (id ? `<a class="malfoto" href="/api/guias-pend/${id}/foto" target="_blank" rel="noopener" title="Ver la foto en grande"><img src="/api/guias-pend/${id}/foto" alt="Foto de la guía" loading="lazy"></a>` : '');
 function candHtml(x) {
   const i = CB.up.res.indexOf(x);
   // Si no cruzó, se puede escribir el DNI o carnet (o el celular) que dice la guía y buscar otra vez
@@ -395,7 +403,7 @@ function candHtml(x) {
   const dia = (t) => new Date(t).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'America/Lima' });
   const de = [g.nombre && `a nombre de ${g.nombre}`, g.dni && `DNI ${g.dni}`, g.destino && `destino ${g.destino}`, g.fecha && Date.parse(g.fecha) && `enviada el ${dia(Date.parse(g.fecha))}`].filter(Boolean).join(' · ');
   return `<div class="cobcand">${de ? `<small>La guía dice: ${e(de)}</small>` : ''}${x.candidatos
-    .map((k, j) => `<button class="iconbtn sm" data-cobasig="${i}:${j}">✅ Es ${e(k.nombre || 'ella')} · ${e(k.sede)} · #${k.number}${k.at ? ` · agendado ${e(dia(k.at))}` : ''}${k.prod ? ` · ${e(k.prod)}` : ''}${k.tienda ? ` · ${e(k.tienda)}` : ''}</button>`)
+    .map((k, j) => candBtn(k, `data-cobasig="${i}:${j}"`))
     .join('')}</div>${mano}`;
 }
 // Buscar otra vez con el DNI / carnet / celular escrito a mano
@@ -509,13 +517,15 @@ function pendCard(x) {
       ${dice ? `<small>La guía dice: ${e(dice)}</small>` : ''}<small>${quien}</small>
       <div><button class="iconbtn sm" data-pdreabrir="${x.id}">↩️ Volver a pendientes</button></div></div></div>`;
   }
-  const cands = (x.candidatos || []).map((k, j) => `<button class="iconbtn sm" data-pdasig="${x.id}:${j}">✅ Es ${e(k.nombre || 'ella')} · ${e(k.sede || '')} · #${k.number}${k.at ? ` · agendado ${e(dia(k.at))}` : ''}${k.prod ? ` · ${e(k.prod)}` : ''}${k.tienda ? ` · ${e(k.tienda)}` : ''}</button>`).join('');
+  const olva = g.courier === 'olva' || /^\d{8}-\d{2}$/.test(g.orden || '');
+  const cands = (x.candidatos || []).map((k, j) => candBtn(k, `data-pdasig="${x.id}:${j}"`)).join('');
   return `<div class="pdcard" data-pdid="${x.id}">${foto}<div class="pdtxt">
     <b>⚠️ ${e(g.nombre ? titulo(g.nombre) : 'Guía sin leer')}</b>${dice ? `<small>La guía dice: ${e(dice)}</small>` : ''}
     <small class="needtxt">${e(x.motivo || '')}</small><small>${quien}</small>${msg}
-    ${cands ? `<div class="cobcand"><small>¿Es alguna de estas?</small>${cands}</div>` : ''}
+    ${cands ? `<div class="cobcand"><small>${olva ? `¿Es alguna de estas? Pedidos de ${e(g.destino || 'ese lugar')} agendados en los 8 días antes de la guía (Olva no sale todos los días). Los grises ya salieron con su guía.` : '¿Es alguna de estas?'}</small>${cands}</div>` : ''}
     <div class="cobmano"><input inputmode="numeric" maxlength="14" placeholder="DNI o carnet de la guía" data-pddni value="${e(g.dni || '')}"><input inputmode="numeric" maxlength="12" placeholder="Celular (opcional)" data-pdcel value="${e(g.celular || '')}"><button class="iconbtn sm" data-pdbus="${x.id}">🔎 Buscar</button></div>
-    <div class="pdacc">${x.foto_key ? `<button class="iconbtn sm" data-pdleer="${x.id}">🔄 Leer otra vez</button>` : ''}<button class="iconbtn sm" data-pddesc="${x.id}">🗑️ Descartar</button></div>
+    ${g.boleta ? '<small>🧾 Viene de una boleta de Olva: a la clienta le llega solo su parte de la boleta.</small>' : ''}
+    <div class="pdacc">${x.foto_key && !g.boleta ? `<button class="iconbtn sm" data-pdleer="${x.id}">🔄 Leer otra vez</button>` : ''}<button class="iconbtn sm" data-pddesc="${x.id}">🗑️ Descartar</button></div>
   </div></div>`;
 }
 const titulo = (s) => String(s).toLowerCase().replace(/(^|\s)\S/g, (m) => m.toUpperCase());
@@ -530,6 +540,19 @@ function drawPend(content) {
   content.onclick = pendClick(content);
 }
 const pendDeId = (id) => CB.pd.lista.find((x) => x.id === Number(id));
+// Franja de UNA clienta dentro de la foto guardada de la boleta de Olva (y0–y1 que leyó la IA)
+async function recortePend(x) {
+  const g = x.guia || {};
+  if (g.y0 == null || g.y1 == null) return null;
+  const im = await cargarImg(`/api/guias-pend/${x.id}/foto`);
+  const top = Math.max(0, g.y0 - 0.02);
+  const bot = Math.min(1, g.y1 + 0.03);
+  const cv = document.createElement('canvas');
+  cv.width = im.naturalWidth;
+  cv.height = Math.max(1, Math.round((bot - top) * im.naturalHeight));
+  cv.getContext('2d').drawImage(im, 0, Math.round(top * im.naturalHeight), im.naturalWidth, cv.height, 0, 0, cv.width, cv.height);
+  return new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.9));
+}
 async function trasResolver(content, id, r) {
   CB.pd.msg[id] = '';
   H.toast(`✅ ${r.text || 'Guía registrada'}${r.aviso === false ? ' · ⚠️ el aviso «Guía enviada» está apagado en esa tienda' : ''}`, 6000);
@@ -574,6 +597,18 @@ function pendClick(content) {
 Se registra, pasa a 🚚 En camino y le sale el aviso «Tu pedido fue enviado».`)) return;
       as.disabled = true;
       try {
+        if (x.guia?.boleta) {
+          // Boleta de Olva: se recorta SU franja de la boleta guardada y se registra con ese recorte
+          const fd = new FormData();
+          fd.append('order_id', k.order_id);
+          fd.append('store_id', k.store_id);
+          fd.append('tracking', x.guia.orden);
+          if (x.guia.fecha) fd.append('fecha', x.guia.fecha);
+          const parte = await recortePend(x).catch(() => null);
+          if (parte) fd.append('foto', parte, 'olva.jpg');
+          const r = await H.api('POST', `/stores/${k.store_id}/envios/olva/asignar`, fd);
+          return trasResolver(content, id, { ...r, text: `Olva ${x.guia.orden} registrada en el pedido #${k.number}` });
+        }
         const r = await H.api('POST', `/stores/${k.store_id}/envios/asignar`, { order_id: k.order_id, store_id: k.store_id, guia: x.guia, foto_key: x.foto_key, pend_id: x.id });
         return trasResolver(content, id, r);
       } catch (er) {

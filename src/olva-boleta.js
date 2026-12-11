@@ -98,22 +98,26 @@ function puntosLugar(destino, o) {
 export async function cruzarOlva(env, stores, envio, fecha) {
   const ids = stores.map((s) => s.id);
   if (!ids.length) return { match: null, candidatos: [] };
-  const v = ventanaGuia(fecha);
-  const desde = v ? v.desde - 3 * 864e5 : now() - 7 * 864e5;
+  // Olva no sale todos los días: pedidos agendados en los 8 días anteriores a la boleta. También los de ese lugar que ya
+  // salieron con guía (ya_guia), para verlos y descartarlos a la vista (no se pueden elegir).
+  const v = ventanaGuia(fecha, 8);
+  const desde = v ? v.desde : now() - 8 * 864e5;
   const hasta = v ? v.hasta : now();
   const { results } = await env.DB.prepare(
-    `SELECT id, store_id, number, nombre, sede, ciudad, distrito, direccion, courier, items, created_at, status_at FROM orders
-     WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia' AND status = 'validado' AND guia IS NULL
-       AND COALESCE(status_at, created_at) BETWEEN ? AND ? ORDER BY id DESC LIMIT 800`
+    `SELECT id, store_id, number, nombre, sede, ciudad, distrito, direccion, courier, items, created_at, status_at, guia FROM orders
+     WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia'
+       AND (status = 'validado' AND guia IS NULL OR (status IN ('enviado','en_camino','en_agencia','falta_abonar','recogido') AND guia IS NOT NULL))
+       AND COALESCE(status_at, created_at) BETWEEN ? AND ? ORDER BY id DESC LIMIT 1500`
   ).bind(...ids, desde, hasta).all();
   const sc = results
     .map((o) => {
       const n = puntosNombre(envio.nombre, o.nombre);
       const l = puntosLugar(envio.destino, o);
-      return { o, s: n + l + (o.courier === 'olva' ? 1 : 0) + (v && (o.status_at || o.created_at) >= v.desde ? 1 : 0), n, l };
+      return { o, s: n + l + (o.courier === 'olva' ? 1 : 0), n, l };
     })
-    .filter((x) => x.n >= 3 || (x.n >= 1 && x.l >= 3))
-    .sort((a, b) => b.s - a.s);
+    // por nombre, o por lugar aunque el nombre sea otro (la guía puede ir a nombre de quien recoge)
+    .filter((x) => x.n >= 3 || x.l >= 3)
+    .sort((a, b) => (a.o.guia ? 1 : 0) - (b.o.guia ? 1 : 0) || b.s - a.s || b.o.id - a.o.id);
   const st = new Map(stores.map((s) => [s.id, s.name]));
   const fmt = (x) => {
     let it = [];
@@ -121,10 +125,11 @@ export async function cruzarOlva(env, stores, envio, fecha) {
       it = JSON.parse(x.o.items || '[]');
     } catch {}
     const prendas = it.reduce((s, i) => s + (Number(i.cantidad) || 1), 0);
-    return { order_id: x.o.id, store_id: x.o.store_id, number: x.o.number, nombre: x.o.nombre, sede: x.o.sede || x.o.ciudad || '', tienda: st.get(x.o.store_id) || '', producto: `${prendas || ''} ${it[0]?.producto || ''}`.trim(), puntos: x.s };
+    return { order_id: x.o.id, store_id: x.o.store_id, number: x.o.number, nombre: x.o.nombre, sede: x.o.sede || x.o.ciudad || '', tienda: st.get(x.o.store_id) || '', producto: `${prendas || ''} ${it[0]?.producto || ''}`.trim(), puntos: x.s, at: x.o.status_at || x.o.created_at, ya_guia: x.o.guia ? `${x.o.courier === 'olva' ? 'Olva' : 'Shalom'} ${x.o.guia}` : '' };
   };
-  // Seguro solo si el nombre y el lugar coinciden y nadie más empata
-  const top = sc[0];
-  const seguro = top && top.n >= 3 && top.l >= 3 && (!sc[1] || sc[1].s <= top.s - 2);
-  return { match: seguro ? fmt(top) : null, candidatos: seguro ? [] : sc.slice(0, 5).map(fmt) };
+  // Seguro solo si el nombre y el lugar coinciden y nadie más (sin guía) empata
+  const libres = sc.filter((x) => !x.o.guia);
+  const top = libres[0];
+  const seguro = top && top.n >= 3 && top.l >= 3 && (!libres[1] || libres[1].s <= top.s - 2);
+  return { match: seguro ? fmt(top) : null, candidatos: seguro ? [] : [...libres.slice(0, 12), ...sc.filter((x) => x.o.guia).slice(0, 6)].map(fmt) };
 }

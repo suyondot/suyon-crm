@@ -3028,6 +3028,9 @@ try {
       assert.equal(bl.envios[0].match?.order_id, ob, JSON.stringify(bl.envios[0]));
       assert.ok(!bl.envios[1].match, 'el que no tiene pedido no se cruza');
       assert.equal(bl.envios[1].tracking, '03346962-26');
+      assert.ok(bl.envios[1].pend_id, 'el envío sin dueña queda en Guías por resolver');
+      const gpb = (await call('GET', '/api/guias-pend')).lista.find((x) => x.id === bl.envios[1].pend_id);
+      assert.ok(gpb?.guia?.boleta && gpb.foto_key?.startsWith('guias/tmp/boleta-'), JSON.stringify(gpb));
       const afd = new FormData();
       afd.append('order_id', String(ob));
       afd.append('store_id', String(sid));

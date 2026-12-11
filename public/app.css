@@ -1769,3 +1769,9 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .pdacc{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
 .pdn{background:#c0392b;color:#fff;border-radius:10px;padding:0 6px;font-size:11px;margin-left:2px}
 @media (max-width:600px){.pdfoto{flex-basis:80px;width:80px;height:104px}}
+.candya{display:block;font-size:12.5px;color:var(--muted);background:var(--bg);border:1px dashed var(--line);border-radius:8px;padding:5px 9px;margin:4px 0 0}
+.mallist{list-style:none;padding:0;margin:6px 0;display:flex;flex-direction:column;gap:10px}
+.malrow{display:flex;gap:10px;align-items:flex-start}
+.malrow>div{flex:1;min-width:0}
+.malfoto{flex:0 0 96px;width:96px;height:124px;border-radius:8px;overflow:hidden;background:var(--bg);border:1px solid var(--line)}
+.malfoto img{width:100%;height:100%;object-fit:cover}
