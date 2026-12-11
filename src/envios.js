@@ -400,7 +400,7 @@ export async function linkGuide(env, store, target, { ord, code, qr, fecha, isOl
     await addEvent(env, target.id, 'edicion', `${otra}: la crucé por ${VIA_TXT[via] || via}`, userId);
   }
   const cur = await setOrderStatus(env, store, await getOrder(env, target.id), 'enviado', userId, 'se registró la guía');
-  return { ok: true, id: cur.id, track: !!(cur.guia && cur.guia_codigo && !isOlva), text: `Guía ${code || ord} cruzada con ${cur.nombre} → Por cobrar (pedido #${cur.number})${otra && via !== 'mano' ? ` · ⚠️ ${otra}: revisa que sea ella` : otra ? ` · ${otra}` : ''}`, via };
+  return { ok: true, id: cur.id, track: !!(cur.guia && (cur.guia_codigo || isOlva)), text: `Guía ${code || ord} cruzada con ${cur.nombre} → Por cobrar (pedido #${cur.number})${otra && via !== 'mano' ? ` · ⚠️ ${otra}: revisa que sea ella` : otra ? ` · ${otra}` : ''}`, via };
 }
 
 // Pedidos sin guía del mismo lugar que dice la guía (para elegir con un toque cuando el nombre y el DNI no coinciden)

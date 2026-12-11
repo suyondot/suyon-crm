@@ -99,6 +99,15 @@ const meta = http.createServer(async (req, res) => {
     if (auth !== 'OAuth test-token' || req.headers.file_offset !== '0' || !raw.length) return json(400, { error: { code: 100, message: 'bad upload' } });
     return json(200, { h: 'HANDLE1' });
   }
+  if (p === 'olvatrack/') {
+    // Página de rastreo de Olva: el estado va dentro de la página como «var OlvaTracking = {...}»
+    const q = url.searchParams.get('q');
+    const data = q === '26-42614211'
+      ? { hasQuery: '1', queryType: 'remito', errorMsg: '', trackingData: { tracking: { number: q }, currentStatus: { code: 'EN_AGENCIA', name: 'Disponible para recoger en agencia', date: '2026-12-10T15:00:00+00:00' } } }
+      : { hasQuery: '1', queryType: 'remito', errorMsg: 'No se encontró información para el criterio proporcionado.', trackingData: null };
+    res.writeHead(200, { 'content-type': 'text/html' });
+    return res.end(`<html><script>\nvar OlvaTracking = ${JSON.stringify(data)};\n</script></html>`);
+  }
   if (p === 'olva/stores') {
     // Olva (página pública «Ubícanos»): { success, data: [...] }
     const hor = { monday: { open: '08:00', close: '19:00' }, tuesday: { open: '08:00', close: '19:00' }, wednesday: { open: '08:00', close: '19:00' }, thursday: { open: '08:00', close: '19:00' }, friday: { open: '08:00', close: '19:00' }, saturday: { open: '08:00', close: '14:30' }, sunday: { open: null, close: null } };
@@ -283,7 +292,7 @@ const VARS = {
   GRAPH_API: `http://127.0.0.1:${META_PORT}`, ANTHROPIC_API: `http://127.0.0.1:${META_PORT}`, TEST_MODE: '1',
   WA_TOKEN: 'test-token', WA_VERIFY_TOKEN: 'verifica123', META_APP_SECRET: SECRET, SETUP_CODE: 'inicio-prueba', ANTHROPIC_API_KEY: 'ia-test-key', SHOPIFY_SECRET: 'shp-secret',
   OPENAI_API: `http://127.0.0.1:${META_PORT}`, OPENAI_API_KEY: 'oa-test-key', META_APP_ID: 'APP123', META_ES_CONFIG: 'CFG1',
-  SHALOM_API_BASE: `http://127.0.0.1:${META_PORT}/shalom`, SHALOM_PRO_BASE: `http://127.0.0.1:${META_PORT}/shpro`, SHALOM_API_KEY: 'sh-test-key', OLVA_URL: `http://127.0.0.1:${META_PORT}/olva/stores`,
+  SHALOM_API_BASE: `http://127.0.0.1:${META_PORT}/shalom`, SHALOM_PRO_BASE: `http://127.0.0.1:${META_PORT}/shpro`, SHALOM_API_KEY: 'sh-test-key', OLVA_URL: `http://127.0.0.1:${META_PORT}/olva/stores`, OLVA_TRACK_URL: `http://127.0.0.1:${META_PORT}/olvatrack/`,
   META_PIXEL_TOKEN: 'px-token', TIKTOK_EVENTS_TOKEN: 'tt-token', TIKTOK_API: `http://127.0.0.1:${META_PORT}/tiktok`,
 };
 const wd = spawn('npx', ['wrangler', 'dev', '--local', '--port', String(PORT), '--persist-to', persist, ...Object.entries(VARS).flatMap(([k, v]) => ['--var', `${k}:${v}`]), '--show-interactive-dev-session=false'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
@@ -2992,6 +3001,14 @@ try {
       assert.ok(!pd2.aviso_espera && /virtual/.test(pd2.guia_foto || ''), JSON.stringify({ e: pd2.aviso_espera, f: pd2.guia_foto }));
       const vc = calls.filter((x) => x.path === 'shpro/track/voucher').pop();
       assert.ok(vc, 'pidió la guía virtual');
+      // Olva: el rastreo lee la página pública de Olva (guía «42614211-26» → «26-42614211»)
+      const fo3 = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Olva: Ilave Centro\nNombre: Olga Rastreo Olva\nDNI: 43330003\nCel: 913 333 333' });
+      const oo = fo3.resultados[0].id;
+      await call('PATCH', `/api/pedidos/${oo}`, { courier: 'olva', guia: '42614211-26', status: 'enviado' });
+      const ro = await call('POST', `/api/pedidos/${oo}/rastrear`);
+      assert.equal(ro.ok, true, JSON.stringify(ro));
+      assert.equal(ro.pedido.status, 'en_agencia', JSON.stringify(ro.pedido));
+      assert.match(ro.pedido.guia_estado || '', /Olva: Disponible/);
       // Clave a mano (2525) en una guía con chat
       const fr2 = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Rosa Clave Manual\nDNI: 43330002\nCel: 911 111 111' });
       const ch2 = (await call('GET', `/api/pedidos/${fr2.resultados[0].id}`)).pedido.chat_id;

@@ -75,7 +75,7 @@ export async function mandarFotoGuia(env, store, chat, order, caption, extra = {
 export async function guiaPendiente(env, store, chat) {
   if (store.status !== 'activo' || chat.sim) return false;
   const o = await env.DB.prepare(
-    `SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND guia_foto IS NOT NULL AND guia_foto_at IS NULL
+    `SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND guia_foto IS NOT NULL AND guia_foto_at IS NULL AND COALESCE(courier, 'shalom') != 'olva'
        AND status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') ORDER BY id DESC LIMIT 1`
   ).bind(chat.id).first();
   if (!o) return false;

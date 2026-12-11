@@ -150,7 +150,7 @@ export async function sendAuto(env, store, key, ctx) {
   let tplUsed = null;
   const label = `«${a.title}»`;
   // Guía enviada con la ventana abierta y su foto guardada: va la foto con el texto debajo (una sola burbuja)
-  if (key === 'enviado' && open && order?.guia_foto && !order.guia_foto_at && store.status === 'activo' && text.length <= 1024) {
+  if (key === 'enviado' && open && order?.guia_foto && order.courier !== 'olva' && !order.guia_foto_at && store.status === 'activo' && text.length <= 1024) {
     try {
       const { mandarFotoGuia } = await import('./guias.js');
       await mandarFotoGuia(env, store, chat, order, text, { auto: key });

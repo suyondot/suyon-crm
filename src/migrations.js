@@ -929,6 +929,11 @@ export const MIGRATIONS = [
     name: 'Guía creada desde Control Total: el aviso «Guía enviada» espera a que Shalom reciba el paquete',
     sql: [`ALTER TABLE orders ADD COLUMN aviso_espera INTEGER`],
   },
+  {
+    id: 55,
+    name: 'Rastreo de guías Olva (página pública de Olva)',
+    sql: [`CREATE INDEX IF NOT EXISTS orders_track_olva ON orders (guia_at) WHERE guia IS NOT NULL AND courier = 'olva' AND modo = 'agencia' AND status IN ('validado', 'enviado', 'en_camino', 'en_agencia')`],
+  },
 ];
 
 let ready = null;

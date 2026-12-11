@@ -250,7 +250,7 @@ r.patch('/pedidos/:id', async (c) => {
   }
   let cur = await getOrder(c.env, order.id);
   // Guía nueva: rastrear de una vez (en segundo plano)
-  if ((keys.includes('guia') || keys.includes('guia_codigo')) && cur.guia && cur.guia_codigo) {
+  if ((keys.includes('guia') || keys.includes('guia_codigo') || keys.includes('courier')) && cur.guia && (cur.guia_codigo || cur.courier === 'olva')) {
     c.executionCtx.waitUntil(trackOrder(c.env, store, cur, u.id).catch((e) => console.error('rastreo', e)));
   }
   if (patch.modo && !FLUJO[cur.modo].includes(cur.status)) cur = await setOrderStatus(c.env, store, cur, firstStatus(cur.modo), u.id, 'Cambió el tipo de envío');

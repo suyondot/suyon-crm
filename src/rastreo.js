@@ -7,6 +7,7 @@ import { getOrder, addEvent } from './orders.js';
 import { setOrderStatus, soltarAvisoGuia } from './automations.js';
 import { fotoVirtual } from './guias.js';
 import { notify } from './bot.js';
+import { trackOlva } from './olva.js';
 
 const ORDEN = ['por_pagar', 'validado', 'enviado', 'en_camino', 'en_agencia', 'recogido'];
 const SEGUN = { registrado: 'enviado', origen: 'enviado', transito: 'en_camino', destino: 'en_agencia', reparto: 'en_agencia', entregado: 'recogido' };
@@ -31,6 +32,8 @@ function deNueva(x) {
   return { ok: !!summary, summary, error: summary ? null : 'Shalom no devolvió el estado de esa guía.' };
 }
 async function rastrearUna(env, store, order) {
+  // Olva: su página pública de rastreo (no necesita clave)
+  if (order.courier === 'olva') return trackOlva(env, order.guia, order.enviado_at || order.status_at);
   const k = store?.company_id ? await keyDe(env, store.company_id) : null;
   if (k) {
     if (!okNro(order)) return { ok: false, error: 'El nro. de orden debe tener de 8 a 12 números y el código 4 letras o números.' };
@@ -43,7 +46,7 @@ async function rastrearUna(env, store, order) {
 }
 
 export async function trackOrder(env, store, order, userId = null) {
-  if (!order.guia || !order.guia_codigo) fail(400, 'Pon el número de orden y el código del ticket de Shalom.');
+  if (!order.guia || (!order.guia_codigo && order.courier !== 'olva')) fail(400, 'Pon el número de orden y el código del ticket de Shalom.');
   return aplicar(env, store, order, await rastrearUna(env, store, order), userId);
 }
 
@@ -86,7 +89,7 @@ async function aplicar(env, store, order, t, userId = null) {
 export async function trackDue(env) {
   const { results } = await env.DB.prepare(
     `SELECT o.*, s.company_id AS _co FROM orders o JOIN stores s ON s.id = o.store_id
-     WHERE o.guia IS NOT NULL AND o.guia_codigo IS NOT NULL AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia') AND ${provVigente('o')}
+     WHERE o.guia IS NOT NULL AND o.guia_codigo IS NOT NULL AND COALESCE(o.courier, 'shalom') != 'olva' AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia') AND ${provVigente('o')}
      AND (o.guia_at IS NULL OR o.guia_at < ? OR (o.aviso_espera = 1 AND o.guia_at < ?)) ORDER BY COALESCE(o.guia_at, 0) LIMIT 100`
   ).bind(now() - 2 * 3600e3, now() - 20 * 60e3).all().catch(() => ({ results: [] }));
   const stores = new Map();
@@ -129,6 +132,20 @@ export async function trackDue(env) {
           console.error('rastreo', o.id, e);
         }
       }
+    }
+  }
+  // Olva: su página de rastreo, de a una (hasta 30 por vuelta)
+  const { results: olvas } = await env.DB.prepare(
+    `SELECT o.* FROM orders o
+     WHERE o.guia IS NOT NULL AND o.courier = 'olva' AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia') AND ${provVigente('o')}
+     AND (o.guia_at IS NULL OR o.guia_at < ?) ORDER BY COALESCE(o.guia_at, 0) LIMIT 30`
+  ).bind(now() - 2 * 3600e3).all().catch(() => ({ results: [] }));
+  for (const o of olvas) {
+    try {
+      const st = await storeDe(o.store_id);
+      if (st) await aplicar(env, st, o, await trackOlva(env, o.guia, o.enviado_at || o.status_at));
+    } catch (e) {
+      console.error('rastreo olva', o.id, e);
     }
   }
   // Empresas sin Shalom API nueva: la API vieja (si su clave sigue viva), de a pocas

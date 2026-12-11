@@ -6,6 +6,7 @@ import { loadPlan, savePlan, billingOf, statusOf, addPayment, usageOf, priceOf, 
 import { loadLanding, setVideo, removeVideo, addTestimonio, removeTestimonio } from './landing-data.js';
 import { loadShalom, saveShalom, shalomGet, syncAgencies, findAgencies, agencyStats, track, baseOf, syncOlva, olvaStats } from './shalom.js';
 import { loadSaldo, setSaldo } from './saldo.js';
+import { trackOlva } from './olva.js';
 import { loadWallet, saveWallet, addRecarga, iaInfoOf, saveCompanyKey, removeCompanyKey } from './billetera.js';
 import { mailReady, sendCode } from './correo.js';
 import { guardarCfg as shpGuardarCfg, cfgDe as shpCfgDe, CONTENIDOS as SHP_CONTENIDOS, DECLARACIONES as SHP_DECLARACIONES } from './crearguias.js';
@@ -594,6 +595,13 @@ r.post('/admin/shalom/agencias', async (c) => {
 r.post('/admin/olva/agencias', async (c) => {
   await requireAdmin(c);
   return c.json(await syncOlva(c.env));
+});
+// Olva: probar su página de rastreo con una guía (estado y paso, sin datos personales)
+r.post('/admin/olva/rastrear', async (c) => {
+  await requireAdmin(c);
+  const b = await body(c);
+  const t = await trackOlva(c.env, b.guia);
+  return c.json({ ok: t.ok, error: t.error || null, estado: t.summary?.estado || null, paso: t.summary?.key || null, fecha: t.summary?.fecha || null });
 });
 r.post('/admin/shalom/rastrear', async (c) => {
   await requireAdmin(c);
