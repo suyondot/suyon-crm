@@ -70,6 +70,13 @@ const meta = http.createServer(async (req, res) => {
     if (/falla/i.test(txt)) return json(500, { error: { message: 'overloaded' } });
     if (/lento/i.test(txt)) await new Promise((r) => setTimeout(r, 2500)); // la IA demora: la clienta escribe mientras piensa
     const img0 = Array.isArray(last.content) ? last.content.find((x) => x.type === 'image')?.source?.data : '';
+    if (/BOLETA de OLVA COURIER/.test(txt)) {
+      const f = new Date(Date.now() - 5 * 3600e3 + 3600e3).toISOString().slice(0, 16);
+      return json(200, { content: [{ type: 'text', text: JSON.stringify({ fecha: f, envios: [
+        { tracking: '03346961-26', paquete: 'XS', precio: 8, destino: 'PUNO, ILAVE', nombre: 'OLGA RAS', entrega: 'TIENDA', y0: 0.3, y1: 0.4 },
+        { tracking: '03346962 - 26', paquete: 'XS', precio: 12, destino: 'UCAYALI, PUCALLPA', nombre: 'NADIE NAD', entrega: 'TIENDA', y0: 0.45, y1: 0.55 },
+      ] }) }], usage: { input_tokens: 1500, output_tokens: 120 } });
+    }
     if (/guías de envío peruanas/.test(txt) && img0 === IMG2.toString('base64')) return json(200, { content: [{ type: 'text', text: JSON.stringify([{ foto: 1, tipo: 'shalom', orden: '30000077', codigo: 'gfot', dni: '70000077', nombre: 'ROSA GUIA', destino: 'Cusco', fecha: '' }]) }], usage: { input_tokens: 1500, output_tokens: 80 } });
     if (/guías de envío peruanas/.test(txt)) return json(200, { content: [{ type: 'text', text: 'Aquí está: ' + JSON.stringify([{ foto: 1, tipo: 'shalom', orden: '30000002', codigo: 'qwer', dni: '70000002', nombre: 'LUZ PEREZ', destino: 'Piura', fecha: '2026-11-04T18:00:00' }]) }], usage: { input_tokens: 1500, output_tokens: 80 } });
     const all = body.messages.map((m) => (typeof m.content === 'string' ? m.content : m.content.map((x) => x.text || '').join(' '))).join('\n');
@@ -3009,6 +3016,29 @@ try {
       assert.equal(ro.ok, true, JSON.stringify(ro));
       assert.equal(ro.pedido.status, 'en_agencia', JSON.stringify(ro.pedido));
       assert.match(ro.pedido.guia_estado || '', /Olva: Disponible/);
+      // Boleta de Olva con varios envíos: cada uno se cruza por nombre recortado + destino y lleva SOLO su recorte
+      const fb = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Olva: Ilave Centro\nNombre: Olga Rasmussen Quispe\nDNI: 43330004\nCel: 914 444 444' });
+      const ob = fb.resultados[0].id;
+      const bfd = new FormData();
+      bfd.append('foto', new Blob([IMG], { type: 'image/jpeg' }), 'boleta.jpg');
+      const bl = await call('POST', `/api/stores/${sid}/envios/olva`, undefined, { form: bfd });
+      assert.equal(bl.envios.length, 2, JSON.stringify(bl));
+      assert.equal(bl.envios[0].match?.order_id, ob, JSON.stringify(bl.envios[0]));
+      assert.ok(!bl.envios[1].match, 'el que no tiene pedido no se cruza');
+      assert.equal(bl.envios[1].tracking, '03346962-26');
+      const afd = new FormData();
+      afd.append('order_id', String(ob));
+      afd.append('store_id', String(sid));
+      afd.append('tracking', bl.envios[0].tracking);
+      afd.append('fecha', bl.fecha);
+      afd.append('foto', new Blob([IMG], { type: 'image/jpeg' }), 'olva.jpg');
+      const as2 = await call('POST', `/api/stores/${sid}/envios/olva/asignar`, undefined, { form: afd });
+      assert.equal(as2.ok, true, JSON.stringify(as2));
+      const pob = (await call('GET', `/api/pedidos/${ob}`)).pedido;
+      assert.equal(pob.guia, '03346961-26');
+      assert.equal(pob.courier, 'olva');
+      assert.match(pob.guia_foto || '', /olva-recorte/);
+      assert.equal((await call('POST', `/api/stores/${sid}/envios/olva/asignar`, undefined, { form: afd })).error ? 1 : 0, 1, 'no se registra dos veces');
       // Clave a mano (2525) en una guía con chat
       const fr2 = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Rosa Clave Manual\nDNI: 43330002\nCel: 911 111 111' });
       const ch2 = (await call('GET', `/api/pedidos/${fr2.resultados[0].id}`)).pedido.chat_id;

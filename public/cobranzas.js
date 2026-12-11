@@ -172,6 +172,140 @@ function panelSubida() {
   </div>`;
 }
 
+// 🧾 Boleta de Olva (11 dic): una boleta trae varios envíos. La IA lee cada uno (número, destino, nombre recortado
+// y dónde está en la foto), se cruza con su pedido y a cada clienta se le manda SOLO su parte (recorte) o una tarjeta.
+const cargarImg = (src) => new Promise((ok, mal) => {
+  const im = new Image();
+  im.onload = () => ok(im);
+  im.onerror = () => mal(new Error('No se pudo abrir la foto'));
+  im.src = src;
+});
+async function achicar(file) {
+  const im = await cargarImg(URL.createObjectURL(file));
+  const k = Math.min(1, 2000 / Math.max(im.naturalWidth, im.naturalHeight));
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(im.naturalWidth * k);
+  cv.height = Math.round(im.naturalHeight * k);
+  cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+  const blob = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.88));
+  return { blob, img: await cargarImg(cv.toDataURL('image/jpeg', 0.92)) };
+}
+// Solo la franja de ESA clienta: desde la mitad entre el envío de arriba y el suyo, hasta la mitad con el de abajo
+function recortar(img, lista, i) {
+  const x = lista[i];
+  if (x.y0 == null || x.y1 == null) return null;
+  const orden = lista.filter((z) => z.y0 != null).sort((a, b) => a.y0 - b.y0);
+  const k = orden.indexOf(x);
+  const prev = orden[k - 1];
+  const next = orden[k + 1];
+  const top = Math.max(0, prev ? (prev.y1 + x.y0) / 2 : x.y0 - 0.02);
+  const bot = Math.min(1, next ? (x.y1 + next.y0) / 2 : x.y1 + 0.03);
+  if (bot - top < 0.02) return null;
+  const H2 = img.naturalHeight;
+  const cv = document.createElement('canvas');
+  cv.width = img.naturalWidth;
+  cv.height = Math.round((bot - top) * H2);
+  cv.getContext('2d').drawImage(img, 0, Math.round(top * H2), img.naturalWidth, cv.height, 0, 0, cv.width, cv.height);
+  return cv.toDataURL('image/jpeg', 0.9);
+}
+// Tarjeta limpia (por si el recorte salió torcido): solo sus datos
+function tarjeta(x, fecha) {
+  const cv = document.createElement('canvas');
+  cv.width = 800;
+  cv.height = 460;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#ffffff';
+  g.fillRect(0, 0, 800, 460);
+  g.fillStyle = '#f5b400';
+  g.fillRect(0, 0, 800, 90);
+  g.fillStyle = '#1a1a1a';
+  g.font = 'bold 40px system-ui, sans-serif';
+  g.fillText('OLVA COURIER · Tu envío', 32, 60);
+  g.font = '24px system-ui, sans-serif';
+  g.fillStyle = '#555';
+  g.fillText('N° de seguimiento', 32, 140);
+  g.fillStyle = '#111';
+  g.font = 'bold 64px system-ui, sans-serif';
+  g.fillText(x.tracking, 32, 210);
+  g.font = '28px system-ui, sans-serif';
+  const f = fecha ? new Date(fecha).toLocaleString('es-PE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Lima' }) : '';
+  [['Destino', x.destino], ['A nombre de', `${x.nombre}*****`], ['Recojo', `${x.entrega} | CON CLAVE`], ['Emitida', f]].forEach(([k, v], j) => {
+    g.fillStyle = '#555';
+    g.fillText(`${k}:`, 32, 270 + j * 46);
+    g.fillStyle = '#111';
+    g.fillText(String(v || ''), 230, 270 + j * 46);
+  });
+  return cv.toDataURL('image/jpeg', 0.92);
+}
+async function subirBoleta(content, file) {
+  const storeId = CB.tienda || H.S.storeId;
+  CB.ob = { cargando: true };
+  draw(content);
+  try {
+    const { blob, img } = await achicar(file);
+    const fd = new FormData();
+    fd.append('foto', blob, 'boleta-olva.jpg');
+    const r = await H.api('POST', `/stores/${storeId}/envios/olva`, fd);
+    r.envios.forEach((x, i) => {
+      x.recorte = recortar(img, r.envios, i);
+      x.tarjeta = tarjeta(x, r.fecha);
+      x.modo = x.recorte ? 'recorte' : 'tarjeta';
+      x.pick = x.match || null;
+      x.sel = !!x.match && !x.ya;
+    });
+    CB.ob = { storeId, fecha: r.fecha, envios: r.envios };
+  } catch (er) {
+    CB.ob = { error: er.message };
+  }
+  draw(content);
+}
+function panelOlva() {
+  const o = CB.ob;
+  if (!o) return '';
+  const cerrar = '<button class="iconbtn sm" data-obx>Cerrar</button>';
+  if (o.cargando) return '<div class="cobup"><span class="spin"></span> Leyendo la boleta de Olva…</div>';
+  if (o.error) return `<div class="cobup"><div class="cobuph"><b>🧾 Boleta de Olva</b>${cerrar}</div><p>${e(o.error)}</p></div>`;
+  const n = o.envios.filter((x) => x.sel && x.pick && !x.hecho).length;
+  return `<div class="cobup"><div class="cobuph"><b>🧾 Boleta de Olva · ${o.envios.length} envíos</b>${cerrar}</div>
+    <p>Revisa la foto de cada una: a cada clienta le llega <b>solo su parte</b>. Si el recorte muestra a otra clienta, toca <b>Tarjeta</b>.</p>
+    ${o.envios.map((x, i) => `<div class="obrow${x.hecho ? ' ok' : ''}">
+      <label class="obchk"><input type="checkbox" data-obsel="${i}" ${x.sel ? 'checked' : ''} ${!x.pick || x.ya || x.hecho ? 'disabled' : ''}></label>
+      <div class="obimg"><img src="${x.modo === 'recorte' ? x.recorte : x.tarjeta}" alt="Parte de ${e(x.nombre)}">
+        <div class="obmodo">${x.recorte ? `<button class="chip" data-obmodo="${i}:recorte" aria-pressed="${x.modo === 'recorte'}">Recorte</button>` : ''}<button class="chip" data-obmodo="${i}:tarjeta" aria-pressed="${x.modo === 'tarjeta'}">Tarjeta</button></div></div>
+      <div class="obtxt"><b>${e(x.tracking)}</b> · ${e(x.destino)} · ${e(x.nombre)}*****
+        ${x.ya ? `<div class="note">Ya registrada: ${e(x.ya)}</div>` : x.hecho ? `<div class="gpos">✅ ${e(x.hecho)}</div>` : x.err ? `<div class="needb">${e(x.err)}</div>` : ''}
+        ${!x.ya && !x.hecho && x.pick ? `<div>→ <b>${e(x.pick.nombre)}</b> · #${x.pick.number} · ${e(x.pick.sede)} · ${e(x.pick.producto)} · ${e(x.pick.tienda)}</div>` : ''}
+        ${!x.ya && !x.hecho && !x.match && x.candidatos?.length ? `<div class="note">¿Es alguna de estas?</div>${x.candidatos.map((k, j) => `<button class="chip" data-obpick="${i}:${j}" aria-pressed="${x.pick?.order_id === k.order_id}">${e(k.nombre)} · #${k.number} · ${e(k.sede)} · ${e(k.tienda)}</button>`).join(' ')}` : ''}
+        ${!x.ya && !x.hecho && !x.match && !x.candidatos?.length ? '<div class="needb">No encontré su pedido (agendado y sin guía). Revísalo a mano.</div>' : ''}
+      </div></div>`).join('')}
+    <button class="iconbtn btn-solid" data-obenviar ${n ? '' : 'disabled'}>✅ Registrar y avisar a ${n} clienta${n === 1 ? '' : 's'}</button>
+  </div>`;
+}
+async function enviarOlva(content) {
+  const o = CB.ob;
+  for (const x of o.envios.filter((z) => z.sel && z.pick && !z.hecho)) {
+    try {
+      const fd = new FormData();
+      fd.append('order_id', x.pick.order_id);
+      fd.append('store_id', x.pick.store_id);
+      fd.append('tracking', x.tracking);
+      if (o.fecha) fd.append('fecha', o.fecha);
+      fd.append('foto', await (await fetch(x.modo === 'recorte' ? x.recorte : x.tarjeta)).blob(), 'olva.jpg');
+      const r = await H.api('POST', `/stores/${o.storeId}/envios/olva/asignar`, fd);
+      x.hecho = `${x.pick.nombre} · #${x.pick.number}${r.aviso ? ' · le llega su aviso con su parte de la boleta' : ' · ⚠️ aviso «Guía enviada» apagado en esa tienda'}`;
+      x.err = '';
+    } catch (er) {
+      x.err = er.message;
+    }
+    draw(content);
+  }
+  try {
+    CB.data = await H.api('GET', '/cobranzas');
+    CB.sig = firma(CB.data);
+  } catch {}
+  draw(content);
+}
+
 // 🚚 Crear guías en Shalom Pro (Shalom API): pedidos agendados sin guía de todas tus tiendas
 async function abrirCrear(content) {
   CB.cg = { cargando: true };
@@ -533,9 +667,11 @@ function draw(content) {
     <div class="cobguias">
       <label class="iconbtn btn-solid cobupbtn${CB.subiendo ? ' off' : ''}"><input type="file" id="cobfotos" accept="image/*" multiple hidden ${CB.subiendo ? 'disabled' : ''}>📸 Subir fotos de guías</label>
       <button class="iconbtn btn-solid" data-cgopen ${CB.cg?.creando ? 'disabled' : ''}>🚚 Crear guías en Shalom</button>
+      <label class="iconbtn btn-solid cobupbtn${CB.ob?.cargando ? ' off' : ''}"><input type="file" id="cobolva" accept="image/*" hidden>🧾 Boleta de Olva</label>
       <span>Crea las guías de los pedidos agendados en tu cuenta de Shalom Pro (o sube las fotos de las que hiciste a mano): pasan a 🚚 En camino y a ella le llega el aviso.</span>
     </div>
     ${panelCrear()}
+    ${panelOlva()}
     ${panelSubida()}
     <div class="cobbar">
       <div class="search"><span aria-hidden="true">⌕</span><input id="cobq" type="search" placeholder="Buscar nombre, celular, DNI, código" value="${e(CB.q)}" autocomplete="off"></div>
@@ -578,7 +714,34 @@ function draw(content) {
     fi.value = '';
     if (files.length) subirGuias(content, files);
   };
+  const fo = content.querySelector('#cobolva');
+  if (fo) fo.onchange = () => {
+    const f = fo.files[0];
+    fo.value = '';
+    if (f) subirBoleta(content, f);
+  };
   content.onclick = (ev) => {
+    if (ev.target.closest('[data-obx]')) return ((CB.ob = null), draw(content));
+    if (ev.target.closest('[data-obenviar]')) return enviarOlva(content);
+    const om = ev.target.closest('[data-obmodo]');
+    if (om) {
+      const [i, m] = om.dataset.obmodo.split(':');
+      CB.ob.envios[Number(i)].modo = m;
+      return draw(content);
+    }
+    const op = ev.target.closest('[data-obpick]');
+    if (op) {
+      const [i, j] = op.dataset.obpick.split(':').map(Number);
+      const x = CB.ob.envios[i];
+      x.pick = x.candidatos[j];
+      x.sel = true;
+      return draw(content);
+    }
+    const os = ev.target.closest('[data-obsel]');
+    if (os) {
+      CB.ob.envios[Number(os.dataset.obsel)].sel = os.checked;
+      return draw(content);
+    }
     const mo = ev.target.closest('[data-cobmodo]');
     if (mo) return cambiarModo(content, mo.dataset.cobmodo);
     if (ev.target.closest('[data-cobupx]')) return ((CB.up = null), draw(content));

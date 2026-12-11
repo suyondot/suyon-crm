@@ -1749,3 +1749,10 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .ctstep b { margin-left: 5px; font-size: 12px; }
 .ctolva { font-size: 10px; padding: 1px 6px; border-radius: 8px; background: #fde8d0; color: #9a5a10; font-weight: 600; }
 .ctable .cobst { display: inline-block; width: auto; }
+.obrow{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.obrow.ok{opacity:.75}
+.obchk{padding-top:6px}
+.obimg img{display:block;max-width:280px;width:100%;border:1px solid var(--line);border-radius:8px;background:#fff}
+.obmodo{display:flex;gap:6px;margin-top:6px}
+.obtxt{flex:1;min-width:0;font-size:13px;line-height:1.45}
+.obtxt .chip{margin:4px 4px 0 0}

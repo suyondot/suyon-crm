@@ -51,6 +51,12 @@ export async function fotoVirtual(env, store, order) {
 
 // Manda la foto de la guía (con texto debajo) y la deja en el chat
 export async function mandarFotoGuia(env, store, chat, order, caption, extra = {}) {
+  // Olva: con el enlace a su rastreo (la página pública de Olva con su número)
+  if (order.courier === 'olva' && order.guia) {
+    const { olvaNro, OLVA_TRACK } = await import('./olva.js');
+    const q = olvaNro(order.guia, order.enviado_at);
+    if (q && !String(caption || '').includes('olvacourier')) caption = `${caption || ''}\n\n🔎 Sigue tu envío aquí: ${OLVA_TRACK}?q=${q}`.trim().slice(0, 1024);
+  }
   const obj = await env.MEDIA.get(order.guia_foto);
   if (!obj) throw new Error('La foto de la guía ya no está guardada.');
   const mime = obj.httpMetadata?.contentType || 'image/jpeg';
@@ -75,7 +81,7 @@ export async function mandarFotoGuia(env, store, chat, order, caption, extra = {
 export async function guiaPendiente(env, store, chat) {
   if (store.status !== 'activo' || chat.sim) return false;
   const o = await env.DB.prepare(
-    `SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND guia_foto IS NOT NULL AND guia_foto_at IS NULL AND COALESCE(courier, 'shalom') != 'olva'
+    `SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND guia_foto IS NOT NULL AND guia_foto_at IS NULL AND (COALESCE(courier, 'shalom') != 'olva' OR guia_foto LIKE '%olva-recorte%')
        AND status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') ORDER BY id DESC LIMIT 1`
   ).bind(chat.id).first();
   if (!o) return false;

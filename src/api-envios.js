@@ -12,6 +12,7 @@ import { misTiendas } from './api-reportes.js';
 import { guardarFotoGuia } from './guias.js';
 import { porCrear, crearGuias, cfgEfectivo, claveDelDia } from './crearguias.js';
 import { shpInstanceFor, shpKeyFor } from './shalompro.js';
+import { leerBoleta, cruzarOlva } from './olva-boleta.js';
 import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, linkGuide, candidatosGuia, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
 
 const r = new Hono();
@@ -201,6 +202,63 @@ r.post('/stores/:id/envios/asignar', async (c) => {
   const res = await linkGuide(c.env, st, o, { ord, code, qr: g.qr, fecha: g.fecha, isOlva, nombre: g.nombre, d: String(g.dni || '').replace(/\D/g, '').slice(0, 12), via: 'mano' }, u.id);
   await fotoTmpAlPedido(c.env, b.foto_key, o.id);
   if (res.track) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((x) => trackOrder(c.env, st, x, u.id)).catch(() => {}));
+  await bump(c.env, st.id);
+  const aviso = !!(await loadAutos(c.env, st.id)).find((a) => a.key === 'enviado')?.on;
+  return c.json({ ...res, tienda: st.name, store_id: st.id, aviso });
+});
+
+// Boleta de Olva: la IA lee cada envío (número, destino, nombre recortado, dónde está en la foto) y lo cruza con su pedido
+r.post('/stores/:id/envios/olva', async (c) => {
+  const st = await storeFor(c, c.req.param('id'), 'any');
+  await requireUser(c);
+  const form = await c.req.formData();
+  const f = form.get('foto');
+  if (!f || typeof f === 'string' || !f.size) fail(400, 'Elige la foto de la boleta de Olva.');
+  const b = await leerBoleta(c.env, st, f);
+  if (!b.envios.length) fail(400, 'No encontré envíos de Olva en esa foto. Tómala de frente, con buena luz y que se vean todos los números.');
+  const stores = await guiaStores(c, st);
+  const ya = new Set();
+  for (const e of b.envios) {
+    const d = await c.env.DB.prepare(`SELECT number, store_id FROM orders WHERE guia = ? AND store_id IN (${stores.map(() => '?').join(',')}) LIMIT 1`).bind(e.tracking, ...stores.map((s) => s.id)).first();
+    if (d) {
+      e.ya = `ya está en el pedido #${d.number}`;
+      continue;
+    }
+    Object.assign(e, await cruzarOlva(c.env, stores, e, b.fecha));
+    // Dos envíos de la boleta no pueden ir al mismo pedido
+    if (e.match && ya.has(e.match.order_id)) {
+      e.candidatos = [e.match];
+      e.match = null;
+    }
+    if (e.match) ya.add(e.match.order_id);
+  }
+  return c.json({ fecha: b.fecha, envios: b.envios });
+});
+
+// Registrar un envío de la boleta de Olva en su pedido, con el recorte de SU parte de la boleta (o su tarjeta)
+r.post('/stores/:id/envios/olva/asignar', async (c) => {
+  const cur = await storeFor(c, c.req.param('id'), 'any');
+  const u = await requireUser(c);
+  const form = await c.req.formData();
+  const st = (await guiaStores(c, cur)).find((x) => x.id === Number(form.get('store_id') || cur.id));
+  if (!st) fail(404, 'No tienes acceso a esa tienda.');
+  const o = await c.env.DB.prepare("SELECT * FROM orders WHERE id = ? AND store_id = ? AND modo = 'agencia'").bind(Number(form.get('order_id')) || 0, st.id).first();
+  if (!o) fail(404, 'No encontré ese pedido.');
+  if (!['por_pagar', 'validado'].includes(o.status) || o.guia) fail(409, `El pedido #${o.number} ya tiene guía o ya salió.`);
+  const m = String(form.get('tracking') || '').match(/(\d{6,10})-(\d{2})/);
+  if (!m) fail(400, 'Falta el número de seguimiento de Olva.');
+  const ord = `${m[1]}-${m[2]}`;
+  const dup = await c.env.DB.prepare("SELECT number FROM orders WHERE guia = ? AND modo = 'agencia' LIMIT 1").bind(ord).first();
+  if (dup) fail(409, `Ese número de Olva ya está en el pedido #${dup.number}.`);
+  const res = await linkGuide(c.env, st, o, { ord, code: '', fecha: String(form.get('fecha') || '') || null, isOlva: true, nombre: '', d: '', via: '' }, u.id);
+  // Solo SU parte de la boleta (las demás clientas no se ven): se guarda como recorte para mandárselo
+  const f = form.get('foto');
+  if (f && typeof f !== 'string' && f.size && /^image\/(jpeg|png)$/.test(f.type) && f.size < 3 * 1048576) {
+    const key = `guias/o${o.id}/olva-recorte-${now()}.${f.type === 'image/png' ? 'png' : 'jpg'}`;
+    await c.env.MEDIA.put(key, await f.arrayBuffer(), { httpMetadata: { contentType: f.type } });
+    await c.env.DB.prepare('UPDATE orders SET guia_foto = ?, guia_foto_at = NULL WHERE id = ?').bind(key, o.id).run();
+  }
+  c.executionCtx.waitUntil(getOrder(c.env, o.id).then((x) => trackOrder(c.env, st, x, u.id)).catch(() => {}));
   await bump(c.env, st.id);
   const aviso = !!(await loadAutos(c.env, st.id)).find((a) => a.key === 'enviado')?.on;
   return c.json({ ...res, tienda: st.name, store_id: st.id, aviso });
