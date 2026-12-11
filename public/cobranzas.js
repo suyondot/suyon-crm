@@ -7,7 +7,7 @@ let H;
 export function initCobranzas(ctx) {
   H = ctx;
 }
-const CB = { data: null, f: 'todo', tienda: 0, q: '', up: null, subiendo: false, sig: '', cg: null, modo: 'bandeja', ct: null, ctf: 'todo', ctday: '', ctr: 'desde', ctd: '2026-12-06', cth: '', pick: false };
+const CB = { data: null, f: 'todo', tienda: 0, q: '', up: null, subiendo: false, sig: '', cg: null, modo: 'bandeja', ct: null, ctf: 'todo', ctday: '', ctr: 'desde', ctd: '2026-12-06', cth: '', pick: false, pd: null, pde: 'pendiente', pdN: 0 };
 export function resetCobranzas() {}
 // Firma de la lista: si no cambió nada, no se redibuja (así no salta la pantalla)
 const firma = (d) => d.lista.map((x) => `${x.id}.${x.status}.${x.unread}.${x.last_msg_at}.${x.pide_clave ? 1 : 0}${x.clave_dada ? 1 : 0}.${x.guia_codigo || ''}`).join('|');
@@ -68,6 +68,8 @@ export async function renderCobranzas(content) {
   }
   if (H.S.view === 'cobranzas') draw(content);
   if (CB.modo === 'control') cargarControl(content);
+  if (CB.modo === 'pend') cargarPend(content);
+  else contarPend(content);
   vigilar();
 }
 
@@ -79,6 +81,10 @@ function vigilar() {
   const tick = async () => {
     if (H.S.view !== 'cobranzas' || document.hidden || CB.subiendo || CB.cg) return;
     if (CB.modo === 'control') return cargarControl(document.querySelector('.content'), true);
+    if (CB.modo === 'pend') {
+      if (document.activeElement?.closest?.('.pdcard')) return;
+      return cargarPend(document.querySelector('.content'), true);
+    }
     const q = document.querySelector('#cobq');
     if (q && document.activeElement === q) return;
     try {
@@ -157,6 +163,8 @@ async function subirGuias(content, files) {
   if (H.S.view === 'cobranzas') draw(content);
   const ok = CB.up.res.filter((x) => x.ok).length;
   H.toast(`📸 ${ok} de ${files.length} guías registradas`);
+  CB.pd = null;
+  contarPend(content);
 }
 function panelSubida() {
   const u = CB.up;
@@ -168,6 +176,7 @@ function panelSubida() {
   return `<div class="cobup">
     <div class="cobuph"><b>📸 ${ok.length} de ${u.total} guías registradas</b><button class="iconbtn sm" data-cobupx>Cerrar</button></div>
     ${ok.length ? `<p>${ok.length - ok.filter((x) => !x.aviso).length ? '📲 A cada clienta le llega sola «Tu pedido fue enviado» desde el WhatsApp de su tienda (una cada 2 minutos por número, de 8 a. m. a 10 p. m., para que WhatsApp no lo tome como spam). Ya están en 🚚 En camino.' : 'Ya están en 🚚 En camino.'}${sin.length ? ` <b>⚠️ En ${e(sin.join(', '))} el aviso «Guía enviada» está apagado:</b> a esas clientas no les llegó mensaje (se prende en Configuración → Pedidos).` : ''}</p>` : ''}
+    ${mal.some((x) => x.pend_id) ? `<p>⚠️ Las que no se cruzaron quedan guardadas en <button class="linkbtn" data-cobmodo="pend">⚠️ Por resolver</button> para resolverlas después (no se pierden si cierras).</p>` : ''}
     ${mal.length ? `<p><b>Revisa estas ${mal.length}:</b> si abajo sale «¿Es esta?», toca la clienta correcta y queda registrada (la guía está a nombre de otra persona). Si no sale ninguna, escribe el DNI o carnet de extranjería que dice la guía (o su celular) y toca 🔎 Buscar.</p><ul>${mal.map((x) => `<li>${e(x.text)}${candHtml(x)}</li>`).join('')}</ul>` : ''}
     ${ok.length ? `<details><summary>Ver las que se registraron</summary><ul>${ok.map((x) => `<li>${e(x.text)}</li>`).join('')}</ul></details>` : ''}
   </div>`;
@@ -400,7 +409,7 @@ async function buscarMano(content, i, btn) {
   if (dni && !/^\d{8,12}$/.test(dni)) return H.toast('El DNI tiene 8 números y el carnet de extranjería 9 (o 12).');
   btn.disabled = true;
   try {
-    const r = await H.api('POST', `/stores/${CB.up.storeId || H.S.storeId}/envios/cruzar`, { ...x.guia, dni, celular: cel || x.guia.celular, foto_key: x.foto_key });
+    const r = await H.api('POST', `/stores/${CB.up.storeId || H.S.storeId}/envios/cruzar`, { ...x.guia, dni, celular: cel || x.guia.celular, foto_key: x.foto_key, pend_id: x.pend_id });
     CB.up.res[i] = r.ok ? { ...r, ok: true } : { ...x, ...r, guia: { ...x.guia, dni, celular: cel || x.guia.celular }, foto_key: x.foto_key };
     H.toast(r.ok ? `✅ ${r.text}` : r.text, 5000);
     if (r.ok) {
@@ -418,7 +427,7 @@ async function asignar(content, i, j) {
   if (!k) return;
   if (!confirm(`¿La guía${x.guia?.nombre ? ` de ${x.guia.nombre}` : ''} es de ${k.nombre} (pedido #${k.number})?\n\nSe registra, pasa a 🚚 En camino y le sale el aviso «Tu pedido fue enviado».`)) return;
   try {
-    const r = await H.api('POST', `/stores/${k.store_id}/envios/asignar`, { order_id: k.order_id, store_id: k.store_id, guia: x.guia, foto_key: x.foto_key });
+    const r = await H.api('POST', `/stores/${k.store_id}/envios/asignar`, { order_id: k.order_id, store_id: k.store_id, guia: x.guia, foto_key: x.foto_key, pend_id: x.pend_id });
     CB.up.res[i] = { ...r, ok: true };
     H.toast(`✅ Guía registrada en el pedido #${k.number}`);
     CB.data = await H.api('GET', '/cobranzas').catch(() => CB.data);
@@ -452,7 +461,164 @@ function filtrar(l, f = CB.f) {
   });
 }
 
-const modoBar = () => `<div class="seg cobmodo" role="tablist"><button data-cobmodo="bandeja" aria-pressed="${CB.modo === 'bandeja'}">📥 Bandeja</button><button data-cobmodo="control" aria-pressed="${CB.modo === 'control'}">📋 Control de guías</button></div>`;
+const modoBar = () => `<div class="seg cobmodo" role="tablist"><button data-cobmodo="bandeja" aria-pressed="${CB.modo === 'bandeja'}">📥 Bandeja</button><button data-cobmodo="control" aria-pressed="${CB.modo === 'control'}">📋 Control de guías</button><button data-cobmodo="pend" aria-pressed="${CB.modo === 'pend'}">⚠️ Por resolver${CB.pdN ? ` <span class="n pdn">${CB.pdN}</span>` : ''}</button></div>`;
+
+/* ---------- ⚠️ Guías por resolver: las que no se cruzaron solas, guardadas hasta resolverlas (con su historial) ---------- */
+async function contarPend(content) {
+  try {
+    const d = await H.api('GET', '/guias-pend');
+    const n = d.cuenta.pendiente || 0;
+    if (n !== CB.pdN) {
+      CB.pdN = n;
+      if (content && H.S.view === 'cobranzas' && CB.modo !== 'pend') draw(content);
+    }
+  } catch {}
+}
+async function cargarPend(content, quieto) {
+  if (!CB.pd && !quieto) {
+    content.innerHTML = `<div class="cobwrap">${modoBar()}<div class="empty"><span class="spin"></span></div></div>`;
+  }
+  try {
+    const d = await H.api('GET', `/guias-pend?estado=${CB.pde}`);
+    const sig = JSON.stringify([d.cuenta, d.lista.map((x) => [x.id, x.updated_at])]);
+    CB.pdN = d.cuenta.pendiente || 0;
+    if (quieto && sig === CB.pd?.sig) return;
+    CB.pd = { ...d, sig, msg: CB.pd?.msg || {} };
+  } catch (er) {
+    if (!quieto) content.innerHTML = `<div class="cobwrap">${modoBar()}<div class="empty"><b>No se pudo cargar</b><span>${e(er.message)}</span></div></div>`;
+    return;
+  }
+  if (H.S.view === 'cobranzas' && CB.modo === 'pend') drawPend(content);
+}
+const diaHora = (t) => (t ? new Date(t).toLocaleString('es-PE', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'America/Lima' }) : '');
+function pendCard(x) {
+  const g = x.guia || {};
+  const dia = (t) => new Date(t).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'America/Lima' });
+  const dice = [g.nombre && `a nombre de ${g.nombre}`, g.dni && `DNI ${g.dni}`, g.celular && `cel. ${g.celular}`, g.destino && `destino ${g.destino}`, g.orden && `orden ${g.orden}`, g.codigo && `código ${g.codigo}`, g.fecha && Date.parse(g.fecha) && `enviada el ${dia(Date.parse(g.fecha))}`].filter(Boolean).join(' · ');
+  const foto = x.foto_key ? `<a class="pdfoto" href="/api/guias-pend/${x.id}/foto" target="_blank" rel="noopener"><img src="/api/guias-pend/${x.id}/foto" alt="Foto de la guía" loading="lazy"></a>` : '<div class="pdfoto vacia">Sin foto</div>';
+  const quien = `Subida ${diaHora(x.created_at)}${x.subio ? ` por ${e(x.subio)}` : ''}${x.tienda ? ` · desde ${e(x.tienda)}` : ''}`;
+  const msg = CB.pd.msg[x.id] ? `<div class="pdmsg">${e(CB.pd.msg[x.id])}</div>` : '';
+  if (x.estado === 'resuelta') {
+    return `<div class="pdcard ok">${foto}<div class="pdtxt"><b>✅ Resuelta</b> · ${diaHora(x.resuelto_at)}${x.resolvio ? ` por ${e(x.resolvio)}` : ''}
+      <div>Pedido <b>#${x.order_number || '?'}</b> ${e(x.order_nombre || '')}${x.order_tienda ? ` · ${e(x.order_tienda)}` : ''}${x.como ? ` · <span class="note">${e(x.como)}</span>` : ''}</div>
+      ${dice ? `<small>La guía dice: ${e(dice)}</small>` : ''}<small>${quien}</small>
+      ${x.order_chat ? `<div><button class="iconbtn sm" data-pdchat="${x.order_chat}" data-pdst="${x.order_store_id}">💬 Abrir chat</button></div>` : ''}</div></div>`;
+  }
+  if (x.estado === 'descartada') {
+    return `<div class="pdcard no">${foto}<div class="pdtxt"><b>🗑️ Descartada</b> · ${diaHora(x.resuelto_at)}${x.resolvio ? ` por ${e(x.resolvio)}` : ''}${x.nota ? `<div>Motivo: ${e(x.nota)}</div>` : ''}
+      ${dice ? `<small>La guía dice: ${e(dice)}</small>` : ''}<small>${quien}</small>
+      <div><button class="iconbtn sm" data-pdreabrir="${x.id}">↩️ Volver a pendientes</button></div></div></div>`;
+  }
+  const cands = (x.candidatos || []).map((k, j) => `<button class="iconbtn sm" data-pdasig="${x.id}:${j}">✅ Es ${e(k.nombre || 'ella')} · ${e(k.sede || '')} · #${k.number}${k.at ? ` · agendado ${e(dia(k.at))}` : ''}${k.prod ? ` · ${e(k.prod)}` : ''}${k.tienda ? ` · ${e(k.tienda)}` : ''}</button>`).join('');
+  return `<div class="pdcard" data-pdid="${x.id}">${foto}<div class="pdtxt">
+    <b>⚠️ ${e(g.nombre ? titulo(g.nombre) : 'Guía sin leer')}</b>${dice ? `<small>La guía dice: ${e(dice)}</small>` : ''}
+    <small class="needtxt">${e(x.motivo || '')}</small><small>${quien}</small>${msg}
+    ${cands ? `<div class="cobcand"><small>¿Es alguna de estas?</small>${cands}</div>` : ''}
+    <div class="cobmano"><input inputmode="numeric" maxlength="14" placeholder="DNI o carnet de la guía" data-pddni value="${e(g.dni || '')}"><input inputmode="numeric" maxlength="12" placeholder="Celular (opcional)" data-pdcel value="${e(g.celular || '')}"><button class="iconbtn sm" data-pdbus="${x.id}">🔎 Buscar</button></div>
+    <div class="pdacc">${x.foto_key ? `<button class="iconbtn sm" data-pdleer="${x.id}">🔄 Leer otra vez</button>` : ''}<button class="iconbtn sm" data-pddesc="${x.id}">🗑️ Descartar</button></div>
+  </div></div>`;
+}
+const titulo = (s) => String(s).toLowerCase().replace(/(^|\s)\S/g, (m) => m.toUpperCase());
+function drawPend(content) {
+  const d = CB.pd;
+  const c = d.cuenta || {};
+  const chips = [['pendiente', '⚠️ Pendientes'], ['resuelta', '✅ Resueltas'], ['descartada', '🗑️ Descartadas']];
+  content.innerHTML = `<div class="cobwrap">${modoBar()}
+    <p class="rsub" style="margin:8px 0 10px">Las guías que subiste y no se cruzaron solas con su pedido quedan guardadas aquí hasta resolverlas: elige a la clienta, escribe el DNI o celular que sale en la guía, léela otra vez o descártala. Queda el historial de quién la resolvió y cómo (últimos 30 días).</p>
+    <div class="chips" style="margin:0 0 10px">${chips.map(([k, l]) => `<button class="chip" data-pde="${k}" aria-pressed="${CB.pde === k}">${l} <span class="n">${c[k] || ''}</span></button>`).join('')}</div>
+    <div class="pdlist">${d.lista.length ? d.lista.map(pendCard).join('') : `<div class="empty"><b>${CB.pde === 'pendiente' ? '🎉 No hay guías por resolver' : 'Nada aquí todavía'}</b><span>${CB.pde === 'pendiente' ? 'Cuando subas fotos de guías y alguna no se cruce sola, aparece aquí.' : ''}</span></div>`}</div></div>`;
+  content.onclick = pendClick(content);
+}
+const pendDeId = (id) => CB.pd.lista.find((x) => x.id === Number(id));
+async function trasResolver(content, id, r) {
+  CB.pd.msg[id] = '';
+  H.toast(`✅ ${r.text || 'Guía registrada'}${r.aviso === false ? ' · ⚠️ el aviso «Guía enviada» está apagado en esa tienda' : ''}`, 6000);
+  CB.data = await H.api('GET', '/cobranzas').catch(() => CB.data);
+  CB.sig = CB.data ? firma(CB.data) : CB.sig;
+  await cargarPend(content, true);
+  drawPend(content);
+}
+function pendClick(content) {
+  return async (ev) => {
+    const mo = ev.target.closest('[data-cobmodo]');
+    if (mo) return cambiarModo(content, mo.dataset.cobmodo);
+    const ch = ev.target.closest('[data-pde]');
+    if (ch) {
+      CB.pde = ch.dataset.pde;
+      CB.pd = null;
+      return cargarPend(content);
+    }
+    const op = ev.target.closest('[data-pdchat]');
+    if (op) return H.openIn(Number(op.dataset.pdst), Number(op.dataset.pdchat), 'provincia');
+    const ra = ev.target.closest('[data-pdreabrir]');
+    if (ra) {
+      await H.api('POST', `/guias-pend/${ra.dataset.pdreabrir}/reabrir`).catch((er) => H.toast(er.message));
+      return cargarPend(content, true);
+    }
+    const de = ev.target.closest('[data-pddesc]');
+    if (de) {
+      const nota = prompt('¿Por qué la descartas? (ej.: ya la registré a mano, está repetida, no es de nuestras tiendas)');
+      if (nota === null) return;
+      await H.api('POST', `/guias-pend/${de.dataset.pddesc}/descartar`, { nota }).catch((er) => H.toast(er.message));
+      H.toast('🗑️ Guía descartada (queda en el historial)');
+      return cargarPend(content, true);
+    }
+    const as = ev.target.closest('[data-pdasig]');
+    if (as) {
+      const [id, j] = as.dataset.pdasig.split(':').map(Number);
+      const x = pendDeId(id);
+      const k = x?.candidatos?.[j];
+      if (!k) return;
+      if (!confirm(`¿La guía${x.guia?.nombre ? ` de ${x.guia.nombre}` : ''} es de ${k.nombre} (pedido #${k.number})?
+
+Se registra, pasa a 🚚 En camino y le sale el aviso «Tu pedido fue enviado».`)) return;
+      as.disabled = true;
+      try {
+        const r = await H.api('POST', `/stores/${k.store_id}/envios/asignar`, { order_id: k.order_id, store_id: k.store_id, guia: x.guia, foto_key: x.foto_key, pend_id: x.id });
+        return trasResolver(content, id, r);
+      } catch (er) {
+        as.disabled = false;
+        return H.toast(er.message);
+      }
+    }
+    const bu = ev.target.closest('[data-pdbus]');
+    if (bu) {
+      const x = pendDeId(bu.dataset.pdbus);
+      const box = bu.closest('.cobmano');
+      const dni = box.querySelector('[data-pddni]').value.replace(/\D/g, '');
+      const cel = box.querySelector('[data-pdcel]').value.replace(/\D/g, '');
+      if (!dni && !cel) return H.toast('Escribe el DNI o carnet que sale en la guía (o el celular).');
+      if (dni && !/^\d{8,12}$/.test(dni)) return H.toast('El DNI tiene 8 números y el carnet de extranjería 9 (o 12).');
+      bu.disabled = true;
+      try {
+        const r = await H.api('POST', `/stores/${x.store_id}/envios/cruzar`, { ...x.guia, dni, celular: cel || x.guia.celular, foto_key: x.foto_key, pend_id: x.id });
+        if (r.ok) return trasResolver(content, x.id, r);
+        CB.pd.msg[x.id] = r.text;
+        await cargarPend(content, true);
+        drawPend(content);
+      } catch (er) {
+        bu.disabled = false;
+        H.toast(er.message);
+      }
+      return;
+    }
+    const le = ev.target.closest('[data-pdleer]');
+    if (le) {
+      le.disabled = true;
+      le.innerHTML = '<span class="spin"></span> Leyendo…';
+      try {
+        const r = await H.api('POST', `/guias-pend/${le.dataset.pdleer}/leer`);
+        if (r.ok) return trasResolver(content, Number(le.dataset.pdleer), r);
+        CB.pd.msg[le.dataset.pdleer] = r.text;
+        await cargarPend(content, true);
+        drawPend(content);
+      } catch (er) {
+        H.toast(er.message);
+        drawPend(content);
+      }
+    }
+  };
+}
 
 /* ---------- 📋 Control de guías: cada pedido agendado de MIS tiendas, por fecha, con su estado y su paso ---------- */
 const ymd = (t) => new Date(t - 5 * 3600e3).toISOString().slice(0, 10);
@@ -644,11 +810,13 @@ function cambiarModo(content, modo) {
   CB.modo = modo;
   CB.q = '';
   if (modo === 'control') return cargarControl(content);
+  if (modo === 'pend') return cargarPend(content);
   draw(content);
 }
 
 function draw(content) {
   if (CB.modo === 'control') return drawControl(content);
+  if (CB.modo === 'pend') return CB.pd ? drawPend(content) : cargarPend(content);
   const d = CB.data;
   const tname = Object.fromEntries(d.tiendas.map((t) => [t.id, t]));
   const L = porClienta(d.lista);

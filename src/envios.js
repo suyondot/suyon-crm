@@ -1,4 +1,5 @@
 // Envíos a provincia (Shalom / Olva): registro desde formularios, cruce con la guía, «ya recogió», ajustes e importación
+import { resolverPend } from './guias-pend.js';
 import { now, fail, clip, localDay, titulo } from './util.js';
 import { addSpend } from './saldo.js';
 import { iaAllowed, anthropicKeyFor } from './billetera.js';
@@ -379,6 +380,7 @@ export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, co
   return linkGuide(env, store, target, { ord, code, qr, fecha, isOlva, nombre, d, via }, userId);
 }
 
+const COMO_PEND = { dni1: 'DNI con un número distinto', chat: 'el DNI que ella mandó en su chat', nombre: 'el nombre', celular: 'el celular', mano: 'eligieron a la clienta a mano' };
 const VIA_TXT = { chat: 'el DNI que ella mandó en su chat', nombre: 'el nombre', celular: 'el celular', mano: 'lo que eligió el equipo (misma agencia)' };
 
 // Pone la guía en el pedido y lo pasa a Por cobrar
@@ -400,6 +402,8 @@ export async function linkGuide(env, store, target, { ord, code, qr, fecha, isOl
     await addEvent(env, target.id, 'edicion', `${otra}: la crucé por ${VIA_TXT[via] || via}`, userId);
   }
   const cur = await setOrderStatus(env, store, await getOrder(env, target.id), 'enviado', userId, 'se registró la guía');
+  // Si esa guía estaba en «Guías por resolver», queda resuelta
+  if (ord) await resolverPend(env, { orden: ord, orderId: cur.id, orderStoreId: store.id, userId, como: COMO_PEND[via] || 'se cruzó por el DNI' }).catch(() => {});
   return { ok: true, id: cur.id, track: !!(cur.guia && (cur.guia_codigo || isOlva)), text: `Guía ${code || ord} cruzada con ${cur.nombre} → Por cobrar (pedido #${cur.number})${otra && via !== 'mano' ? ` · ⚠️ ${otra}: revisa que sea ella` : otra ? ` · ${otra}` : ''}`, via };
 }
 

@@ -13,6 +13,7 @@ import { guardarFotoGuia } from './guias.js';
 import { porCrear, crearGuias, cfgEfectivo, claveDelDia } from './crearguias.js';
 import { shpInstanceFor, shpKeyFor } from './shalompro.js';
 import { leerBoleta, cruzarOlva } from './olva-boleta.js';
+import { guardarPend, resolverPend, marcarPend, listaPend } from './guias-pend.js';
 import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, linkGuide, candidatosGuia, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
 
 const r = new Hono();
@@ -162,9 +163,14 @@ r.post('/stores/:id/envios/cruzar', async (c) => {
     c.executionCtx.waitUntil(getOrder(c.env, res.id).then((o) => trackOrder(c.env, res.store, o, u.id)).catch((e) => console.error('rastreo', e)));
   }
   if (res.ok) {
-    await fotoTmpAlPedido(c.env, b.foto_key, res.id);
+    const fk = await fotoTmpAlPedido(c.env, b.foto_key, res.id);
+    if (b.pend_id) await resolverPend(c.env, { id: b.pend_id, orderId: res.id, orderStoreId: res.store.id, userId: u.id, como: 'escribieron el DNI o celular a mano', fotoKey: fk });
     if (res.otra) await bump(c.env, res.store.id);
     return c.json({ ...sinStore(res), tienda: res.store.name, store_id: res.store.id, aviso: !!(await loadAutos(c.env, res.store.id)).find((a) => a.key === 'enviado')?.on });
+  }
+  if (b.pend_id && (res.nf || res.candidatos)) {
+    await c.env.DB.prepare('UPDATE guias_pend SET guia = ?, candidatos = ?, motivo = ?, updated_at = ? WHERE id = ? AND estado = ?')
+      .bind(JSON.stringify({ ...b, foto_key: undefined, pend_id: undefined }), JSON.stringify(res.candidatos || []), String(res.text || '').slice(0, 400), now(), Number(b.pend_id), 'pendiente').run();
   }
   return c.json(sinStore(res));
 });
@@ -172,13 +178,14 @@ r.post('/stores/:id/envios/cruzar', async (c) => {
 // La foto de una guía que no cruzó sola (guardada aparte) pasa al pedido cuando se cruza a mano, para mandársela gratis
 async function fotoTmpAlPedido(env, fotoKey, orderId) {
   const fk = String(fotoKey || '');
-  if (!fk.startsWith('guias/tmp/') || !orderId) return;
+  if (!fk.startsWith('guias/tmp/') || !orderId || fk.endsWith('.webp')) return null;
   const obj = await env.MEDIA.get(fk);
-  if (!obj) return;
+  if (!obj) return null;
   const k = `guias/o${orderId}/${now()}.${fk.endsWith('.png') ? 'png' : 'jpg'}`;
   await env.MEDIA.put(k, await obj.arrayBuffer(), { httpMetadata: obj.httpMetadata });
   await env.MEDIA.delete(fk).catch(() => {});
   await env.DB.prepare('UPDATE orders SET guia_foto = ?, guia_foto_at = NULL WHERE id = ?').bind(k, orderId).run();
+  return k;
 }
 
 // «Es esta»: el equipo elige el pedido de una guía que no cruzó sola (otro nombre y otro DNI)
@@ -200,11 +207,80 @@ r.post('/stores/:id/envios/asignar', async (c) => {
   const code = String(g.codigo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
   const isOlva = g.courier === 'olva' || /^\d{8}-\d{2}$/.test(ord);
   const res = await linkGuide(c.env, st, o, { ord, code, qr: g.qr, fecha: g.fecha, isOlva, nombre: g.nombre, d: String(g.dni || '').replace(/\D/g, '').slice(0, 12), via: 'mano' }, u.id);
-  await fotoTmpAlPedido(c.env, b.foto_key, o.id);
+  const fk = await fotoTmpAlPedido(c.env, b.foto_key, o.id);
+  if (b.pend_id) await resolverPend(c.env, { id: b.pend_id, orderId: o.id, orderStoreId: st.id, userId: u.id, como: 'eligieron a la clienta a mano', fotoKey: fk });
   if (res.track) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((x) => trackOrder(c.env, st, x, u.id)).catch(() => {}));
   await bump(c.env, st.id);
   const aviso = !!(await loadAutos(c.env, st.id)).find((a) => a.key === 'enviado')?.on;
   return c.json({ ...res, tienda: st.name, store_id: st.id, aviso });
+});
+
+// ⚠️ Guías por resolver: las que no se cruzaron solas, de todas las empresas que ve (y su grupo de guías)
+async function empresasPend(c) {
+  const { stores } = await loadAccess(c);
+  const ids = new Set();
+  for (const s of stores) {
+    if (s.company_blocked) continue;
+    ids.add(s.company_id);
+    for (const g of await grupoDe(c.env, s.company_id)) ids.add(g);
+  }
+  return [...ids];
+}
+async function pendDe(c, id) {
+  const p = await c.env.DB.prepare('SELECT * FROM guias_pend WHERE id = ?').bind(Number(id) || 0).first();
+  if (!p || !(await empresasPend(c)).includes(p.company_id)) fail(404, 'No encontré esa guía.');
+  return p;
+}
+r.get('/guias-pend', async (c) => {
+  await requireUser(c);
+  const estado = ['pendiente', 'resuelta', 'descartada'].includes(c.req.query('estado')) ? c.req.query('estado') : 'pendiente';
+  return c.json(await listaPend(c.env, await empresasPend(c), estado));
+});
+r.get('/guias-pend/:id/foto', async (c) => {
+  const p = await pendDe(c, c.req.param('id'));
+  let key = p.foto_key;
+  if (!key) fail(404, 'Esta guía no tiene foto.');
+  const obj = await c.env.MEDIA.get(key);
+  if (!obj) fail(404, 'La foto ya no está.');
+  return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType || 'image/jpeg', 'cache-control': 'private, max-age=86400' } });
+});
+r.post('/guias-pend/:id/descartar', async (c) => {
+  const p = await pendDe(c, c.req.param('id'));
+  const u = await requireUser(c);
+  const b = await body(c);
+  await marcarPend(c.env, p.id, 'descartada', u.id, b.nota);
+  return c.json({ ok: true });
+});
+r.post('/guias-pend/:id/reabrir', async (c) => {
+  const p = await pendDe(c, c.req.param('id'));
+  await marcarPend(c.env, p.id, 'pendiente');
+  return c.json({ ok: true });
+});
+// Leer la foto otra vez con la IA y volver a buscar a la clienta
+r.post('/guias-pend/:id/leer', async (c) => {
+  const p = await pendDe(c, c.req.param('id'));
+  if (p.estado !== 'pendiente') fail(409, 'Esta guía ya no está pendiente.');
+  const u = await requireUser(c);
+  const st = await c.env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(p.store_id).first();
+  const obj = p.foto_key && (await c.env.MEDIA.get(p.foto_key));
+  if (!st || !obj) fail(404, 'La foto ya no está.');
+  const type = obj.httpMetadata?.contentType || 'image/jpeg';
+  const file = new File([await obj.arrayBuffer()], 'guia.' + type.split('/')[1], { type });
+  const [g] = await readGuides(c.env, st, [file]);
+  if (!g || (g.tipo === 'otro' && !g.orden && !g.dni)) return c.json({ ok: false, text: 'La IA tampoco pudo leerla esta vez. Escribe el DNI o el celular que sale en la guía.' });
+  const guia = { codigo: g.codigo, dni: g.dni, orden: g.orden, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino, celular: g.celular };
+  const res = await crossAny(c, st, guia, u.id);
+  if (res.ok) {
+    const fk = await fotoTmpAlPedido(c.env, p.foto_key, res.id);
+    await resolverPend(c.env, { id: p.id, orderId: res.id, orderStoreId: res.store.id, userId: u.id, como: 'se leyó otra vez y se cruzó sola', fotoKey: fk });
+    if (res.track) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((o) => trackOrder(c.env, res.store, o, u.id)).catch(() => {}));
+    await bump(c.env, res.store.id);
+    return c.json({ ...sinStore(res), tienda: res.store.name, aviso: !!(await loadAutos(c.env, res.store.id)).find((a) => a.key === 'enviado')?.on });
+  }
+  const orden = String(guia.orden || '').replace(/[^\d-]/g, '').slice(0, 20) || null;
+  await c.env.DB.prepare("UPDATE guias_pend SET guia = ?, orden = COALESCE(?, orden), candidatos = ?, motivo = ?, updated_at = ? WHERE id = ? AND estado = 'pendiente'")
+    .bind(JSON.stringify(guia), orden, JSON.stringify(res.candidatos || []), String(res.text || '').slice(0, 400), now(), p.id).run();
+  return c.json({ ...sinStore(res), guia });
 });
 
 // Boleta de Olva: la IA lee cada envío (número, destino, nombre recortado, dónde está en la foto) y lo cruza con su pedido
@@ -322,7 +398,17 @@ r.post('/stores/:id/envios/fotos', async (c) => {
   };
   for (const [i, g] of leidas.entries()) {
     if (g.tipo === 'otro' && !g.orden && !g.dni) {
-      out.push({ ok: false, text: `${g.archivo}: no parece una guía de Shalom u Olva.` });
+      const x = { ok: false, text: `${g.archivo}: no parece una guía de Shalom u Olva.` };
+      // Se guarda igual en «Guías por resolver» (a veces la IA no la lee bien: se puede leer otra vez o escribir el DNI)
+      if (/^image\/(jpeg|png|webp)$/.test(files[i].type)) {
+        const k = `guias/tmp/${now()}-${i}.${files[i].type.split('/')[1].replace('jpeg', 'jpg')}`;
+        if (await c.env.MEDIA.put(k, await files[i].arrayBuffer(), { httpMetadata: { contentType: files[i].type } }).then(() => true).catch(() => false)) {
+          x.pend_id = await guardarPend(c.env, { st, userId: u.id, fotoKey: k, guia: { nombre: '', archivo: g.archivo }, motivo: 'La IA no pudo leer la foto (no parece una guía).', candidatos: [] }).catch(() => null);
+          x.foto_key = k;
+          x.guia = {};
+        }
+      }
+      out.push(x);
       continue;
     }
     const res = await crossAny(c, st, { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino, celular: g.celular }, u.id);
@@ -332,7 +418,11 @@ r.post('/stores/:id/envios/fotos', async (c) => {
       await c.env.MEDIA.put(k, await files[i].arrayBuffer(), { httpMetadata: { contentType: files[i].type } }).catch(() => {});
       res.foto_key = k;
     }
-    if (!res.ok && (res.candidatos?.length || res.nf)) res.guia = { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino, celular: g.celular };
+    if (!res.ok && (res.candidatos?.length || res.nf)) {
+      res.guia = { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino, celular: g.celular };
+      // Queda guardada en «Guías por resolver» hasta que alguien la resuelva
+      res.pend_id = await guardarPend(c.env, { st, userId: u.id, fotoKey: res.foto_key, guia: res.guia, motivo: res.text, candidatos: res.candidatos }).catch((e) => (console.error('pend', e), null));
+    }
     if (res.ok && res.track) c.executionCtx.waitUntil(getOrder(c.env, res.id).then((o) => trackOrder(c.env, res.store, o, u.id)).catch(() => {}));
     if (res.otra) await bump(c.env, res.store.id);
     out.push({ ...sinStore(res), leido: g, ...(res.ok ? { tienda: res.store.name, store_id: res.store.id, aviso: await avisoOn(res.store) } : {}) });

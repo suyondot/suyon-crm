@@ -21,6 +21,7 @@ const iaCalls = [];
 const iaKeys = []; // clave con la que llegó cada respuesta de la IA (alumnos: la suya)
 let seq = 0;
 const IMG2 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const IMG3 = Buffer.concat([IMG2, Buffer.from('PENDIENTE')]);
 const IMG = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==', 'base64');
 const meta = http.createServer(async (req, res) => {
   const chunks = [];
@@ -77,6 +78,7 @@ const meta = http.createServer(async (req, res) => {
         { tracking: '03346962 - 26', paquete: 'XS', precio: 12, destino: 'UCAYALI, PUCALLPA', nombre: 'NADIE NAD', entrega: 'TIENDA', y0: 0.45, y1: 0.55 },
       ] }) }], usage: { input_tokens: 1500, output_tokens: 120 } });
     }
+    if (/guías de envío peruanas/.test(txt) && img0 === IMG3.toString('base64')) return json(200, { content: [{ type: 'text', text: JSON.stringify([{ foto: 1, tipo: 'shalom', orden: '30000099', codigo: 'pend', dni: '71234599', nombre: 'PILAR SINPEDIDO', destino: 'Iquitos', fecha: '' }]) }], usage: { input_tokens: 1500, output_tokens: 80 } });
     if (/guías de envío peruanas/.test(txt) && img0 === IMG2.toString('base64')) return json(200, { content: [{ type: 'text', text: JSON.stringify([{ foto: 1, tipo: 'shalom', orden: '30000077', codigo: 'gfot', dni: '70000077', nombre: 'ROSA GUIA', destino: 'Cusco', fecha: '' }]) }], usage: { input_tokens: 1500, output_tokens: 80 } });
     if (/guías de envío peruanas/.test(txt)) return json(200, { content: [{ type: 'text', text: 'Aquí está: ' + JSON.stringify([{ foto: 1, tipo: 'shalom', orden: '30000002', codigo: 'qwer', dni: '70000002', nombre: 'LUZ PEREZ', destino: 'Piura', fecha: '2026-11-04T18:00:00' }]) }], usage: { input_tokens: 1500, output_tokens: 80 } });
     const all = body.messages.map((m) => (typeof m.content === 'string' ? m.content : m.content.map((x) => x.text || '').join(' '))).join('\n');
@@ -3065,6 +3067,37 @@ try {
     const luz = L.find((x) => x.nombre === 'Luz Perez');
     assert.equal(luz.guia_codigo, 'QWER');
     assert.equal(luz.enviado_at, Date.parse('2026-11-04T18:00:00-05:00'));
+    // Guía que no se cruza: queda en «Guías por resolver» con su foto; se descarta, se reabre y se resuelve con el DNI
+    const fdp = new FormData();
+    fdp.append('fotos', new Blob([IMG3], { type: 'image/png' }), 'guia-pend.png');
+    const fp = await call('POST', `/api/stores/${sid}/envios/fotos`, undefined, { form: fdp });
+    assert.equal(fp.resultados[0].ok, false, JSON.stringify(fp));
+    const pid = fp.resultados[0].pend_id;
+    assert.ok(pid, 'quedó guardada');
+    let gp = await call('GET', '/api/guias-pend');
+    assert.ok(gp.lista.some((x) => x.id === pid && x.guia.dni === '71234599' && x.motivo), JSON.stringify(gp));
+    assert.ok(gp.cuenta.pendiente >= 1);
+    assert.equal((await call('GET', `/api/guias-pend/${pid}/foto`, undefined, { raw: true })).status, 200);
+    // subirla otra vez no la duplica
+    const fdp2 = new FormData();
+    fdp2.append('fotos', new Blob([IMG3], { type: 'image/png' }), 'guia-pend.png');
+    await call('POST', `/api/stores/${sid}/envios/fotos`, undefined, { form: fdp2 });
+    assert.equal((await call('GET', '/api/guias-pend')).lista.filter((x) => x.orden === '30000099').length, 1, 'no se repite');
+    await call('POST', `/api/guias-pend/${pid}/descartar`, { nota: 'prueba' });
+    assert.ok((await call('GET', '/api/guias-pend?estado=descartada')).lista.some((x) => x.id === pid && x.nota === 'prueba'));
+    await call('POST', `/api/guias-pend/${pid}/reabrir`);
+    gp = await call('GET', '/api/guias-pend');
+    const pp = gp.lista.find((x) => x.id === pid);
+    assert.ok(pp, 'volvió a pendientes');
+    const fpil = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Iquitos Centro\nNombre: Pilar Sinpedido Ruiz\nDNI: 71234599\nCel: 915 555 599' });
+    const pilId = fpil.resultados[0].id;
+    const cp = await call('POST', `/api/stores/${sid}/envios/cruzar`, { ...pp.guia, foto_key: pp.foto_key, pend_id: pid });
+    assert.equal(cp.ok, true, JSON.stringify(cp));
+    const res = (await call('GET', '/api/guias-pend?estado=resuelta')).lista.find((x) => x.id === pid);
+    assert.ok(res, 'quedó resuelta');
+    assert.equal(res.order_id, pilId);
+    assert.ok(res.resuelto_at && res.como);
+    assert.match((await call('GET', `/api/pedidos/${pilId}`)).pedido.guia_foto || '', /^guias\/o/);
     // Seguimiento y no quiere recoger
     let ac = await call('POST', `/api/pedidos/${luz.id}/envio`, { accion: 'seg_add' });
     assert.equal(ac.envio.seg.length, 1);

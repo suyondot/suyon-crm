@@ -934,6 +934,34 @@ export const MIGRATIONS = [
     name: 'Rastreo de guías Olva (página pública de Olva)',
     sql: [`CREATE INDEX IF NOT EXISTS orders_track_olva ON orders (guia_at) WHERE guia IS NOT NULL AND courier = 'olva' AND modo = 'agencia' AND status IN ('validado', 'enviado', 'en_camino', 'en_agencia')`],
   },
+  {
+    id: 56,
+    name: 'Guías por resolver: las que no se cruzaron solas quedan guardadas hasta resolverlas',
+    sql: [
+      `CREATE TABLE IF NOT EXISTS guias_pend (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        company_id INTEGER NOT NULL,
+        store_id INTEGER NOT NULL,
+        user_id INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        foto_key TEXT,
+        orden TEXT,
+        guia TEXT,
+        motivo TEXT,
+        candidatos TEXT,
+        estado TEXT NOT NULL DEFAULT 'pendiente',
+        order_id INTEGER,
+        order_store_id INTEGER,
+        como TEXT,
+        nota TEXT,
+        resuelto_por INTEGER,
+        resuelto_at INTEGER
+      )`,
+      `CREATE INDEX IF NOT EXISTS guias_pend_estado ON guias_pend (company_id, estado, created_at)`,
+      `CREATE INDEX IF NOT EXISTS guias_pend_orden ON guias_pend (orden) WHERE estado = 'pendiente'`,
+    ],
+  },
 ];
 
 let ready = null;
