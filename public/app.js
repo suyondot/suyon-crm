@@ -982,7 +982,7 @@ function renderListHead() {
   const list = $('#list');
   if (!list) return;
   const all = [...S.chats.values()];
-  list.innerHTML = `${storeBanner()}${S.fromProv && S.filter === 'provincia' ? '<button class="provback" data-nav="cobranzas">← Volver a Provincia (todas tus tiendas)</button>' : ''}<div id="kpibar"></div><div id="wabar"></div><div id="callbar"></div><div class="list-head">
+  list.innerHTML = `${storeBanner()}${S.fromProv && S.filter === 'provincia' ? '<div class="provbacks"><button class="provback" data-nav="cobranzas">← Volver a Provincia</button><button class="provback mine" data-filter="todos">💬 Mis chats</button></div>' : ''}<div id="kpibar"></div><div id="wabar"></div><div id="callbar"></div><div class="list-head">
       <div class="searchrow">
         <div class="search"><span aria-hidden="true">⌕</span><input id="q" type="search" placeholder="Buscar nombre o número" value="${esc(S.q)}" aria-label="Buscar chats" autocomplete="off"></div>
         <button class="filterbtn ${S.tagf.length ? 'on' : ''}" data-act="tagmenu" aria-expanded="${S.tagMenu}">${ICON.filter}Etiqueta${S.tagf.length ? ` · ${S.tagf.length}` : ''}</button>
@@ -2919,13 +2919,19 @@ document.addEventListener('click', async (e) => {
   }
   if ((d.nav || d.cfg || d.store) && botDirty() && !confirm('Tienes cambios del bot sin guardar. ¿Salir igual?')) return;
   if (d.nav) {
+    // Volver a Chats desde el menú después de abrir una clienta desde Provincia: la lista vuelve a la normal (sin el filtro 🟢 Provincia)
+    if (d.nav === 'chats' && S.fromProv) {
+      S.fromProv = false;
+      S.filter = 'todos';
+      S.provf = 'todo';
+    }
     S.view = d.nav;
     if (d.tab) S.cfgTab = d.tab;
     else if (d.nav === 'config' && S.cfgTab === 'cuenta' && owner()) S.cfgTab = null;
     S.storeMenu = false;
     if (d.nav === 'config') S.health = null;
     render();
-    if (d.nav === 'chats' && canChats() && !S.chats.size && !planBlocked()) loadChats();
+    if (d.nav === 'chats' && canChats() && !planBlocked() && (!S.chats.size || S.filter === 'todos')) loadChats();
     if (d.nav === 'config' && !S.labels.length && owner() && !planBlocked()) loadLabels();
     return;
   }
@@ -2944,12 +2950,13 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (d.filter) {
+    const deProv = S.fromProv;
     S.filter = d.filter;
     S.fromProv = false;
     if (d.filter === 'provincia' && !S.provf) S.provf = 'todo';
     renderListHead();
     renderItems();
-    if (S.filter !== 'todos') loadChats();
+    if (S.filter !== 'todos' || deProv) loadChats();
     return;
   }
   if (d.tagf) {

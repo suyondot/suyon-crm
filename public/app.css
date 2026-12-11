@@ -1686,6 +1686,7 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .cobcode{font-size:11px;font-family:ui-monospace,monospace;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:0 6px}
 .keychip[aria-pressed="false"]{border-color:#E0A800}
 .provchips{margin-top:6px}
+.provbacks{display:flex;gap:6px;margin:8px}.provbacks .provback{margin:0;width:auto;flex:1}.provback.mine{flex:0 0 auto;background:var(--surface)}
 .provback{display:block;width:calc(100% - 16px);margin:8px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:color-mix(in srgb,#2E9E5E 10%,var(--surface));color:var(--fg);font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer}
 @media (max-width:640px){.cobitem{grid-template-columns:38px 1fr auto;gap:10px;padding:10px 12px}.cobitem .av{width:38px;height:38px}}
 .seslist{display:grid;gap:6px}
