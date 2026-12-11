@@ -1,6 +1,7 @@
 // Provincia (antes «Cobranzas», 7 dic 2026, pedido de Jordan): TODOS los WhatsApp juntos en un solo lugar, como una
 // bandeja: las clientas de provincia agendadas (por enviar guía), con guía en camino, en agencia, que falta abonar y
 // las que recogieron hace poco. Arriba las que mandaron su captura o piden la clave (🔑). Tocar una abre su chat.
+import { expandirFotos } from './unzip.js';
 import { elegirHtml, guardarElegidas, candidatas, misTiendasDe } from './mistiendas.js';
 let H;
 export function initCobranzas(ctx) {
@@ -123,8 +124,8 @@ async function leerQRs(files) {
   }
 }
 async function subirGuias(content, files) {
-  files = files.filter((f) => /^image\//.test(f.type));
-  if (!files.length) return H.toast('Elige fotos de las guías');
+  files = await expandirFotos(files, (m) => H.toast(m));
+  if (!files.length) return H.toast('Elige fotos de las guías (o la carpeta .zip)');
   CB.subiendo = true;
   CB.up = { total: files.length, hechas: 0, res: [], storeId: CB.tienda || H.S.storeId };
   draw(content);
@@ -665,10 +666,10 @@ function draw(content) {
       <div class="cobtile"><b>${soles(porCobrar)}</b><span>Por cobrar en agencia</span></div>
     </div>
     <div class="cobguias">
-      <label class="iconbtn btn-solid cobupbtn${CB.subiendo ? ' off' : ''}"><input type="file" id="cobfotos" accept="image/*" multiple hidden ${CB.subiendo ? 'disabled' : ''}>📸 Subir fotos de guías</label>
+      <label class="iconbtn btn-solid cobupbtn${CB.subiendo ? ' off' : ''}"><input type="file" id="cobfotos" accept="image/*,.zip,application/zip" multiple hidden ${CB.subiendo ? 'disabled' : ''}>📸 Subir fotos de guías</label>
       <button class="iconbtn btn-solid" data-cgopen ${CB.cg?.creando ? 'disabled' : ''}>🚚 Crear guías en Shalom</button>
       <label class="iconbtn btn-solid cobupbtn${CB.ob?.cargando ? ' off' : ''}"><input type="file" id="cobolva" accept="image/*" hidden>🧾 Boleta de Olva</label>
-      <span>Crea las guías de los pedidos agendados en tu cuenta de Shalom Pro (o sube las fotos de las que hiciste a mano): pasan a 🚚 En camino y a ella le llega el aviso.</span>
+      <span>Crea las guías de los pedidos agendados en tu cuenta de Shalom Pro (o sube las fotos de las que hiciste a mano: sueltas o la carpeta .zip que baja WhatsApp): pasan a 🚚 En camino y a ella le llega el aviso.</span>
     </div>
     ${panelCrear()}
     ${panelOlva()}

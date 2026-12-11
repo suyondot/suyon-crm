@@ -1,3 +1,4 @@
+import { expandirFotos } from './unzip.js';
 // Envíos a provincia (Shalom / Olva): por cobrar, registro, ya recogió, devueltos, reporte y ajustes
 import { openPedido } from './pedidos.js';
 
@@ -424,7 +425,7 @@ function drawReg() {
     </div>
     <div class="gcard" style="--sc:#2e8b57;margin-bottom:10px"><div class="gnm" style="margin-bottom:6px">🎫 Cruzar guía con su pedido</div>
       <div class="gline"><input id="cgC" placeholder="Código (ej. 7KJ9)" maxlength="8" style="width:120px;text-transform:uppercase"><input id="cgD" inputmode="numeric" placeholder="DNI de la guía" style="width:130px"><input id="cgO" inputmode="numeric" placeholder="Nro. orden (opcional)" style="width:160px"><select id="cgK" aria-label="Courier"><option value="shalom">Shalom</option><option value="olva">Olva</option></select><button class="gchip" data-ea="cruzar">Cruzar</button></div>
-      <div class="gline"><label class="gchip" style="cursor:pointer">📷 Subir fotos de guías<input type="file" id="cgF" accept="image/*" multiple hidden></label> <small class="gsmall">Shalom u Olva · hasta 10 por vez · busca en todas tus tiendas${EV.data.ia ? '' : ' · falta la clave de la IA'}</small></div>
+      <div class="gline"><label class="gchip" style="cursor:pointer">📷 Subir fotos de guías<input type="file" id="cgF" accept="image/*,.zip,application/zip" multiple hidden></label> <small class="gsmall">Shalom u Olva · fotos sueltas o la carpeta .zip · busca en todas tus tiendas${EV.data.ia ? '' : ' · falta la clave de la IA'}</small></div>
       ${EV.fotos.length ? `<div class="gline"><b>${EV.fotos.length} foto(s) listas</b> <button class="gchip on" data-ea="leer">▶️ Leer y cruzar</button></div>` : ''}
       ${EV.cruceOut ? `<div class="gmsg">${EV.cruceOut}</div>` : ''}${EV.fotoOut ? `<div class="gmsg">${EV.fotoOut}</div>` : ''}
     </div>
@@ -861,15 +862,24 @@ async function onClick(ev) {
     const files = EV.fotos;
     EV.fotoOut = `⏳ Leyendo ${files.length} foto(s)… <span class="spin"></span>`;
     draw();
-    const qrs = await readQRs(files);
-    const fd = new FormData();
-    files.forEach((fl, i) => {
-      fd.append('fotos', fl);
-      if (qrs[i]) fd.append(`qr${i}`, qrs[i]);
-    });
     EV.fotos = [];
-    const r = await act(() => H.api('POST', `/stores/${H.S.storeId}/envios/fotos`, fd));
-    EV.fotoOut = r ? r.resultados.map((x) => `${x.ok ? '✅' : '⚠️'} ${e(x.text)}`).join('<br>') + `<br><b>Listo: ${files.length} foto(s).</b>` : '';
+    const res = [];
+    for (let i = 0; i < files.length; i += 10) {
+      const lote = files.slice(i, i + 10);
+      const qrs = await readQRs(lote);
+      const fd = new FormData();
+      lote.forEach((fl, j) => {
+        fd.append('fotos', fl, fl.name || `guia-${i + j + 1}.jpg`);
+        if (qrs[j]) fd.append(`qr${j}`, qrs[j]);
+      });
+      const r = await act(() => H.api('POST', `/stores/${H.S.storeId}/envios/fotos`, fd));
+      if (r) res.push(...r.resultados);
+      if (files.length > 10) {
+        EV.fotoOut = `⏳ Leyendo… ${Math.min(files.length, i + 10)} de ${files.length} <span class="spin"></span>`;
+        draw();
+      }
+    }
+    EV.fotoOut = res.map((x) => `${x.ok ? '✅' : '⚠️'} ${e(x.text)}`).join('<br>') + `<br><b>Listo: ${files.length} foto(s).</b>`;
     await load();
     return;
   }
@@ -972,9 +982,13 @@ async function onChange(ev) {
   }
   if (t.id === 'regD') EV.regD = t.value;
   if (t.id === 'cgF' && t.files?.length) {
-    EV.fotos = [...t.files].slice(0, 10);
-    EV.fotoOut = t.files.length > 10 ? 'Solo se tomarán las primeras 10 fotos.' : '';
-    return draw();
+    const avisos = [];
+    expandirFotos([...t.files], (m) => avisos.push(m)).then((fs) => {
+      EV.fotos = fs;
+      EV.fotoOut = [...avisos, fs.length ? `${fs.length} foto(s) listas para leer.` : ''].filter(Boolean).join('<br>');
+      draw();
+    });
+    return;
   }
   if (t.id === 'ajimp' && t.files?.[0]) {
     const out = H.$('#ajimpout');
