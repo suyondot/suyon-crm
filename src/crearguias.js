@@ -3,7 +3,8 @@
 // todas las guías del día llevan esa clave y se crean en lote (POST /account/register-bulk = 1 operación por lote).
 // Si no, cada guía lleva su clave al azar (POST /account/register = 1 operación por guía).
 // La clave queda en el pedido (orders.clave) y se ve arriba del chat con un candado.
-// Al crearse: linkGuide (pedido → Enviado, rastreo, aviso «Guía enviada» en fila).
+// Al crearse: linkGuide (pedido → Enviado, rastreo). El aviso «Guía enviada» con la guía virtual (ticket oficial de Shalom)
+// espera a que el rastreo diga que Shalom recibió el paquete (aviso_espera = 1 → rastreo.js).
 import { now, fail, armarSede, sedeCorta, localParts } from './util.js';
 import { strip } from './catalogo.js';
 import { matchAgency } from './shalom.js';
@@ -194,7 +195,8 @@ function datosDe(o) {
 }
 
 async function guardarCreada(env, store, o, d, clave, doc, userId) {
-  await env.DB.prepare("UPDATE orders SET clave = ?, guia_ose = ?, guia_creando = NULL, notas = TRIM(COALESCE(notas,'') || CASE WHEN COALESCE(notas,'') = '' THEN '' ELSE char(10) END || ?) WHERE id = ?")
+  // El aviso «Guía enviada» (con la guía virtual) sale recién cuando Shalom reciba el paquete en la agencia de origen (rastreo)
+  await env.DB.prepare("UPDATE orders SET clave = ?, guia_ose = ?, guia_creando = NULL, aviso_espera = 1, notas = TRIM(COALESCE(notas,'') || CASE WHEN COALESCE(notas,'') = '' THEN '' ELSE char(10) END || ?) WHERE id = ?")
     .bind(clave, d.ose_id ? String(d.ose_id) : null, `🔒 Clave de recojo: ${clave}`, o.id).run();
   const res = await linkGuide(env, store, o, { ord: String(d.guia), code: String(d.codigo || ''), fecha: new Date().toISOString(), isOlva: false, nombre: o.nombre, d: doc, via: '' }, userId);
   await addEvent(env, o.id, 'edicion', `Guía creada desde Control Total en Shalom Pro${d.precio != null ? ` (S/${d.precio})` : ''} · clave ${clave}`, userId).catch(() => {});

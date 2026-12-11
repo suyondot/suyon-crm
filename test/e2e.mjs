@@ -119,6 +119,11 @@ const meta = http.createServer(async (req, res) => {
     if (p === 'shpro/instances/status') return json(200, { isLoggedIn: true, sessionStatus: 'activa', username: 'tienda@correo.com' });
     if (p === 'shpro/instances/logout') return json(200, { success: true });
     if (p === 'shpro/account/register-bulk') return json(200, { success: true, results: (body.shipments || []).map((x, i) => ({ index: i, success: true, recipientDoc: x.recipientDoc, data: { guia: 50000000 + i, codigo: 'BKX' + i, ose_id: 900 + i, clave: body.securityCode } })) });
+    if (p === 'shpro/track/voucher') {
+      if (!url.searchParams.get('instanceId') || url.searchParams.get('format') !== 'jpg') return json(400, { error: 'faltan datos' });
+      res.writeHead(200, { 'content-type': 'image/jpeg' });
+      return res.end(IMG);
+    }
     if (p === 'shpro/track' || p === 'shpro/track/batch') {
       const one = (x) => {
         if (!/^\d{8,12}$/.test(String(x.orderNumber)) || String(x.orderCode).length !== 4) return { orderNumber: x.orderNumber, success: false, error: 'orderCode debe tener 4 caracteres' };
@@ -2971,6 +2976,7 @@ try {
       const pd = (await call('GET', `/api/pedidos/${oid}`)).pedido;
       assert.ok(pd.guia && ['enviado', 'en_camino'].includes(pd.status), JSON.stringify(pd));
       assert.match(pd.notas || '', /Clave de recojo/);
+      assert.equal(pd.aviso_espera, 1, 'el aviso espera a que Shalom reciba el paquete');
       const cob = (await call('GET', '/api/cobranzas')).lista.find((x) => x.id === oid);
       assert.equal(cob?.clave_recojo, esperada);
       assert.equal((await call('POST', '/api/guias-pro/crear', { items: [{ order_id: oid, store_id: sid }] })).resultados[0].ok, false, 'no se crea dos veces');
@@ -2980,7 +2986,12 @@ try {
       const lote = calls.filter((x) => x.path === 'shpro/track/batch');
       assert.ok(lote.length > antes, 'rastrea en lote ' + JSON.stringify(tj) + JSON.stringify(calls.filter((x) => x.path.startsWith('shpro/')).slice(-4).map((x) => x.path)));
       assert.ok(lote.pop().body.orders.some((x) => x.orderNumber === '50000000' && x.orderCode === 'BKX0'));
-      assert.match((await call('GET', `/api/pedidos/${oid}`)).pedido.guia_estado || '', /tránsito/i);
+      const pd2 = (await call('GET', `/api/pedidos/${oid}`)).pedido;
+      assert.match(pd2.guia_estado || '', /tránsito/i);
+      // Shalom ya lo recibió: se baja la guía virtual y recién ahí sale el aviso «Guía enviada»
+      assert.ok(!pd2.aviso_espera && /virtual/.test(pd2.guia_foto || ''), JSON.stringify({ e: pd2.aviso_espera, f: pd2.guia_foto }));
+      const vc = calls.filter((x) => x.path === 'shpro/track/voucher').pop();
+      assert.ok(vc, 'pidió la guía virtual');
       // Clave a mano (2525) en una guía con chat
       const fr2 = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Rosa Clave Manual\nDNI: 43330002\nCel: 911 111 111' });
       const ch2 = (await call('GET', `/api/pedidos/${fr2.resultados[0].id}`)).pedido.chat_id;

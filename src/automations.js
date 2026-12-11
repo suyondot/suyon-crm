@@ -252,10 +252,23 @@ const EN_FILA = ['enviado', 'en_agencia'];
 async function queueAuto(env, store, order, key) {
   const a = (await loadAutos(env, store.id)).find((x) => x.key === key);
   if (!a?.on) return;
+  // Guía creada desde Control Total: todavía no se deja el paquete en Shalom → el aviso espera al rastreo
+  if (key === 'enviado') {
+    const o = await env.DB.prepare('SELECT aviso_espera FROM orders WHERE id = ?').bind(order.id).first();
+    if (o?.aviso_espera) return;
+  }
   const t = now();
   const last = await env.DB.prepare("SELECT MAX(run_at) AS m FROM order_jobs WHERE store_id = ? AND kind LIKE 'auto:%' AND canceled_at IS NULL AND run_at > ?").bind(store.id, t - PAUSA_AVISOS).first();
   const at = Math.max(t, (last?.m || 0) + PAUSA_AVISOS);
   await env.DB.prepare('INSERT INTO order_jobs (store_id, order_id, kind, run_at, created_at) VALUES (?, ?, ?, ?, ?)').bind(store.id, order.id, `auto:${key}`, at, t).run();
+}
+
+// Shalom ya recibió el paquete: ahora sí sale «Guía enviada» (en fila)
+export async function soltarAvisoGuia(env, store, order) {
+  const r = await env.DB.prepare('UPDATE orders SET aviso_espera = NULL WHERE id = ? AND aviso_espera = 1').bind(order.id).run();
+  if (!r.meta?.changes) return false;
+  await queueAuto(env, store, order, 'enviado');
+  return true;
 }
 
 // Hora local de la tienda → milisegundos (día que sea + N días, a la hora h)

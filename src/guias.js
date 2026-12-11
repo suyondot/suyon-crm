@@ -24,6 +24,31 @@ export async function guardarFotoGuia(env, orderId, file) {
   return key;
 }
 
+// Guía virtual: el ticket oficial que emite Shalom Pro, como imagen lista para WhatsApp (Shalom API /track/voucher, 1 operación)
+export async function fotoVirtual(env, store, order) {
+  if (order.guia_foto || order.courier === 'olva') return order.guia_foto || null;
+  const { shpInstanceFor, shpFile } = await import('./shalompro.js');
+  const s = await shpInstanceFor(env, store.company_id).catch(() => null);
+  if (!s) return null;
+  const q = new URLSearchParams({ instanceId: s.instanceId, format: 'jpg' });
+  if (order.guia_ose) q.set('ose_id', String(order.guia_ose));
+  else if (order.guia && order.guia_codigo) {
+    q.set('orderNumber', String(order.guia).trim());
+    q.set('orderCode', String(order.guia_codigo).trim().toUpperCase());
+  } else return null;
+  const r = await shpFile(env, s.key, `/track/voucher?${q}`);
+  if (!r.ok || !/^image\/(jpeg|jpg|png)$/.test(r.type) || !r.bytes?.byteLength) {
+    console.error('guia virtual', order.id, r.status, r.type, r.error || '');
+    return null;
+  }
+  const mime = r.type === 'image/png' ? 'image/png' : 'image/jpeg';
+  const key = `guias/o${order.id}/virtual-${now()}.${MIME[mime]}`;
+  await env.MEDIA.put(key, r.bytes, { httpMetadata: { contentType: mime } });
+  await env.DB.prepare('UPDATE orders SET guia_foto = ?, guia_foto_at = NULL WHERE id = ?').bind(key, order.id).run();
+  await addEvent(env, order.id, 'edicion', 'Se guardó su guía virtual (ticket oficial de Shalom)');
+  return key;
+}
+
 // Manda la foto de la guía (con texto debajo) y la deja en el chat
 export async function mandarFotoGuia(env, store, chat, order, caption, extra = {}) {
   const obj = await env.MEDIA.get(order.guia_foto);
@@ -102,7 +127,7 @@ export async function respuestaVentana(env, store, chat, { type, body }) {
 export async function pedirVentanas(env) {
   const t = now();
   const { results } = await env.DB.prepare(
-    `SELECT o.id AS oid, o.number, o.nombre, o.courier, o.nudges, o.store_id, o.status AS ostatus, o.sede, o.ciudad, c.*
+    `SELECT o.id AS oid, o.number, o.nombre, o.courier, o.nudges, o.store_id, o.status AS ostatus, o.aviso_espera, o.sede, o.ciudad, c.*
      FROM orders o JOIN chats c ON c.id = o.chat_id
      WHERE o.modo = 'agencia' AND o.created_at > ? AND c.sim = 0
        AND ((o.status = 'validado' AND o.guia IS NULL AND o.nudges < 3 AND COALESCE(o.status_at, o.created_at) >= ${PROV_DESDE.agendados})
@@ -125,7 +150,7 @@ export async function pedirVentanas(env) {
       const l = await loadAutos(env, store.id);
       autos.set(store.id, { guia: !!l.find((a) => a.key === 'enviado')?.on, agencia: !!l.find((a) => a.key === 'en_agencia')?.on });
     }
-    const enCamino = r.ostatus !== 'validado';
+    const enCamino = r.ostatus !== 'validado' && !r.aviso_espera;
     if (!autos.get(store.id)[enCamino ? 'agencia' : 'guia']) continue;
     const chat = { ...r, id: r.id };
     if (!windowOpen(chat)) continue;

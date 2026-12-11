@@ -924,6 +924,11 @@ export const MIGRATIONS = [
        WHERE clave_at IS NOT NULL`,
     ],
   },
+  {
+    id: 54,
+    name: 'Guía creada desde Control Total: el aviso «Guía enviada» espera a que Shalom reciba el paquete',
+    sql: [`ALTER TABLE orders ADD COLUMN aviso_espera INTEGER`],
+  },
 ];
 
 let ready = null;

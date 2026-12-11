@@ -61,6 +61,7 @@ function proceso(o, x) {
   const rastreo = RASTREO[o.status] || (o.guia_estado ? `🚚 ${o.guia_estado}` : o.status === 'en_camino' ? '🚚 En camino' : '');
   const av = x.aviso;
   let paso;
+  if (!av && o.aviso_espera) return { txt: `📦 Guía creada · falta que Shalom reciba el paquete: apenas lo reciba le sale su guía virtual${o.guia_estado ? ` · Shalom: ${o.guia_estado}` : ''}`, tono: 'espera' };
   if (!av) {
     if (x.fila) paso = { txt: `🕐 En fila para avisarle · sale ${cuando(x.fila)}`, tono: 'espera' };
     else if (x.fallo) paso = { txt: `❌ No se le pudo avisar: ${x.fallo.replace(/^No se mandó «[^»]*»:\s*/, '')}`, tono: 'mal' };
@@ -95,7 +96,7 @@ export async function controlGuias(env, tiendas, q = {}) {
   const [{ results: ords }, { results: evs }, { results: msgs }, { results: jobs }] = await env.DB.batch([
     env.DB.prepare(
       `SELECT o.id, o.number, o.store_id, o.chat_id, o.nombre, o.dni, o.celular, o.sede, o.ciudad, o.courier, o.items, o.status, o.status_at, o.created_at,
-              o.total, o.adelanto, o.guia, o.guia_codigo, o.guia_estado, o.enviado_at, o.guia_foto, o.guia_foto_at, o.guia_creando, o.clave,
+              o.total, o.adelanto, o.guia, o.guia_codigo, o.guia_estado, o.enviado_at, o.guia_foto, o.guia_foto_at, o.guia_creando, o.clave, o.aviso_espera,
               c.last_inbound_at, c.referral_at, c.first_reply_at, c.name AS chat_name
          FROM orders o LEFT JOIN chats c ON c.id = o.chat_id
         WHERE o.store_id IN (${ph}) AND o.modo = 'agencia' AND o.created_at > ?

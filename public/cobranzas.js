@@ -199,7 +199,7 @@ function panelCrear() {
     const ok = g.res.filter((x) => x.ok);
     const mal = g.res.filter((x) => !x.ok);
     return `<div class="cobup"><div class="cobuph"><b>🚚 ${ok.length} de ${g.res.length} guías creadas</b>${cerrar}</div>
-      ${ok.length ? '<p>Ya están en 🚚 En camino y a cada clienta le llega «Tu pedido fue enviado» desde el WhatsApp de su tienda (una cada 2 minutos). La 🔒 clave sale arriba de su chat.</p>' : ''}
+      ${ok.length ? '<p>Ya están creadas en tu Shalom Pro. 📦 <b>Lleva los paquetes a la agencia</b>: apenas Shalom los reciba, a cada clienta le llega «Tu pedido fue enviado» con su <b>guía virtual</b> desde el WhatsApp de su tienda (una cada 2 minutos). La 🔒 clave sale arriba de su chat.</p>' : ''}
       ${mal.length ? `<p><b>No se crearon ${mal.length}:</b></p><ul>${mal.map((x) => `<li>${e(x.error)}</li>`).join('')}</ul>` : ''}
       ${ok.length ? `<details><summary>Ver las creadas</summary><ul>${ok.map((x) => `<li>${e(x.text)}${x.tienda ? ` · ${e(x.tienda)}` : ''}</li>`).join('')}</ul></details>` : ''}</div>`;
   }
@@ -553,7 +553,7 @@ function draw(content) {
         <span class="cobmid">
           <span class="cobtop"><b>${e(nombre)}</b>${d.tiendas.length > 1 ? `<span class="cobst" style="--c:${e(t?.color || '#888')}">${e(t?.name || '')}</span>` : ''}</span>
           <span class="coblm">${x.last_preview ? `${x.last_dir === 'out' ? 'Tú: ' : ''}${e(String(x.last_preview).slice(0, 90))}` : `${e(x.sede || x.ciudad || '')}`}</span>
-          <span class="cobinfo"><span class="cobpill" style="--c:${col}">${stx}${x.pide_clave ? ` · ${hace(x.clave_at)}` : dd != null ? ` · ${dd === 0 ? 'hoy' : `${dd} día${dd === 1 ? '' : 's'}`}` : ''}</span>${x.recoge_at ? `<span class="shb">📅 Recoge ${new Date(x.recoge_at).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric' })}</span>` : ''}${dd >= 7 && !x.recoge_at ? '<span class="needb">📞 Llamar</span>' : ''}${s === 'dada' ? `<span class="${x.escribio ? 'needb' : 'shb'}">${x.escribio ? '💬 Escribió después de la clave' : `🔑 Clave dada hace ${hace(x.clave_dada_at)}`}</span>` : ''}${x.guia_codigo ? `<span class="cobcode">${e(x.guia_codigo)}</span>` : ''}${x.clave_recojo ? `<span class="cobcode">🔒 ${e(x.clave_recojo)}</span>` : ''}</span>
+          <span class="cobinfo"><span class="cobpill" style="--c:${col}">${stx}${x.pide_clave ? ` · ${hace(x.clave_at)}` : dd != null ? ` · ${dd === 0 ? 'hoy' : `${dd} día${dd === 1 ? '' : 's'}`}` : ''}</span>${x.falta_dejar ? '<span class="needb">📦 Falta que Shalom reciba el paquete</span>' : ''}${x.recoge_at ? `<span class="shb">📅 Recoge ${new Date(x.recoge_at).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric' })}</span>` : ''}${dd >= 7 && !x.recoge_at ? '<span class="needb">📞 Llamar</span>' : ''}${s === 'dada' ? `<span class="${x.escribio ? 'needb' : 'shb'}">${x.escribio ? '💬 Escribió después de la clave' : `🔑 Clave dada hace ${hace(x.clave_dada_at)}`}</span>` : ''}${x.guia_codigo ? `<span class="cobcode">${e(x.guia_codigo)}</span>` : ''}${x.clave_recojo ? `<span class="cobcode">🔒 ${e(x.clave_recojo)}</span>` : ''}</span>
         </span>
         <span class="cobend"><small>${hora(x.last_msg_at)}</small>${x.unread ? `<span class="unread">${x.unread}</span>` : ''}<b class="${x.saldo ? '' : 'gpos'}">${x.saldo ? soles(x.saldo) : 'Pagado'}</b></span>
       </button>`;

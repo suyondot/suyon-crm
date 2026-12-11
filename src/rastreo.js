@@ -4,7 +4,8 @@ import { track, trackSummary } from './shalom.js';
 import { shpKeyFor, shpCall } from './shalompro.js';
 import { provVigente } from './cobranza.js';
 import { getOrder, addEvent } from './orders.js';
-import { setOrderStatus } from './automations.js';
+import { setOrderStatus, soltarAvisoGuia } from './automations.js';
+import { fotoVirtual } from './guias.js';
 import { notify } from './bot.js';
 
 const ORDEN = ['por_pagar', 'validado', 'enviado', 'en_camino', 'en_agencia', 'recogido'];
@@ -56,6 +57,12 @@ async function aplicar(env, store, order, t, userId = null) {
   await env.DB.prepare('UPDATE orders SET guia_estado = ?, guia_at = ?, updated_at = ? WHERE id = ?').bind(label, t0, t0, order.id).run();
   if (label !== order.guia_estado) await addEvent(env, order.id, 'rastreo', `Shalom: ${label}${t.summary.fecha ? ` (${t.summary.fecha})` : ''}`, userId);
   let cur = await getOrder(env, order.id);
+  // Guía creada desde Control Total: cuando Shalom ya recibió el paquete, recién sale «Guía enviada» con su guía virtual
+  if (cur.aviso_espera && ['origen', 'transito', 'destino', 'reparto', 'entregado'].includes(t.summary.key)) {
+    await fotoVirtual(env, store, cur).catch((e) => console.error('guia virtual', e));
+    cur = await getOrder(env, order.id);
+    if (await soltarAvisoGuia(env, store, cur)) await addEvent(env, cur.id, 'mensaje', 'Shalom recibió el paquete: sale el aviso «Guía enviada» con su guía virtual', userId);
+  }
   // Solo avanza (nunca retrocede) y nunca salta la validación del adelanto
   const to = SEGUN[t.summary.key];
   if (cur.modo === 'agencia' && to && ['validado', 'enviado', 'en_camino', 'en_agencia'].includes(cur.status) && ORDEN.indexOf(to) > ORDEN.indexOf(cur.status)) {
@@ -80,8 +87,8 @@ export async function trackDue(env) {
   const { results } = await env.DB.prepare(
     `SELECT o.*, s.company_id AS _co FROM orders o JOIN stores s ON s.id = o.store_id
      WHERE o.guia IS NOT NULL AND o.guia_codigo IS NOT NULL AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia') AND ${provVigente('o')}
-     AND (o.guia_at IS NULL OR o.guia_at < ?) ORDER BY COALESCE(o.guia_at, 0) LIMIT 100`
-  ).bind(now() - 2 * 3600e3).all().catch(() => ({ results: [] }));
+     AND (o.guia_at IS NULL OR o.guia_at < ? OR (o.aviso_espera = 1 AND o.guia_at < ?)) ORDER BY COALESCE(o.guia_at, 0) LIMIT 100`
+  ).bind(now() - 2 * 3600e3, now() - 20 * 60e3).all().catch(() => ({ results: [] }));
   const stores = new Map();
   const storeDe = async (id) => {
     if (!stores.has(id)) stores.set(id, await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(id).first());

@@ -31,6 +31,18 @@ export async function shpCall(env, key, method, path, body) {
   return { ok: r.ok && data?.success !== false, status: r.status, data };
 }
 
+// Pedido que devuelve un archivo (ticket en imagen o PDF): { ok, status, type, bytes }
+export async function shpFile(env, key, path) {
+  try {
+    const r = await fetch(base(env) + path, { headers: { 'x-api-key': key } });
+    const type = (r.headers.get('content-type') || '').split(';')[0].trim();
+    const bytes = await r.arrayBuffer();
+    return { ok: r.ok && !type.includes('json'), status: r.status, type, bytes };
+  } catch (e) {
+    return { ok: false, status: 0, type: '', bytes: null, error: String(e.message || e) };
+  }
+}
+
 export const shpError = (r) => {
   const d = r.data || {};
   const m = d.message || d.error || d.details || d.raw || '';
