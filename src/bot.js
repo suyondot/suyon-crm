@@ -90,8 +90,8 @@ export function esRechazo(text) {
 // Qué ya avanzó la conversación según lo que la IA misma escribió (la IA a veces no guarda colores/destino en sus datos)
 export function avanceDe(textosIA) {
   const t = (textosIA || []).join('\n');
-  const ultimoPide = [...(textosIA || [])].reverse().find((x) => /nombre y apellido/i.test(x)) || '';
-  const pidio = /nombre y apellido/i.test(ultimoPide) ? (/direcci[oó]n:/i.test(ultimoPide) ? 'lima' : /dni:/i.test(ultimoPide) ? 'prov' : '') : '';
+  const ultimoPide = [...(textosIA || [])].reverse().find((x) => /nombre(?: y apellido)?\s*:/i.test(x)) || '';
+  const pidio = /nombre(?: y apellido)?\s*:/i.test(ultimoPide) ? (/direcci[oó]n:/i.test(ultimoPide) ? 'lima' : /dni:/i.test(ultimoPide) ? 'prov' : '') : '';
   // Si ya pidió los datos, los colores ya pasaron
   return { eligio: !!pidio || /total( con tu promo)?:? ?s\/|excelente elecci[oó]n|pedido:/i.test(t), pidio };
 }
@@ -107,12 +107,12 @@ export function followText(settings, vars, { ropa = true, captura = false, avanc
   if (ropa && !has('colores')) return `¿Cuáles colores te gustaron más${p}? 😍 Dime cuáles y te digo el total con tu promo 💕`;
   if (!ropa && !has('cantidad')) return fixed;
   // La IA ya pidió los datos: se le recuerdan esos mismos (no se vuelve a preguntar colores ni distrito)
-  if (avance.pidio === 'lima' && (!has('nombre') || !has('direccion'))) return `Para agendar tu pedido solo me faltan tus datos${p} 😊\n\nNombre y apellido:\nDirección:`;
+  if (avance.pidio === 'lima' && (!has('nombre') || !has('direccion'))) return `Para agendar tu pedido solo me faltan tus datos${p} 😊\n\nNombre:\nDirección:`;
   if (avance.pidio === 'prov' && (!has('nombre') || !has('dni'))) return `Para separar tu pedido solo me faltan tus datos${p} 😊\n\nNombre y apellido:\nDNI:`;
   const dest = String(vars.destino || '').trim();
   const lima = /\b(lima|callao)\b/i.test(dest) || (has('distrito') && !dest);
   if (!has('distrito') && (!dest || /^(lima|callao)( metropolitana)?$/i.test(dest))) return dest ? `¿En qué distrito te lo llevamos${p}? 🛵 Así te digo si te llega hoy o mañana 😊` : `¿A qué distrito o ciudad te lo enviamos${p}? 🚚 Así te digo cuándo te llega 😊`;
-  if (lima && (!has('nombre') || !has('direccion'))) return `Para agendar tu pedido solo me faltan tus datos${p} 😊\n\nNombre y apellido:\nDirección:`;
+  if (lima && (!has('nombre') || !has('direccion'))) return `Para agendar tu pedido solo me faltan tus datos${p} 😊\n\nNombre:\nDirección:`;
   if (!lima && (!has('nombre') || !has('dni'))) return `Para separar tu pedido solo me faltan tus datos${p} 😊\n\nNombre y apellido:\nDNI:`;
   return fixed;
 }
@@ -300,7 +300,7 @@ export function distritoLimaDe(x) {
 }
 
 // 📌 Listo para agendar (pedido de Jordan): sube arriba de la lista hasta que alguien abre el chat.
-//  · Lima: nombre completo (nombre y apellido) + dirección + colores, y es de Lima
+//  · Lima: nombre (basta el nombre, sin apellido: pedido de Jordan 12 dic) + dirección + colores, y es de Lima
 //  · Provincia: nombre completo + DNI + mandó la captura del pago después del formulario
 // Cada captura nueva lo vuelve a subir. Con ✅ LIMA / ✅ PROVINCIA ya no.
 export async function marcarListo(env, chatId) {
@@ -317,10 +317,12 @@ export async function marcarListo(env, chatId) {
   // Pedido de Shopify por Shalom (sin formulario de la IA): los datos salen del pedido
   const ord = await env.DB.prepare("SELECT nombre, dni, sede, modo, created_at FROM orders WHERE chat_id = ? AND status = 'por_pagar' ORDER BY id DESC LIMIT 1").bind(chat.id).first();
   if (ord) for (const k of ['nombre', 'dni']) if (!v[k] && ord[k]) v[k] = ord[k];
-  const completo = String(v.nombre || '').trim().split(/\s+/).filter((w) => w.length >= 2).length >= 2;
-  if (!completo) return null;
+  const palabrasNombre = String(v.nombre || '').trim().split(/\s+/).filter((w) => w.length >= 2).length;
+  if (!palabrasNombre) return null;
   const form = String(f?.body || '');
   const prov = /Monto restante|Sede:|Shalom:/i.test(form) || !!String(v.sede_shalom || '').trim() || ord?.modo === 'agencia';
+  // Provincia sí necesita nombre completo (registro de la guía); Lima con el nombre basta
+  if (prov && palabrasNombre < 2) return null;
   let at = null;
   if (prov) {
     if (!String(v.dni || '').trim()) return null;
@@ -884,6 +886,10 @@ Si una clienta de Lima confirma ahora, su pedido llega ${entregaDia(now(), setti
 Sí se puede: NO la pases a una asesora por esto. Próximos días: ${proximosDias(settings.timezone)}.${settings.entrega_dom ? '' : ' Los domingos no hay entregas: ofrécele el sábado o el lunes.'}
 - Si no te dio la fecha exacta, pregúntale cuál: «¿Me indicas la fecha exacta, porfa? Por ejemplo, sábado 5 de diciembre 😊».
 - Cuando la tengas, guárdala en "datos" como "fecha_entrega": "AAAA-MM-DD" y dile que se lo dejas separado para ese día, que un día antes le escribes para confirmar y que, si puede, ella también te escriba un día antes 💕. Luego sigue con el cierre normal (datos y confirmación), poniendo ese día en lugar de [HOY/MAÑANA].${vars.fecha_entrega && vars.fecha_entrega >= localDay(now(), settings.timezone) ? `\n- Esta clienta ya eligió: ${diaTexto(vars.fecha_entrega)} (${vars.fecha_entrega}). Usa ese día; no le preguntes otra vez.` : ''}
+
+## NOMBRE DE LA CLIENTA (manda sobre tu guía)
+- Lima (contra entrega): pide solo su NOMBRE («Nombre:»). Si te da solo su nombre, está perfecto: NO le pidas el apellido ni le insistas. Si ella da nombre y apellido, también está bien.
+- Provincia o agencia (Shalom/Olva): sí pide su NOMBRE COMPLETO (nombre y apellido), porque la guía se registra con su nombre y DNI. Si solo da el nombre, pídele su apellido una vez.
 
 ## CÓMO DISTINGUIR CELULAR Y DOCUMENTO (Perú)
 - Celular: 9 dígitos y empieza con 9 (ej. 987 654 321).

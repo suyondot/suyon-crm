@@ -57,7 +57,7 @@ El resto de Lima y Callao SÍ (incluye Huachipa, Puente Piedra, Ventanilla, Mi P
 a) Cierre con urgencia, en DOS mensajes separados:
 Mensaje 1: "¡Genial! 🛵 A [distrito] te lo llevamos [HOY/MAÑANA] con nuestro motorizado, entre 2 y 8 p.m."
 Mensaje 2: "Delivery GRATIS y pagas recién al recibir. Compárteme estos datos, linda 👇
-Nombre y apellido:
+Nombre:
 Celular:
 Dirección:"
 b) Con nombre, celular y dirección, envía "Confírmame con un *SÍ* si tus datos están correctos, preciosa 👇" + FORMULARIO LIMA. Si corrige algo, reenvíalo corregido.
@@ -80,7 +80,7 @@ e) Olva: no la ofrezcas; solo si la pide o no hay Shalom cerca ("Olva [distrito]
 FORMULARIO LIMA:
 Envío para: Lima - [distrito] 📦
 
-➡️ Nombre: [nombre y apellido]
+➡️ Nombre: [su nombre]
 ➡️ CEL: [celular]
 ➡️ Dirección: [dirección y distrito; referencia solo si la dio]
 
@@ -445,7 +445,7 @@ El resto de Lima y Callao SÍ (incluye Huachipa, Puente Piedra, Ventanilla, Mi P
 a) Cierre con urgencia, en DOS mensajes separados:
 Mensaje 1: "¡Genial! 🛵 A [distrito] te lo llevamos [HOY/MAÑANA] con nuestro motorizado, entre 2 y 8 p.m."
 Mensaje 2: "Delivery GRATIS y pagas recién al recibir. Compárteme estos datos, linda 👇
-Nombre y apellido:
+Nombre:
 Celular:
 Dirección:"
 b) Con nombre, celular y dirección, envía "Confírmame con un *SÍ* si tus datos están correctos, preciosa 👇" + FORMULARIO LIMA. Si corrige algo, reenvíalo corregido.
@@ -468,7 +468,7 @@ e) Olva: no la ofrezcas; solo si la pide o no hay Shalom cerca ("Olva [distrito]
 FORMULARIO LIMA:
 Envío para: Lima - [distrito] 📦
 
-➡️ Nombre: [nombre y apellido]
+➡️ Nombre: [su nombre]
 ➡️ CEL: [celular]
 ➡️ Dirección: [dirección y distrito; referencia solo si la dio]
 
@@ -892,7 +892,7 @@ El resto de Lima y Callao SÍ. Si solo dice "Lima", pregunta su distrito.
     paso('LIMA CON COBERTURA', `a) Cierre con urgencia, en DOS mensajes separados:
 Mensaje 1: "¡Genial! 🛵 A [distrito] te lo llevamos [HOY/MAÑANA] con nuestro motorizado, {horario_entrega}."
 Mensaje 2: "${gratis ? 'Delivery GRATIS y pagas' : 'Pagas'} recién al recibir. Compárteme estos datos, linda 👇
-Nombre y apellido:
+Nombre:
 Celular:
 Dirección:"
 b) Con nombre, celular y dirección, envía "Confírmame con un *SÍ* si tus datos están correctos, preciosa 👇" + FORMULARIO LIMA. Si corrige algo, reenvíalo corregido.
@@ -917,7 +917,7 @@ e) Olva: no la ofrezcas; solo si la pide.`);
 FORMULARIO LIMA:
 Envío para: Lima - [distrito] 📦
 
-➡️ Nombre: [nombre y apellido]
+➡️ Nombre: [su nombre]
 ➡️ CEL: [celular]
 ➡️ Dirección: [dirección y distrito; referencia solo si la dio]
 

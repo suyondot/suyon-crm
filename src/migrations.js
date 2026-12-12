@@ -962,6 +962,16 @@ export const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS guias_pend_orden ON guias_pend (orden) WHERE estado = 'pendiente'`,
     ],
   },
+  {
+    id: 57,
+    name: 'lima_solo_nombre',
+    // 12 dic 2026 (Jordan): a las de Lima solo se les pide el nombre; provincia sigue con nombre y apellido
+    sql: [
+      `UPDATE bot_settings SET ia_prompt = REPLACE(ia_prompt, 'Nombre y apellido:' || char(10) || 'Celular:' || char(10) || 'Dirección:', 'Nombre:' || char(10) || 'Celular:' || char(10) || 'Dirección:') WHERE ia_prompt LIKE '%Nombre y apellido:%'`,
+      `UPDATE bot_settings SET ia_prompt = REPLACE(ia_prompt, '➡️ Nombre: [nombre y apellido]' || char(10) || '➡️ CEL: [celular]' || char(10) || '➡️ Dirección:', '➡️ Nombre: [su nombre]' || char(10) || '➡️ CEL: [celular]' || char(10) || '➡️ Dirección:') WHERE ia_prompt LIKE '%[nombre y apellido]%'`,
+      `UPDATE bot_settings SET ia_follow_text = REPLACE(ia_follow_text, 'Nombre y apellido:' || char(10) || 'Dirección:', 'Nombre:' || char(10) || 'Dirección:') WHERE ia_follow_text LIKE '%Nombre y apellido:%'`,
+    ],
+  },
 ];
 
 let ready = null;

@@ -819,7 +819,7 @@ try {
     const cases = { 'M': 'M', 'talla m': 'M', 'Soy M': 'M', '32': 'M', 'mediano': 'M', 'uso talla 30 porfa': 'S', 'small': 'S', '26': 'XS', 'XL': 'XL', '42': 'XL', 'xxl': 'XL', 'largue': 'L', '28 o 31': 'M', 'Hola, quiero info': null, 'sí, me gusta': null, 'precio?': null, 'Kieroven esmol': 'S', 'midium': 'M' };
     for (const [t, v] of Object.entries(cases)) assert.equal(recognize(t, TALLAS), v, t);
     // Seguimiento de la IA según el paso
-    const { followText } = await import('../src/bot.js');
+    const { followText, avanceDe } = await import('../src/bot.js');
     const fx = { ia_follow_text: '¿Te quedó alguna duda, bella?' };
     assert.match(followText(fx, {}), /talla/);
     assert.match(followText(fx, { talla: 'M' }), /colores/);
@@ -828,9 +828,10 @@ try {
     assert.match(followText(fx, { talla: 'L', destino: 'Huancavelica' }), /colores/, 'sin colores pregunta colores aunque ya dijo su ciudad');
     assert.match(followText(fx, { talla: 'L', colores: 'Negro', destino: 'Lima' }), /En qué distrito/);
     assert.match(followText(fx, { talla: 'L', colores: 'Negro', distrito: 'Comas' }), /Dirección/);
+    assert.match(followText(fx, { talla: 'L', colores: 'Negro', distrito: 'Comas' }), /\nNombre:\nDirección:/, 'Lima: solo el nombre, sin apellido');
+    assert.match(followText(fx, { talla: 'M' }, { avance: avanceDe(['Delivery GRATIS 👇\nNombre:\nCelular:\nDirección:']) }), /\nNombre:\nDirección:/);
     assert.match(followText(fx, { destino: 'Piura', nombre: 'Ana', dni: '12345678', sede_shalom: 'X' }), /adelanto/);
     assert.equal(followText({ ...fx, ia_follow_auto: 0 }, {}), fx.ia_follow_text);
-    const { avanceDe } = await import('../src/bot.js');
     const av = avanceDe(['¡Excelente elección, preciosa! 😍 2 leggings talla M. Total con tu promo: S/149', 'Separas con S/30 😊 Compárteme estos datos, linda 👇 Nombre y apellido: DNI:']);
     assert.match(followText(fx, { talla: 'M', destino: 'Cusco' }, { avance: av }), /DNI/, 'ya eligió colores (lo dijo la IA): no vuelve a preguntar colores');
     assert.match(followText(fx, { talla: 'M' }, { avance: avanceDe(['Delivery GRATIS y pagas al recibir. Compárteme estos datos 👇 Nombre y apellido: Dirección:']) }), /Dirección/);
