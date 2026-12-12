@@ -1,9 +1,9 @@
 // Código de empaque (pedido de Jordan, 12 dic 2026): una línea corta al final del formulario para pegar en la etiqueta
 // y que las empaquetadoras sepan qué armar. Tres primeras letras de cada palabra:
-//   Vestido Cuello Mao · talla L · Negro y Vino  →  VES MAO L NEG/VIN
-//   2 Polo Cuello Mao M Lila + 1 M Amarillo     →  POL MAO M 2LIL/AMA
-//   Pantalón formal M Azul noche y Perla         →  FOR M AZU NOC/PER
-// Varias tallas: «VES MAO L NEG | M VIN». Varios productos: «… + FOR M PER».
+//   Vestido Cuello Mao · talla L · Negro y Vino  →  Ves Mao L Neg/Vin
+//   2 Polo Cuello Mao M Lila + 1 M Amarillo     →  Pol Mao M 2Lil/Ama
+//   Pantalón formal M Azul noche y Perla         →  For M Azu/Per
+// Varias tallas: «Ves Mao L Neg | M Vin». Varios productos: «… + For M Per».
 
 const sinTilde = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '');
 
@@ -13,11 +13,12 @@ const SOBRA = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'con', 'y', 'para'
 const GENERICO = new Set(['pantalon', 'pantalones']);
 
 const palabras = (s) => sinTilde(s).toLowerCase().replace(/[^a-z0-9ñ ]+/g, ' ').split(/\s+/).filter(Boolean);
-const tres = (w) => w.slice(0, 3).toUpperCase();
+// «Ves Mao L Neg/Vin» (pedido de Jordan, 12 dic): primera letra en mayúscula, la talla tal cual
+const tres = (w) => { const s = w.slice(0, 3); return s.charAt(0).toUpperCase() + s.slice(1); };
 
 export function codigoProducto(nombre, cfg = {}) {
   const fijo = cfg.codigos && cfg.codigos[sinTilde(nombre).toLowerCase().trim()];
-  if (fijo) return String(fijo).toUpperCase();
+  if (fijo) return String(fijo).trim();
   let ws = palabras(nombre).filter((w) => !SOBRA.has(w) && !/^\d+$/.test(w));
   if (ws.length > 1) ws = ws.filter((w) => !GENERICO.has(w));
   if (!ws.length) ws = palabras(nombre).slice(0, 1);

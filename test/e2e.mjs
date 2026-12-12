@@ -1457,13 +1457,13 @@ try {
     assert.match(ft, /Pedido: Leggings Cargo ✨\n\n✅ Cantidad: 1/);
     assert.match(formText({ modo: 'lima', total: 89, items: [{ producto: 'Pantalón formal', talla: 'S', color: 'Vino', cantidad: 1 }] }, { producto: 'Leggings Cargo' }), /Pedido: Pantalón formal ✨/);
     // Código de empaque al final del formulario (12 dic)
-    assert.match(ft, /Monto total: S\/278\n\n📦 Código de empaque: FOR M 2NEG \+ LEG CAR S BEI$/);
+    assert.match(ft, /Monto total: S\/278\n\n📦 Código de empaque: For M 2Neg \+ Leg Car S Bei$/);
     const { codigoEmpaque, conCodigoEmpaque } = await import('../src/empaque.js');
-    assert.equal(codigoEmpaque([{ producto: 'Vestido Cuello Mao', talla: 'L', color: 'Negro' }, { producto: 'Vestido Cuello Mao', talla: 'L', color: 'Vino' }]), 'VES MAO L NEG/VIN');
-    assert.equal(codigoEmpaque([{ producto: 'Pantalón formal', talla: 'M', color: 'Azul noche' }, { producto: 'Pantalón formal', talla: 'M', color: 'Perla' }]), 'FOR M AZU/PER');
-    assert.equal(codigoEmpaque([{ producto: 'Polo Cuello Mao', talla: 'M', color: 'Azul acero' }], { colores: ['Azul acero', 'Azul eléctrico'] }), 'POL MAO M AZU ACE');
+    assert.equal(codigoEmpaque([{ producto: 'Vestido Cuello Mao', talla: 'L', color: 'Negro' }, { producto: 'Vestido Cuello Mao', talla: 'L', color: 'Vino' }]), 'Ves Mao L Neg/Vin');
+    assert.equal(codigoEmpaque([{ producto: 'Pantalón formal', talla: 'M', color: 'Azul noche' }, { producto: 'Pantalón formal', talla: 'M', color: 'Perla' }]), 'For M Azu/Per');
+    assert.equal(codigoEmpaque([{ producto: 'Polo Cuello Mao', talla: 'M', color: 'Azul acero' }], { colores: ['Azul acero', 'Azul eléctrico'] }), 'Pol Mao M Azu Ace');
     const ia = conCodigoEmpaque('Pedido: Polo Cuello Mao ✨\n✅ Cantidad: 2\n✅ Talla: M\n✅ Color: Lila, Amarillo pato\nMonto total: S/79', (x) => itemsFromVars(varsFromForm(x), {}), {});
-    assert.match(ia, /S\/79\n\n📦 Código de empaque: POL MAO M LIL\/AMA$/);
+    assert.match(ia, /S\/79\n\n📦 Código de empaque: Pol Mao M Lil\/Ama$/);
     assert.equal(conCodigoEmpaque(ia, (x) => itemsFromVars(varsFromForm(x), {}), {}), ia, 'no se repite');
     assert.equal(itemsFromVars(varsFromForm('Pedido: Pantalón formal ✨\n✅ Cantidad: 1\n✅ Talla: M\n✅ Color: Vino'), { producto: 'Leggings Cargo' })[0].producto, 'Pantalón formal');
     const vf = varsFromForm('Shalom: 🚚📦\n\n➡️ Nombre: Ana Ruiz\n➡️ DNI: 45678912\n➡️ CEL: 912345678\n➡️ Sede: [sede elegida]\n\nPedido: Vestido ✨\n✅ Cantidad: 3\n✅ Talla: M\n✅ Color: 2 Vino, Celeste bebé');
