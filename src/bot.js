@@ -1667,6 +1667,10 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
       first = false;
       const meta = { flowId: flow.id, node: node.id, sender: 'ia', vars: {} };
       // Cada archivo una sola vez por chat: si ya se mandó, no se repite
+      const txt = String(m.texto || '').trim();
+      // Texto que señala hacia abajo («Tenemos 9 colores… 👇»): primero el texto y luego la foto (pedido de Jordan, 12 dic)
+      const textoAntes = !!(txt && m.archivo && /👇\s*$/u.test(txt));
+      if (textoAntes) await botSend(env, store, chat, { kind: 'text', text: String(m.texto) }, meta);
       if (m.archivo) {
         const a = await assetFor(env, store.id, String(m.archivo));
         if (!(a && sentMedia.has(a.r2_key))) {
@@ -1674,7 +1678,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
           if (a) sentMedia.add(a.r2_key);
         }
       }
-      if (String(m.texto || '').trim()) await botSend(env, store, chat, { kind: 'text', text: String(m.texto) }, meta);
+      if (txt && !textoAntes) await botSend(env, store, chat, { kind: 'text', text: String(m.texto) }, meta);
     }
     // Si recién en esta respuesta dio su nombre/DNI, se busca otra vez (ya sin su apellido) para mandarle la lista
     if (!near && !cs && !vars.sede_shalom && datosOk() && settings.agencias_on !== 0) near = await buscarAgencias();
