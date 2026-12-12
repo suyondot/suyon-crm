@@ -1,5 +1,6 @@
 // Pedidos: 3 caminos (contraentrega Lima, contraentrega provincia, agencia) con sus estados
 import { now, clip, fail, localDay, titulo, sedeCorta } from './util.js';
+import { codigoEmpaque, lineaEmpaque } from './empaque.js';
 import { colorsOf, tallaOf } from './catalogo.js';
 import { entregaDia, loadSettings } from './bot.js';
 
@@ -334,13 +335,14 @@ export function orderText(o, { horario = 'entre 2 y 8 p.m.' } = {}) {
   const x = Array.isArray(o.items) ? o : shape(o);
   const head = `✅ AGENDADO · Pedido #${x.number}${x.ext_name ? ` (Shopify ${x.ext_name})` : ''}`;
   const prods = `🛍️ ${itemsText(x.items).split('\n').join('\n🛍️ ')}`;
+  const emp = lineaEmpaque(codigoEmpaque(x.items));
   if (x.modo === 'agencia') {
     return [head, `👤 Nombre: ${x.nombre || ''}`, `🪪 DNI: ${x.dni || ''}`, `📱 Celular: ${x.celular || ''}`, `🏢 Sede Shalom: ${x.sede || ''}${x.ciudad ? ` (${x.ciudad})` : ''}`, prods,
-      `💰 Total: ${money(x.total)} · Adelanto: ${money(x.adelanto)} · Saldo: ${money(x.saldo)}`, x.notas ? `📝 ${x.notas}` : ''].filter(Boolean).join('\n');
+      `💰 Total: ${money(x.total)} · Adelanto: ${money(x.adelanto)} · Saldo: ${money(x.saldo)}`, x.notas ? `📝 ${x.notas}` : '', emp].filter(Boolean).join('\n');
   }
   return [head, `👤 Nombre: ${x.nombre || ''}`, `📱 Celular: ${x.celular || ''}`, `📍 Distrito: ${x.distrito || ''}${x.modo === 'ce_prov' && x.ciudad ? ` · ${x.ciudad}` : ''}`,
     `🏠 Dirección: ${x.direccion || ''}${x.referencia ? ` (Ref: ${x.referencia})` : ''}`, prods, x.adelanto > 0 ? `💰 Total: ${money(x.total)} · Adelanto: ${money(x.adelanto)} · Paga al recibir: ${money(x.saldo)}` : `💰 Total: ${money(x.total)} (paga al recibir)`,
-    `⏰ Entrega: ${x.entrega ? x.entrega.split('-').reverse().join('/') : ''} ${horario}`.trim(), x.notas ? `📝 ${x.notas}` : ''].filter(Boolean).join('\n');
+    `⏰ Entrega: ${x.entrega ? x.entrega.split('-').reverse().join('/') : ''} ${horario}`.trim(), x.notas ? `📝 ${x.notas}` : '', emp].filter(Boolean).join('\n');
 }
 
 const FIELDS = { nombre: 80, celular: 20, dni: 12, distrito: 60, direccion: 200, referencia: 200, ciudad: 60, sede: 160, notas: 1000, ad_id: 40, guia: 20, guia_codigo: 12, guia_qr: 200, courier: 10, rem: 20 };
@@ -498,17 +500,20 @@ export function formText(d, cfg) {
     return [`Pedido: ${prod} ✨`, '', `✅ Cantidad: ${units(items)}`, tallas ? `✅ Talla: ${tallas}` : null, cols ? `✅ Color: ${cols}` : null].filter((x) => x !== null).join('\n');
   };
   const pedido = [...grupos.values()].map(bloque).join('\n\n');
+  // Código de empaque al final (pedido de Jordan, 12 dic): «VES MAO L NEG/VIN» para pegar en la etiqueta
+  const cod = codigoEmpaque(d.items || [], cfg);
+  const empaque = cod ? ['', lineaEmpaque(cod)] : [];
   if (d.modo === 'agencia') {
     const adel = Number(d.adelanto) || 0;
     // La sede va al lado de Shalom / Olva (pedido de Jordan: lo pega así en su grupo)
     const cur = d.courier === 'olva' ? 'Olva' : 'Shalom';
     return [`${cur}: ${String(d.sede || '').trim() ? `${sedeCorta(d.sede)} ` : ''}🚚📦`, '', `➡️ Nombre: ${titulo(d.nombre || '')}`, `➡️ DNI: ${d.dni || ''}`, `➡️ CEL: ${String(d.celular || '').replace(/^51(?=9\d{8}$)/, '')}`, '', pedido, '',
-      `Monto total: ${money(d.total)}`, ...(adel ? [`Adelanto: ${money(adel)}`, `Monto restante: ${money(Math.max(0, d.total - adel))}`] : [])].join('\n');
+      `Monto total: ${money(d.total)}`, ...(adel ? [`Adelanto: ${money(adel)}`, `Monto restante: ${money(Math.max(0, d.total - adel))}`] : []), ...empaque].join('\n');
   }
   // Lima con el distrito al lado («Envío para: Lima - Los Olivos»)
   const dest = d.modo === 'ce_prov' && d.ciudad ? titulo(d.ciudad) : `Lima${String(d.distrito || '').trim() ? ` - ${titulo(String(d.distrito).trim())}` : ''}`;
   const lugar = [d.direccion, d.distrito, d.modo === 'ce_prov' ? d.ciudad : null].filter((x) => String(x || '').trim()).map(titulo).join(', ');
-  return [`Envío para: ${dest} 📦`, '', `➡️ Nombre: ${titulo(d.nombre || '')}`, `➡️ CEL: ${String(d.celular || '').replace(/^51(?=9\d{8}$)/, '')}`, `➡️ Dirección: ${lugar}`, '', pedido, '', `Monto total: ${money(d.total)}`].join('\n');
+  return [`Envío para: ${dest} 📦`, '', `➡️ Nombre: ${titulo(d.nombre || '')}`, `➡️ CEL: ${String(d.celular || '').replace(/^51(?=9\d{8}$)/, '')}`, `➡️ Dirección: ${lugar}`, '', pedido, '', `Monto total: ${money(d.total)}`, ...empaque].join('\n');
 }
 
 // Borrador desde la conversación: lo que guardó el bot + el chat

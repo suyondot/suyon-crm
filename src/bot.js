@@ -5,7 +5,8 @@ import { sendText, uploadMedia, sendMediaById, kindForMime, sendButtons, sendLis
 import { PROMPT_PANTALON, KNOWLEDGE_PANTALON, PROMPT_GENERICO } from './bot-template.js';
 import { iaAllowed, anthropicKeyFor } from './billetera.js';
 import { fechaValida, proximosDias, diaTexto, programarFecha, fechaRecordar } from './fecha.js';
-import { zonasSin, draftFromChat, insertOrder, cfgOf, cfgForChat, varsFromForm, modoFor, pedidoAbierto, preciosDeChat, lugarLima, parseColores, priceFor, storeColors, avisoCantidad, shape, itemsText, MODOS, addEvent, stockAhora } from './orders.js';
+import { zonasSin, draftFromChat, insertOrder, cfgOf, cfgForChat, varsFromForm, modoFor, pedidoAbierto, preciosDeChat, lugarLima, parseColores, priceFor, storeColors, avisoCantidad, shape, itemsText, MODOS, addEvent, stockAhora, itemsFromVars } from './orders.js';
+import { conCodigoEmpaque } from './empaque.js';
 import { agenciesNear, agenciesIn, agencyOptions, matchAgency, agenciesByPoint } from './shalom.js';
 const COURIER = { shalom: 'Shalom', olva: 'Olva' };
 import { onOrderCreated } from './automations.js';
@@ -1611,6 +1612,16 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
         if (!sede || /^\[/.test(sede) || (!corta && !/ — |\(/.test(sede))) return x;
         return `${pre}${cur}: ${corta || sedeCorta(sede)}${emo.startsWith(' ') ? emo : ` ${emo}`}`;
       }) };
+    });
+  }
+  // Código de empaque al final del formulario (pedido de Jordan, 12 dic): «📦 Código de empaque: VES MAO L NEG/VIN»
+  if (sendIt && Array.isArray(reply.mensajes)) {
+    const ecfg = cfgForChat(store, chat);
+    const own = storeColors(store);
+    reply.mensajes = reply.mensajes.map((m) => {
+      const t = String(m.texto || '');
+      const nuevo = conCodigoEmpaque(t, (x) => itemsFromVars(varsFromForm(x), ecfg, own), { ...ecfg, colores: [...(ecfg.colores || []), ...own] });
+      return nuevo === t ? m : { ...m, texto: nuevo };
     });
   }
   // Clienta de Lima con cobertura: si la IA dijo el día pero se olvidó el horario, se agrega (caso real Sally 8 dic)
