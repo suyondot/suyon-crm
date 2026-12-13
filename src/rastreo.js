@@ -2,7 +2,7 @@
 import { now, fail } from './util.js';
 import { track, trackSummary } from './shalom.js';
 import { shpKeyFor, shpCall } from './shalompro.js';
-import { provVigente } from './cobranza.js';
+import { provVigente, pagoAntes } from './cobranza.js';
 import { getOrder, addEvent } from './orders.js';
 import { setOrderStatus, soltarAvisoGuia } from './automations.js';
 import { fotoVirtual } from './guias.js';
@@ -79,6 +79,20 @@ async function aplicar(env, store, order, t, userId = null) {
         title: to === 'en_agencia' ? `📦 Llegó a la agencia: ${cur.nombre || `pedido #${cur.number}`}` : `✅ Ya recogió: ${cur.nombre || `pedido #${cur.number}`}`,
         body: to === 'en_agencia' ? [lugar, saldo ? `por cobrar S/${saldo}` : 'ya pagó todo', cur.guia_codigo && `código ${cur.guia_codigo}`].filter(Boolean).join(' · ') : [lugar, `pedido #${cur.number}`].filter(Boolean).join(' · '),
       }).catch(() => {});
+    }
+    // Ya había mandado la captura del pago mientras venía en camino: ahora que llegó, sale el 🔑 para que le pasen la clave
+    if (to === 'en_agencia' && cur.chat_id && (await pagoAntes(env, cur))) {
+      const ch = await env.DB.prepare('SELECT clave_dada_at FROM chats WHERE id = ?').bind(cur.chat_id).first();
+      if (!(ch?.clave_dada_at > (cur.enviado_at || cur.status_at || 0))) {
+        const t1 = Date.now();
+        await env.DB.prepare('UPDATE chats SET clave_at = ?, unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t1, t1, cur.chat_id).run();
+        await addEvent(env, cur.id, 'nota', '🔑 Llegó a la agencia y ya había mandado su pago · pásale la clave', userId);
+        await notify(env, store.id, {
+          kind: 'asesora', chatId: cur.chat_id, dedupe: true,
+          title: `🔑 ${cur.nombre || 'Una clienta'} ya pagó y su pedido llegó (pedido #${cur.number})`,
+          body: `Revisa el pago y pásale la clave. Pedido en ${cur.sede || 'su agencia'}.`,
+        }).catch(() => {});
+      }
     }
   }
   await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();

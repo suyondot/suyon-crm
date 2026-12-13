@@ -24,14 +24,22 @@ export const provVigente = (a = 'o') => {
 export const PREGUNTA_ESTADO = /(ya\s+lleg[oó]|cu[aá]ndo\s+(me\s+)?llega|cu[aá]ndo\s+sale|a[uú]n\s+no\s+(me\s+)?llega|todav[ií]a\s+no\s+(me\s+)?llega|no\s+(me\s+)?ha\s+llegado|no\s+llega|d[oó]nde\s+(est[aá]|va|se\s+encuentra)\s+mi\s+(pedido|paquete|encomienda)|estado\s+de\s+mi\s+(pedido|paquete|env[ií]o)|ya\s+(sali[oó]|enviaron|lo\s+enviaron|est[aá]\s+en\s+(la\s+)?agencia)|seguimiento|rastreo|lleg[oó]\s+mi\s+(pedido|paquete)|mi\s+pedido\s*\?)/i;
 const ANTES = ['enviado', 'en_camino']; // guía hecha, todavía no llega a la agencia
 
-// ¿La foto es la captura de un pago (Yape, Plin, Interbank, BCP, transferencia, depósito) o es otra cosa (sus prendas,
-// su paquete, un sticker)? Lo decide la IA mirando la foto: un pago trae un monto en soles, números de operación,
-// fecha y hora. Si no se puede saber (sin IA, sin foto, error) → se trata como pago (mejor revisar de más que perder un pago).
+// ¿La foto o el PDF es la captura de un pago (Yape, Plin, banco, depósito) o es otra cosa (sus prendas, su paquete, una
+// boleta o factura de compra, el ticket o la guía de Shalom/Olva)? Lo decide la IA mirando el archivo y el resultado queda
+// en messages.extra.img. Si no se puede saber (sin IA, sin archivo, error) → se trata como pago (mejor revisar de más).
 export async function tipoImagen(env, store, msgId) {
+  const guardar = async (tipo) => {
+    if (msgId) await env.DB.prepare("UPDATE messages SET extra = json_set(COALESCE(extra, '{}'), '$.img', ?) WHERE id = ?").bind(tipo, msgId).run().catch(() => {});
+    return tipo;
+  };
   try {
     if (!msgId) return 'pago';
     const m = await env.DB.prepare('SELECT media_key, media_mime FROM messages WHERE id = ?').bind(msgId).first();
-    if (!m?.media_key || !/^image\/(jpeg|png|webp|gif)$/.test(m.media_mime || '')) return 'pago';
+    const mime = String(m?.media_mime || '').split(';')[0].trim();
+    const esImg = /^image\/(jpeg|png|webp|gif)$/.test(mime);
+    const esPdf = mime === 'application/pdf';
+    if (m?.media_key && !esImg && !esPdf) return await guardar('otro'); // Word, Excel, audio…: no es la captura de un pago
+    if (!m?.media_key) return 'pago';
     if (!(await iaAllowed(env, store.id)).ok) return 'pago';
     const key = await anthropicKeyFor(env, store.id);
     if (!key) return 'pago';
@@ -41,13 +49,16 @@ export async function tipoImagen(env, store, msgId) {
     if (bytes.length > 4.5 * 1048576) return 'pago';
     let b = '';
     for (let i = 0; i < bytes.length; i += 0x8000) b += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const archivo = esPdf
+      ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: btoa(b) } }
+      : { type: 'image', source: { type: 'base64', media_type: mime, data: btoa(b) } };
     const res = await fetch((env.ANTHROPIC_API || 'https://api.anthropic.com') + '/v1/messages', {
       method: 'POST',
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({
         model: 'claude-haiku-5-5', max_tokens: 60,
-        system: 'CLASIFICA LA IMAGEN que mandó una clienta de una tienda de ropa en Perú. Responde SOLO un JSON: {"tipo":"pago"|"pedido"|"otro","monto":número o null}. "pago" = captura o foto de un pago o transferencia (Yape, Plin, Interbank, BCP, BBVA, Scotiabank, agente, depósito, voucher) donde se ve un monto de dinero (números grandes como S/ 59.00, número de operación, fecha y hora). "pedido" = foto de prendas, ropa, su paquete o la caja. "otro" = cualquier otra cosa (guía de envío, sticker, selfie, captura de un chat sin monto).',
-        messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: m.media_mime, data: btoa(b) } }, { type: 'text', text: '¿Qué es esta imagen?' }] }],
+        system: 'CLASIFICA EL ARCHIVO que mandó una clienta de una tienda de ropa en Perú para recoger su pedido. Responde SOLO un JSON: {"tipo":"pago"|"pedido"|"otro","monto":número o null}. "pago" = SOLO la constancia de que ELLA envió dinero: captura de Yape o Plin («¡Yapeaste!», «Pago exitoso»), transferencia o pago desde la app de un banco (Interbank, BCP, BBVA, Scotiabank…), voucher de depósito o de agente, con monto, fecha y número de operación. "pedido" = foto de prendas, ropa, su paquete o la caja. "otro" = todo lo demás, AUNQUE tenga montos: boleta o factura de compra, comprobante de la tienda, ticket, guía o constancia de envío de Shalom u Olva, rótulo, captura del rastreo, captura de un chat o de la web, sticker, selfie. Si dudas entre pago y otro, elige "otro".',
+        messages: [{ role: 'user', content: [archivo, { type: 'text', text: '¿Qué es este archivo?' }] }],
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -56,11 +67,20 @@ export async function tipoImagen(env, store, msgId) {
     await addSpend(env, 'anthropic', cost, store.timezone, store.id).catch(() => {});
     const txt = (data.content || []).map((c) => c.text || '').join('');
     const j = JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1));
-    return ['pago', 'pedido', 'otro'].includes(j.tipo) ? j.tipo : 'pago';
+    return await guardar(['pago', 'pedido', 'otro'].includes(j.tipo) ? j.tipo : 'pago');
   } catch (e) {
     console.error('tipoImagen', e);
     return 'pago';
   }
+}
+
+// ¿Ya mandó la captura de un pago después de que salió su guía? (la IA la marcó como pago)
+export async function pagoAntes(env, o) {
+  if (!o?.chat_id) return false;
+  const r = await env.DB.prepare(
+    "SELECT 1 FROM messages WHERE chat_id = ? AND direction = 'in' AND json_extract(extra, '$.img') = 'pago' AND created_at > ? LIMIT 1"
+  ).bind(o.chat_id, o.enviado_at || o.created_at || 0).first().catch(() => null);
+  return !!r;
 }
 
 async function responder(env, store, chat, o, text, auto) {
@@ -110,11 +130,11 @@ export async function cobranzaInbound(env, store, chat, { type, body, msgId }) {
   const saldo = Math.max(0, (o.total || 0) - (o.adelanto || 0));
   // ¿Es de verdad la captura de un pago? Si mandó la foto de sus prendas o de otra cosa no es «pide su clave»
   let tipo = null;
-  if (type === 'image') {
+  if (type === 'image' || type === 'document') {
     tipo = await tipoImagen(env, store, msgId);
     if (tipo !== 'pago') captura = false;
   }
-  const noEsPago = type === 'image' && tipo !== 'pago';
+  const noEsPago = (type === 'image' || type === 'document') && tipo !== 'pago';
   // Todavía no llega a la agencia: pregunta cómo va, pide la clave antes de tiempo o manda una foto que no es un pago
   // → se le responde «va en camino, te avisamos apenas llegue» y NO sale el 🔑 (la asesora no tiene que darle la clave aún)
   if (!llego && (estadoQ || clave || noEsPago)) {
@@ -124,6 +144,18 @@ export async function cobranzaInbound(env, store, chat, { type, body, msgId }) {
     await responder(env, store, chat, o, text, 'estado');
     // Una pregunta de estado ya quedó respondida; una foto o un pedido de clave lo puede querer ver la asesora
     await env.DB.prepare(`UPDATE chats SET bot_paused = 1, unread = ${estadoQ ? 0 : 'MAX(unread, 1)'}, updated_at = ? WHERE id = ?`).bind(t, chat.id).run();
+    await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+    return true;
+  }
+  // Pagó (captura de verdad) pero el paquete todavía no llega a la agencia: no se le promete la clave «enseguida».
+  // Se le agradece, se le dice que apenas llegue le avisamos y le pasamos la clave, y el equipo revisa el pago.
+  // Cuando el rastreo marque «en agencia», recién sale el 🔑 para la asesora (ver rastreo.js).
+  if (!llego && captura) {
+    const text = `¡Gracias${first ? `, ${first}` : ''}! 🙌 Recibimos tu captura ✅ Tu pedido todavía va en camino a ${sede} por ${courier} 🚚 Apenas llegue a tu agencia te avisamos por aquí y te pasamos tu clave 🔑`;
+    await responder(env, store, chat, o, text, 'pago_antes');
+    await env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, chat.id).run();
+    await cancelJobs(env, chat.id).catch(() => {});
+    await addEvent(env, o.id, 'nota', '📸 Mandó la captura del pago antes de que llegue · revisa el pago; al llegar a la agencia sale el 🔑');
     await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
     return true;
   }

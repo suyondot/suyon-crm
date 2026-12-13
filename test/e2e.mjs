@@ -49,7 +49,7 @@ const meta = http.createServer(async (req, res) => {
       return json(401, { error: { type: 'authentication_error', message: 'invalid x-api-key' } });
     }
     // ¿Captura de pago o foto de prendas? (la foto falsa de prendas trae «PRENDA» al final)
-    if (/CLASIFICA LA IMAGEN/.test(body.system || '')) {
+    if (/CLASIFICA (LA IMAGEN|EL ARCHIVO)/.test(body.system || '')) {
       const d = body.messages[0].content.find((x) => x.type === 'image')?.source?.data || '';
       const prenda = Buffer.from(d, 'base64').toString('latin1').includes('PRENDA');
       return json(200, { content: [{ type: 'text', text: JSON.stringify({ tipo: prenda ? 'pedido' : 'pago', monto: prenda ? null : 59 }) }], usage: { input_tokens: 300, output_tokens: 10 } });
@@ -1624,12 +1624,19 @@ try {
     const cbp = await call('GET', '/api/cobranzas');
     assert.equal(cbp.lista.find((x) => x.chat_id === ch.id)?.pide_clave, false, 'una foto de prendas no pide clave');
     assert.ok(!(await call('GET', `/api/stores/${store.id}/chats?filter=shalom`)).chats.find((x) => x.id === ch.id).clave_at, 'sin 🔑');
+    // Paga el saldo ANTES de que llegue: se le agradece, no se le promete la clave «enseguida» y no sale el 🔑 todavía
+    const nPa = toWa().length;
+    await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SHpa', timestamp: ts(), type: 'image', image: { id: 'MEDIA_IMG1', mime_type: 'image/jpeg' } }] }));
+    const pa = await until(async () => toWa().slice(nPa).find((x) => /Recibimos tu captura/.test(x.body.text?.body || '')));
+    assert.match(pa.body.text.body, /todavía va en camino a Trujillo Av España/);
+    assert.ok(!/enseguida/.test(pa.body.text.body), 'no promete la clave enseguida');
+    assert.ok(!(await call('GET', `/api/stores/${store.id}/chats?filter=shalom`)).chats.find((x) => x.id === ch.id).clave_at, 'sin 🔑 hasta que llegue');
     await call('PATCH', `/api/pedidos/${p.id}`, { status: 'en_agencia' });
     await call('POST', '/__test/jobs?shift=' + 2 * 60e3);
     const a = await until(async () => toWa().find((x) => /listo para recoger/.test(x.body.text?.body || '')));
     assert.match(a.body.text.body, /buenos días|buenas tardes|buenas noches/);
-    assert.match(a.body.text.body, /monto restante de \*S\/\d+/);
-    assert.match(a.body.text.body, /te pasamos la clave enseguida/);
+    assert.match(a.body.text.body, /ya recibimos la captura de tu pago/, 'si ya pagó no se le vuelve a pedir');
+    assert.match(a.body.text.body, /te pasamos tu clave/);
     // Manda la captura del saldo: el bot no da la clave, dice que la asesora se la manda y queda 🔑 arriba
     await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH2', timestamp: ts(), type: 'image', image: { id: 'MEDIA_IMG1', mime_type: 'image/jpeg' } }] }));
     const rep = await until(async () => toWa().find((x) => /te mandará la clave enseguida/.test(x.body.text?.body || '')));

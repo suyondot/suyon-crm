@@ -6,6 +6,7 @@ import { sendPurchase } from './capi.js';
 import { sendConversion, CONFIRMADOS } from './conversiones.js';
 import { provinciaSiguiente, preguntarColores, limaConfirmada, quiereCambiar, iniciarCambio } from './provincia.js';
 import { shape, itemsText, cfgOf, normPhone, addEvent, getOrder, ESTADOS, VENDIDO } from './orders.js';
+import { pagoAntes } from './cobranza.js';
 
 export const AUTOS = [
   { key: 'confirmar', title: 'Confirmar pedido contra entrega (Lima)', when: 'Entra un pedido de Shopify para contraentrega. Al tocar «Sí» queda Confirmado y sube con 📌 para agendarlo; con «No» queda ATENDER PENDIENTE.', cat: 'UTILITY',
@@ -98,7 +99,11 @@ async function varsFor(env, store, { order, cart }) {
   const saludo = hr >= 5 && hr < 12 ? 'buenos días' : hr < 19 && hr >= 12 ? 'buenas tardes' : 'buenas noches';
   const courier = o.courier === 'olva' ? 'Olva' : 'Shalom';
   const yapeTxt = s.pay_yape ? ` al Yape/Plin *${s.pay_yape}*${s.pay_titular ? ` a nombre de *${s.pay_titular}*` : ''}` : '';
-  const pago = o.saldo > 0
+  // Si ya mandó la captura del pago mientras venía en camino, al llegar no se le vuelve a pedir
+  const yaPago = o.modo === 'agencia' && o.saldo > 0 && (await pagoAntes(env, o));
+  const pago = yaPago
+    ? 'ya recibimos la captura de tu pago ✅ En un momento te pasamos tu clave 🔑'
+    : o.saldo > 0
     ? `abonar el monto restante de *${money(o.saldo)}*${yapeTxt} 📲 Mándanos la captura por aquí y te pasamos la clave enseguida 🔑`
     : 'escríbenos por aquí: tu pedido ya está pagado ✅ y te pasamos la clave enseguida 🔑';
   const cuando = o.modo === 'agencia' ? `Sale por Shalom hacia ${o.sede ? titulo(o.sede) : 'tu sede'} y te avisamos cuando llegue 🚚` : `Te llega ${entrega}, ${s.entrega_horario} 🛵`;
