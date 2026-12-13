@@ -7,7 +7,7 @@ import {
   MODOS, ESTADOS, FLUJO, VENDIDO, PERDIDO, cfgOf, DEFAULT_CFG, cleanOrder, insertOrder, getOrder, shape, draftFromChat, formText, varsFromForm, storeColors, defaultEntrega, addEvent, orderText, firstStatus, pedidoAbierto, stockAhora,
 } from './orders.js';
 import { convOf, CONV_DEFAULT } from './conversiones.js';
-import { loadAutos, saveAuto, submitTemplate, syncTemplates, setOrderStatus, onOrderCreated, AUTO_VARS, prevFrom } from './automations.js';
+import { loadAutos, saveAuto, submitTemplate, syncTemplates, setOrderStatus, onOrderCreated, AUTO_VARS, prevFrom, queueAuto } from './automations.js';
 import { ensureDataset, backfillPurchases } from './capi.js';
 import { trackOrder } from './rastreo.js';
 import { loadSettings } from './bot.js';
@@ -531,7 +531,23 @@ r.post('/admin/avisos', async (c) => {
     }
     out.push({ key, on: a.on, tpl: a.tpl_name, estado: a.tpl_status, anterior: a.tpl_prev?.name || null });
   }
-  return c.json({ store: st.name, avisos: out });
+  // pendientes: guías que salieron con el aviso «Guía enviada» apagado (últimos 3 días, aún en camino) → se les manda
+  // ahora, en fila (1 cada 2 min por número, de 8 a. m. a 10 p. m.). Nunca dos veces al mismo pedido.
+  let pendientes = null;
+  if (b.pendientes && keys.includes('enviado')) {
+    const { results } = await c.env.DB.prepare(
+      `SELECT o.id, o.number, o.nombre FROM orders o
+        WHERE o.store_id = ? AND o.modo = 'agencia' AND o.status IN ('enviado', 'en_camino') AND o.guia IS NOT NULL
+          AND COALESCE(o.aviso_espera, 0) = 0 AND COALESCE(o.enviado_at, o.status_at) > ?
+          AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = o.chat_id AND m.direction = 'out' AND m.extra LIKE '%"auto":"enviado"%' AND m.created_at > COALESCE(o.enviado_at, o.status_at) - 60000)
+          AND NOT EXISTS (SELECT 1 FROM order_jobs j WHERE j.order_id = o.id AND j.kind = 'auto:enviado' AND j.canceled_at IS NULL)
+        ORDER BY o.id`
+    ).bind(st.id, now() - 3 * 864e5).all();
+    pendientes = results.map((o) => ({ id: o.id, n: o.number, nombre: o.nombre }));
+    const a = (await loadAutos(c.env, st.id)).find((x) => x.key === 'enviado');
+    if (b.run && a?.on) for (const o of results) await queueAuto(c.env, st, o, 'enviado');
+  }
+  return c.json({ store: st.name, avisos: out, pendientes });
 });
 
 r.post('/stores/:id/autos/sync', async (c) => {

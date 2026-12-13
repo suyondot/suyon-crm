@@ -254,7 +254,7 @@ export async function onOrderStatus(env, store, order, prev) {
 // (pedido de Jordan: si sube 50 guías, que salgan pausadas para que WhatsApp no lo tome como spam)
 export const PAUSA_AVISOS = 2 * 60e3;
 const EN_FILA = ['enviado', 'en_agencia'];
-async function queueAuto(env, store, order, key) {
+export async function queueAuto(env, store, order, key) {
   const a = (await loadAutos(env, store.id)).find((x) => x.key === key);
   if (!a?.on) return;
   // Guía creada desde Control Total: todavía no se deja el paquete en Shalom → el aviso espera al rastreo
