@@ -972,6 +972,28 @@ export const MIGRATIONS = [
       `UPDATE bot_settings SET ia_follow_text = REPLACE(ia_follow_text, 'Nombre y apellido:' || char(10) || 'Dirección:', 'Nombre:' || char(10) || 'Dirección:') WHERE ia_follow_text LIKE '%Nombre y apellido:%'`,
     ],
   },
+  {
+    id: 58,
+    name: 'tienda10_short_jean',
+    // 12 dic 2026 (Jordan): la tienda 10 vende un SHORT de jean stretch, no un jean largo (se confundía con sirena y pitillo)
+    sql: (() => {
+      const R = [
+        ['Jean Stretch', 'Short Jean Stretch'], ['JEAN STRETCH', 'SHORT JEAN STRETCH'], ['jean stretch', 'short jean stretch'],
+        [' jeans', ' shorts'], ['1 jean', '1 short'], ['cada jean', 'cada short'], ['tu jean', 'tu short'],
+        ['un jean súper', 'un short jean súper'], ['Jean y precios', 'Short y precios'],
+        ['"Deseo mi short jean stretch"', '"Deseo mi jean stretch","Deseo mi short jean"'],
+      ];
+      const rep = (col) => R.reduce((e, [a, b]) => `REPLACE(${e}, '${a}', '${b}')`, col);
+      const aviso = `char(10) || char(10) || '## IMPORTANTE: ES UN SHORT' || char(10) || 'El producto es un SHORT de jean stretch (un short en material jean, súper stretch). Llámalo siempre "short jean" o "short", nunca "pantalón" ni solo "jean". Si pregunta si es pantalón o jean largo: "Es un short, preciosa 😊 de jean súper stretch" y retoma.'`;
+      return [
+        `UPDATE bot_settings SET ia_prompt = ${rep('ia_prompt')} || ${aviso}, ia_knowledge = ${rep('ia_knowledge')}, ia_follow_text = ${rep('ia_follow_text')} WHERE store_id = 10 AND ia_prompt LIKE '%Jean Stretch%'`,
+        `UPDATE bot_flows SET name = ${rep('name')}, graph = ${rep('graph')} WHERE store_id = 10`,
+        `UPDATE quick_replies SET texto = ${rep('texto')} WHERE store_id = 10 AND texto LIKE '%Jean Stretch%'`,
+        `UPDATE stores SET name = 'Short Jean Stretch', order_cfg = REPLACE(order_cfg, '"Jean Stretch"', '"Short Jean Stretch"'), ganancia_cfg = REPLACE(ganancia_cfg, '"Jean Stretch"', '"Short Jean Stretch"'), rev = rev + 1 WHERE id = 10 AND name = 'Jean Stretch'`,
+        `UPDATE orders SET items = REPLACE(items, '"Jean Stretch"', '"Short Jean Stretch"') WHERE store_id = 10 AND items LIKE '%"Jean Stretch"%'`,
+      ];
+    })(),
+  },
 ];
 
 let ready = null;
