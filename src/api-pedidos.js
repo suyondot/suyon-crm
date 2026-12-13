@@ -558,7 +558,14 @@ r.post('/admin/avisos', async (c) => {
       }
     }
   }
-  return c.json({ store: st.name, avisos: out, pendientes });
+  // ver_fila: cómo va la fila de avisos de esta tienda (últimas 24 h) y sus últimos avisos al equipo
+  let fila = null;
+  if (b.ver_fila) {
+    const { results: jobs } = await c.env.DB.prepare("SELECT j.order_id, o.number, j.kind, j.run_at, j.done_at, j.canceled_at FROM order_jobs j LEFT JOIN orders o ON o.id = j.order_id WHERE j.store_id = ? AND j.kind LIKE 'auto:%' AND j.created_at > ? ORDER BY j.id DESC LIMIT 30").bind(st.id, now() - 864e5).all();
+    const { results: avisos } = await c.env.DB.prepare('SELECT title, body, created_at FROM notifications WHERE store_id = ? ORDER BY id DESC LIMIT 10').bind(st.id).all();
+    fila = { jobs, avisos };
+  }
+  return c.json({ store: st.name, avisos: out, pendientes, fila });
 });
 
 r.post('/stores/:id/autos/sync', async (c) => {
