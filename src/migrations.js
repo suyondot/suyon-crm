@@ -994,6 +994,21 @@ export const MIGRATIONS = [
       ];
     })(),
   },
+  {
+    id: 59,
+    name: 'tienda10_a_angelo',
+    // 13 dic 2026 (Jordan): la tienda 10 (967, Short Jean Stretch) pasa a la empresa de Angelo (suyonangelo@gmail.com,
+    // dueño = administrador total). Jordan deja de verla: sale de sus «Mis tiendas». Igual que la tienda 4 el 10 dic.
+    sql: [
+      `UPDATE stores SET company_id = 2, rev = rev + 1 WHERE id = 10 AND company_id = 1
+         AND EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.company_id = 2 AND m.role = 'dueno' AND lower(u.email) = 'suyonangelo@gmail.com')`,
+      `DELETE FROM member_stores WHERE store_id = 10 AND (SELECT company_id FROM stores WHERE id = 10) = 2
+         AND user_id NOT IN (SELECT user_id FROM memberships WHERE company_id = 2)`,
+      `UPDATE users SET mis_tiendas = (SELECT json_group_array(value) FROM json_each(users.mis_tiendas) WHERE value != 10)
+         WHERE mis_tiendas IS NOT NULL AND json_valid(mis_tiendas) AND EXISTS (SELECT 1 FROM json_each(users.mis_tiendas) WHERE value = 10)
+         AND (SELECT company_id FROM stores WHERE id = 10) = 2`,
+    ],
+  },
 ];
 
 let ready = null;
