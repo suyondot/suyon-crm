@@ -508,6 +508,8 @@ r.post('/admin/avisos', async (c) => {
   if (!st) fail(404, 'No existe esa tienda.');
   const keys = (b.keys || []).map(String);
   const from = b.from ? await loadAutos(c.env, Number(b.from)) : null;
+  // sync: trae de Meta el estado de sus plantillas (aprobada / en revisión) antes de responder
+  if (b.sync && st.status === 'activo' && st.waba_id) await syncTemplates(c.env, st).catch(() => {});
   const out = [];
   for (const key of keys) {
     let a = (await loadAutos(c.env, st.id)).find((x) => x.key === key);
