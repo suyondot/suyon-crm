@@ -282,7 +282,7 @@ function aLaHora(t, tz, dias, h) {
   const guess = Date.UTC(p.y, p.mo - 1, p.d, h);
   return guess - tzOffset(guess, tz);
 }
-async function programarCobro(env, store, order) {
+export async function programarCobro(env, store, order) {
   const tz = store.timezone || 'America/Lima';
   const t = now();
   await env.DB.prepare("UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND kind IN ('cobro', 'cobro7') AND done_at IS NULL AND canceled_at IS NULL").bind(t, order.id).run();
