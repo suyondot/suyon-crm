@@ -151,6 +151,10 @@ const meta = http.createServer(async (req, res) => {
       if (p === 'shpro/track') return json(200, one(body));
       return json(200, (body.orders || []).map(one));
     }
+    if (p.startsWith('shpro/account/dni/')) {
+      if (!url.searchParams.get('instanceId')) return json(400, { error: 'falta instanceId' });
+      return p.endsWith('/43330009') ? json(200, { success: true, data: { nombres: 'ROSA ELENA', apellidoPaterno: 'QUISPE', apellidoMaterno: 'MAMANI' } }) : json(404, { success: false, message: 'DNI no encontrado' });
+    }
     if (p === 'shpro/account/register') return json(200, { success: true, data: { guia: 51000000, codigo: 'UN1', ose_id: 990, precio: 8 } });
     return json(404, { error: 'no existe' });
   }
@@ -3031,6 +3035,23 @@ try {
       const cob = (await call('GET', '/api/cobranzas')).lista.find((x) => x.id === oid);
       assert.equal(cob?.clave_recojo, esperada);
       assert.equal((await call('POST', '/api/guias-pro/crear', { items: [{ order_id: oid, store_id: sid }] })).resultados[0].ok, false, 'no se crea dos veces');
+      // DNI mal escrito: se revisa con Shalom y se arregla desde «Crear guías» sin abrir el pedido
+      {
+        const fm = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Rosa Quispe\nDNI: 4333009\nCel: 912 000 021' });
+        const mid = fm.resultados[0].id;
+        let fila = (await call('GET', '/api/guias-pro')).lista.find((x) => x.order_id === mid);
+        assert.ok(fila?.falta.includes('DNI'), JSON.stringify(fila));
+        assert.match((await call('POST', '/api/guias-pro/datos', { order_id: mid, store_id: sid, dni: '43330' })).error || '', /8 números/);
+        const rv = await call('POST', '/api/guias-pro/datos', { order_id: mid, store_id: sid, dni: '43330009' });
+        assert.equal(rv.reniec?.nombre, 'ROSA ELENA QUISPE MAMANI', JSON.stringify(rv));
+        assert.ok(rv.reniec.coinciden >= 2);
+        assert.match((await call('POST', '/api/guias-pro/datos', { order_id: mid, store_id: sid, dni: '43330003' })).reniec?.error || '', /no encontró/);
+        const gd = await call('POST', '/api/guias-pro/datos', { order_id: mid, store_id: sid, dni: '43330009', guardar: true, verificado: rv.reniec.nombre });
+        assert.deepEqual(gd.fila?.falta, [], JSON.stringify(gd));
+        assert.equal(gd.fila.dni, '43330009');
+        const pdm = (await call('GET', `/api/pedidos/${mid}`)).pedido;
+        assert.equal(pdm.dni, '43330009');
+      }
       // Rastreo con la Shalom API nueva: una guía sola al crearla y luego en lote (1 operación por 50)
       const antes = calls.filter((x) => x.path === 'shpro/track/batch').length;
       const tj = await call('POST', '/__test/jobs?track=1');

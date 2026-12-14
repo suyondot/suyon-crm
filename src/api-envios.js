@@ -10,7 +10,7 @@ import { listaCobranzas } from './cobranza.js';
 import { controlGuias } from './control-guias.js';
 import { misTiendas } from './api-reportes.js';
 import { guardarFotoGuia } from './guias.js';
-import { porCrear, crearGuias, cfgEfectivo, claveDelDia } from './crearguias.js';
+import { porCrear, crearGuias, cfgEfectivo, claveDelDia, filaCrear, nombreDeDni, cuantasCoinciden, corregirDatos, pedidoParaGuia } from './crearguias.js';
 import { shpInstanceFor, shpKeyFor } from './shalompro.js';
 import { leerBoleta, cruzarOlva } from './olva-boleta.js';
 import { guardarPend, resolverPend, marcarPend, listaPend } from './guias-pend.js';
@@ -371,6 +371,31 @@ r.get('/guias-pro', async (c) => {
     contenido: cfg?.contenido || null,
     clave_hoy: cfg?.claves ? claveDelDia(cfg.claves) : null,
   });
+});
+// Arreglar el DNI (o celular / nombre) de un pedido sin salir de «Crear guías».
+// guardar: false → solo revisa el DNI con Shalom y dice de quién es; guardar: true → lo pone en el pedido.
+r.post('/guias-pro/datos', async (c) => {
+  const u = await requireUser(c);
+  const todas = await tiendasGuias(c);
+  const b = await body(c);
+  const st = todas.find((s) => s.id === Number(b.store_id));
+  if (!st) fail(404, 'No encontré esa tienda.');
+  let o = await pedidoParaGuia(c.env, Number(b.order_id), st.id);
+  if (!o || o.modo !== 'agencia') fail(404, 'No encontré ese pedido de agencia.');
+  if (o.guia) fail(400, `El pedido #${o.number} ya tiene guía.`);
+  const dni = String(b.dni || '').replace(/\D/g, '');
+  if (dni && !/^(\d{8}|\d{9,12})$/.test(dni)) fail(400, 'El DNI tiene 8 números (el carnet de extranjería 9 o 12).');
+  // De quién es el DNI (solo DNI peruano de 8)
+  let reniec = null;
+  if (dni.length === 8 && !b.guardar) {
+    reniec = await nombreDeDni(c.env, st.company_id, dni);
+    if (reniec.nombre) reniec.coinciden = cuantasCoinciden(o.nombre, reniec.nombre);
+  }
+  if (!b.guardar) return c.json({ ok: true, reniec });
+  await corregirDatos(c.env, o, { dni, celular: b.celular, nombre: b.nombre, verificado: b.verificado }, u.id);
+  o = await pedidoParaGuia(c.env, o.id, st.id);
+  await bump(c.env, st.id);
+  return c.json({ ok: true, fila: await filaCrear(c.env, o, st.name) });
 });
 r.post('/guias-pro/crear', async (c) => {
   const u = await requireUser(c);

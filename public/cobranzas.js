@@ -330,7 +330,7 @@ async function abrirCrear(content) {
     const ayer = new Date(Date.now() - 5 * 3600e3);
     ayer.setUTCHours(0, 0, 0, 0);
     const desde = ayer.getTime() + 5 * 3600e3 - 864e5;
-    CB.cg = { ...d, desde, sel: new Set(d.lista.filter((x) => !x.falta.length && !x.creando && x.agendado_at >= desde).map((x) => x.order_id)), rango: false, ancla: null, ult: null, tramo: null };
+    CB.cg = { ...d, desde, sel: new Set(d.lista.filter((x) => !x.falta.length && !x.creando && x.agendado_at >= desde).map((x) => x.order_id)), rango: false, ancla: null, ult: null, tramo: null, fix: {} };
   } catch (er) {
     CB.cg = { error: er.message };
   }
@@ -360,11 +360,77 @@ function panelCrear() {
     ${g.lista.length ? `<div class="cglist${g.rango ? ' rango' : ''}">${g.lista.map((x, i) => {
       const extremo = g.ancla === i ? ' ancla' : g.tramo && (i === g.tramo[0] || i === g.tramo[1]) ? ' tope' : '';
       const dentro = g.tramo && i >= g.tramo[0] && i <= g.tramo[1] ? ' entra' : '';
-      return `<label class="cgrow${x.falta.length ? ' bad' : ''}${extremo}${dentro}" data-cgrow="${i}"><span class="cgn">${i + 1}</span><input type="checkbox" data-cgsel="${x.order_id}" data-cgi="${i}" ${g.sel.has(x.order_id) ? 'checked' : ''} ${x.falta.length || x.creando ? 'disabled' : ''}>
-      <span><b>${e(x.nombre || 'Sin nombre')}</b> · #${x.number} · ${e(x.tienda)} · ${x.prendas} prenda${x.prendas === 1 ? '' : 's'} · <span class="${x.agendado_at < g.desde ? 'needb' : 'note'}">agendado ${e(cuando(x.agendado_at))}</span>${g.ancla === i ? ' <b class="cgtag">Desde aquí</b>' : ''}<br><small>${x.agencia ? `📍 ${e(x.agencia.name)}` : `⚠️ Agencia: «${e(x.sede || 'vacía')}»`}${x.falta.length ? ` · <b>Falta ${e(x.falta.join(', '))}</b> (corrígelo en el pedido)` : ''}${x.creando ? ' · creándose…' : ''}</small></span></label>`;
+      const arreglo = x.creando ? '' : cajaArreglo(g, x);
+      return `<div class="cgrow${x.falta.length ? ' bad' : ''}${extremo}${dentro}${arreglo ? ' confix' : ''}" data-cgrow="${i}"><label class="cglab"><span class="cgn">${i + 1}</span><input type="checkbox" data-cgsel="${x.order_id}" data-cgi="${i}" ${g.sel.has(x.order_id) ? 'checked' : ''} ${x.falta.length || x.creando ? 'disabled' : ''}>
+      <span><b>${e(x.nombre || 'Sin nombre')}</b> · #${x.number} · ${e(x.tienda)} · ${x.prendas} prenda${x.prendas === 1 ? '' : 's'} · <span class="${x.agendado_at < g.desde ? 'needb' : 'note'}">agendado ${e(cuando(x.agendado_at))}</span>${g.ancla === i ? ' <b class="cgtag">Desde aquí</b>' : ''}<br><small>${x.agencia ? `📍 ${e(x.agencia.name)}` : `⚠️ Agencia: «${e(x.sede || 'vacía')}»`}${x.dni ? ` · DNI ${e(x.dni)}` : ''}${x.falta.length ? ` · <b>Falta ${e(x.falta.join(', '))}</b>${arreglo ? ' 👉' : ' (corrígelo en el pedido)'}` : ''}${x.creando ? ' · creándose…' : ''}</small></span></label>${arreglo}</div>`;
     }).join('')}</div>` : '<p>No hay pedidos agendados (Validado) sin guía.</p>'}
     ${g.lista.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="iconbtn btn-solid" data-cgcrear ${n ? '' : 'disabled'}>Crear ${n} guía${n === 1 ? '' : 's'}</button><button class="iconbtn sm" data-cgtodo>${n ? 'Quitar todas' : 'Elegir todas'}</button></div>` : ''}
   </div>`;
+}
+// ✏️ Caja al costado para arreglar el DNI (y celular / nombre) sin salir: revisar con Shalom → «Sí, regístralo así»
+const soloNum = (v) => String(v || '').replace(/\D/g, '');
+function cajaArreglo(g, x) {
+  const pide = ['DNI', 'celular', 'nombre'].filter((k) => x.falta.includes(k));
+  if (!pide.length) return '';
+  const f = (g.fix ||= {})[x.order_id] || {};
+  const val = (k, def) => e(f[k] ?? def);
+  const sug = (k) => (x.sugerencias?.[k] || []).map((n) => `<button class="cgsug" data-cgsug="${x.order_id}:${k}:${n}" title="Lo escribió en su chat">💬 ${e(n)}</button>`).join('');
+  const dni = soloNum(f.dni ?? x.dni);
+  const r = f.reniec;
+  return `<div class="cgfix" data-cgfix="${x.order_id}">
+    <b class="cgfixt">✏️ Arréglalo aquí</b>
+    ${pide.includes('DNI') ? `<div class="cgfrow"><span>DNI</span><input data-cgfx="${x.order_id}:dni" inputmode="numeric" maxlength="12" placeholder="8 números" value="${val('dni', soloNum(x.dni))}">${dni.length === 8 ? `<button class="iconbtn sm" data-cgrev="${x.order_id}" ${f.busy ? 'disabled' : ''}>🔎 Revisar</button>` : ''}</div>
+      <small class="note">Tiene: «${e(x.dni || 'vacío')}»${dni.length && dni.length !== 8 && !/^\d{9,12}$/.test(dni) ? ` · <b class="needb">${dni.length} números: el DNI tiene 8</b>` : ''}</small>${sug('dni') ? `<div class="cgsugs">En su chat escribió: ${sug('dni')}</div>` : ''}` : ''}
+    ${pide.includes('celular') ? `<div class="cgfrow"><span>Celular</span><input data-cgfx="${x.order_id}:celular" inputmode="numeric" maxlength="12" placeholder="9 números" value="${val('celular', soloNum(x.celular))}"></div>${sug('celular') ? `<div class="cgsugs">En su chat: ${sug('celular')}</div>` : ''}` : ''}
+    ${pide.includes('nombre') || (r?.nombre && !r.coinciden) ? `<div class="cgfrow"><span>Nombre</span><input data-cgfx="${x.order_id}:nombre" maxlength="80" placeholder="Nombre y apellido" value="${val('nombre', x.nombre || '')}"></div>` : ''}
+    ${r ? (r.nombre ? `<div class="cgreniec${r.coinciden ? ' ok' : ' warn'}">🪪 Ese DNI es de <b>${e(r.nombre)}</b><br>${r.coinciden ? '✅ Coincide con el pedido.' : `⚠️ El pedido dice «${e(x.nombre || 'sin nombre')}». La guía sale a nombre del dueño del DNI.`}${!r.coinciden ? ` <button class="iconbtn sm" data-cgusar="${x.order_id}">Usar este nombre</button>` : ''}</div>` : `<div class="cgreniec warn">${e(r.error)}</div>`) : ''}
+    ${f.err ? `<div class="cgreniec warn">${e(f.err)}</div>` : ''}
+    <button class="iconbtn btn-solid sm" data-cgok="${x.order_id}" ${f.busy ? 'disabled' : ''}>✅ Sí, regístralo así</button>
+  </div>`;
+}
+async function revisarDni(content, id) {
+  const g = CB.cg;
+  const x = g.lista.find((y) => y.order_id === id);
+  const f = (g.fix[id] ||= {});
+  const dni = soloNum(f.dni ?? x.dni);
+  if (dni.length !== 8) return H.toast('El DNI tiene 8 números.');
+  Object.assign(f, { busy: true, err: '' });
+  drawCg(content);
+  try {
+    const r = await H.api('POST', '/guias-pro/datos', { order_id: id, store_id: x.store_id, dni });
+    f.reniec = r.reniec || { error: 'No se pudo revisar ese DNI.' };
+    f.reniecDe = dni;
+  } catch (er) {
+    f.err = er.message;
+  }
+  f.busy = false;
+  drawCg(content);
+}
+async function guardarArreglo(content, id) {
+  const g = CB.cg;
+  const i = g.lista.findIndex((y) => y.order_id === id);
+  const x = g.lista[i];
+  const f = (g.fix[id] ||= {});
+  const b = { order_id: id, store_id: x.store_id, guardar: true };
+  if (x.falta.includes('DNI') || f.dni != null) b.dni = soloNum(f.dni ?? x.dni);
+  if (f.celular != null) b.celular = soloNum(f.celular);
+  if (f.nombre != null) b.nombre = f.nombre;
+  if (f.reniec?.nombre && f.reniecDe === b.dni) b.verificado = f.reniec.nombre;
+  Object.assign(f, { busy: true, err: '' });
+  drawCg(content);
+  try {
+    const r = await H.api('POST', '/guias-pro/datos', b);
+    g.lista[i] = r.fila;
+    delete g.fix[id];
+    if (!r.fila.falta.length) {
+      g.sel.add(id);
+      H.toast(`✅ #${x.number} ${x.nombre || ''} listo · ya está marcado para crear su guía`);
+    } else H.toast(`Guardado. Todavía falta: ${r.fila.falta.join(', ')}`);
+  } catch (er) {
+    f.err = er.message;
+    f.busy = false;
+  }
+  drawCg(content);
 }
 // Día y hora en que se agendó (hora de Lima), para saber dónde empieza y dónde termina el rango
 const cuando = (t) => new Date(t).toLocaleString('es-PE', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'America/Lima' });
@@ -977,6 +1043,33 @@ function draw(content) {
     fo.value = '';
     if (f) subirBoleta(content, f);
   };
+  // Lo escrito en las cajas ✏️ se guarda (no se pierde si la pantalla se refresca); Enter = revisar o registrar
+  content.oninput = (ev) => {
+    const t = ev.target.closest?.('[data-cgfx]');
+    if (!t || !CB.cg) return;
+    const [id, k] = t.dataset.cgfx.split(':');
+    const f = ((CB.cg.fix ||= {})[id] ||= {});
+    f[k] = t.value;
+    if (k === 'dni') {
+      const n = soloNum(t.value);
+      const box = t.closest('.cgfrow');
+      if (f.reniec && f.reniecDe !== n) delete f.reniec;
+      if (box && (n.length === 8) !== !!box.querySelector('[data-cgrev]')) {
+        drawCg(content);
+        const el = content.querySelector(`[data-cgfx="${id}:dni"]`);
+        if (el) el.focus(), el.setSelectionRange(el.value.length, el.value.length);
+      }
+    }
+  };
+  content.onkeydown = (ev) => {
+    const t = ev.target.closest?.('[data-cgfx]');
+    if (!t || ev.key !== 'Enter') return;
+    ev.preventDefault();
+    const [id, k] = t.dataset.cgfx.split(':');
+    const f = CB.cg.fix[id] || {};
+    if (k === 'dni' && soloNum(t.value).length === 8 && !f.reniec) return revisarDni(content, Number(id));
+    return guardarArreglo(content, Number(id));
+  };
   content.onclick = (ev) => {
     if (ev.target.closest('[data-obx]')) return ((CB.ob = null), draw(content));
     if (ev.target.closest('[data-obenviar]')) return enviarOlva(content);
@@ -1027,6 +1120,27 @@ function draw(content) {
       marcarTramo(g, a - 1, b - 1);
       return drawCg(content);
     }
+    // ✏️ Arreglar el DNI al costado
+    const rv = ev.target.closest('[data-cgrev]');
+    if (rv) return revisarDni(content, Number(rv.dataset.cgrev));
+    const okb = ev.target.closest('[data-cgok]');
+    if (okb) return guardarArreglo(content, Number(okb.dataset.cgok));
+    const sg = ev.target.closest('[data-cgsug]');
+    if (sg) {
+      const [id, k, n] = sg.dataset.cgsug.split(':');
+      const f = (CB.cg.fix[id] ||= {});
+      f[k] = n;
+      if (k === 'dni') delete f.reniec;
+      return k === 'dni' && n.length === 8 ? revisarDni(content, Number(id)) : drawCg(content);
+    }
+    const us = ev.target.closest('[data-cgusar]');
+    if (us) {
+      const f = CB.cg.fix[us.dataset.cgusar];
+      f.nombre = f.reniec.nombre;
+      f.reniec = { ...f.reniec, coinciden: 1 };
+      return drawCg(content);
+    }
+    if (ev.target.closest('.cgfix')) return;
     // Modo «desde – hasta» o Shift + clic: la fila entera marca el rango (no se marca/desmarca una sola)
     const fila = ev.target.closest('[data-cgrow]');
     if (fila && CB.cg && (CB.cg.rango || (ev.shiftKey && CB.cg.ult != null))) {

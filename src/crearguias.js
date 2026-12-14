@@ -155,33 +155,122 @@ export async function agenciaDe(env, o) {
 const ESTADOS_OK = ['validado'];
 
 // Pedidos de agencia (Shalom) agendados sin guía, listos para crear guía, en estas tiendas
+const COLS_CREAR = 'id, store_id, chat_id, number, nombre, dni, celular, sede, ciudad, items, total, adelanto, courier, status, status_at, created_at, guia_creando';
 export async function porCrear(env, stores) {
   if (!stores.length) return [];
   const ids = stores.map((s) => s.id);
   const { results } = await env.DB.prepare(
-    `SELECT id, store_id, number, nombre, dni, celular, sede, ciudad, items, total, adelanto, courier, status, status_at, created_at, guia_creando
+    `SELECT ${COLS_CREAR}
      FROM orders WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia' AND status IN ('validado') AND guia IS NULL
        AND COALESCE(courier, 'shalom') = 'shalom' AND COALESCE(status_at, created_at) > ? ORDER BY COALESCE(status_at, created_at) DESC LIMIT 300`
   ).bind(...ids, now() - 7 * 864e5).all();
   const name = Object.fromEntries(stores.map((s) => [s.id, s.name]));
   const out = [];
-  for (const o of results) {
-    const ag = await agenciaDe(env, o);
-    const falta = [];
-    if (!/^(\d{8}|\d{9,12})$/.test(dig(o.dni))) falta.push('DNI');
-    if (!/^9\d{8}$/.test(dig(o.celular).slice(-9))) falta.push('celular');
-    if (!partirNombre(o.nombre)) falta.push('nombre');
-    if (!ag) falta.push('agencia');
-    let it = [];
-    try {
-      it = JSON.parse(o.items || '[]');
-    } catch {}
-    out.push({
-      order_id: o.id, store_id: o.store_id, tienda: name[o.store_id] || '', number: o.number, nombre: o.nombre, dni: o.dni, celular: o.celular, sede: o.sede,
-      agendado_at: o.status_at || o.created_at, agencia: ag, falta, prendas: it.reduce((s, i) => s + (Number(i.cantidad) || 1), 0) || 1, creando: o.guia_creando && now() - o.guia_creando < 3 * 60e3,
-    });
-  }
+  for (const o of results) out.push(await filaCrear(env, o, name[o.store_id] || ''));
   return out;
+}
+
+// Lo que le falta a un pedido para crear su guía
+function faltaDe(o, ag) {
+  const falta = [];
+  if (!/^(\d{8}|\d{9,12})$/.test(dig(o.dni))) falta.push('DNI');
+  if (!/^9\d{8}$/.test(dig(o.celular).slice(-9))) falta.push('celular');
+  if (!partirNombre(o.nombre)) falta.push('nombre');
+  if (!ag) falta.push('agencia');
+  return falta;
+}
+
+// Una fila de «Crear guías». Si le falta el DNI o el celular, se buscan en lo que ella escribió en su chat.
+export async function filaCrear(env, o, tienda) {
+  const ag = await agenciaDe(env, o);
+  const falta = faltaDe(o, ag);
+  let it = [];
+  try {
+    it = JSON.parse(o.items || '[]');
+  } catch {}
+  const row = {
+    order_id: o.id, store_id: o.store_id, tienda, number: o.number, nombre: o.nombre, dni: o.dni, celular: o.celular, sede: o.sede,
+    agendado_at: o.status_at || o.created_at, agencia: ag, falta, prendas: it.reduce((s, i) => s + (Number(i.cantidad) || 1), 0) || 1, creando: o.guia_creando && now() - o.guia_creando < 3 * 60e3,
+  };
+  if ((falta.includes('DNI') || falta.includes('celular')) && o.chat_id) row.sugerencias = await numerosDelChat(env, o.chat_id, o).catch(() => null);
+  return row;
+}
+
+// Números que la clienta escribió en su chat: DNI (8), carnet (9 que no empieza con 9, o 12) y celular (9 con 9)
+export async function numerosDelChat(env, chatId, o = {}) {
+  const { results } = await env.DB.prepare("SELECT body FROM messages WHERE chat_id = ? AND direction = 'in' AND body IS NOT NULL ORDER BY id DESC LIMIT 60").bind(chatId).all();
+  const dnis = [];
+  const cels = [];
+  const tiene = new Set([dig(o.dni), dig(o.celular).slice(-9)]);
+  for (const m of results) {
+    const t = String(m.body || '').replace(/(\d)[\s.\-]+(?=\d)/g, '$1');
+    for (const n of t.match(/\d{8,12}/g) || []) {
+      if (tiene.has(n)) continue;
+      if (n.length === 9 && n[0] === '9') {
+        if (!cels.includes(n)) cels.push(n);
+      } else if (n.length === 8 || (n.length >= 9 && n.length <= 12 && !(n.length === 11 && n.startsWith('51')))) {
+        if (!dnis.includes(n)) dnis.push(n);
+      }
+    }
+  }
+  const s = { dni: dnis.slice(0, 3), celular: cels.slice(0, 2) };
+  return s.dni.length || s.celular.length ? s : null;
+}
+
+// ¿De quién es este DNI? Se pregunta a Shalom API (consulta de su plan). Devuelve { nombre } o { error }.
+export async function nombreDeDni(env, companyId, dni) {
+  const s = await shpInstanceFor(env, companyId);
+  if (!s) return { error: 'Falta conectar Shalom Pro para revisar el DNI.' };
+  const r = await shpCall(env, s.key, 'GET', `/account/dni/${encodeURIComponent(dni)}?${new URLSearchParams({ instanceId: s.instanceId })}`);
+  if (!r.ok) return { error: r.status === 404 ? 'Shalom no encontró ese DNI.' : shpError(r) };
+  const d = r.data?.data ?? r.data?.result ?? r.data ?? {};
+  const x = Array.isArray(d) ? d[0] || {} : d;
+  const v = (...ks) => ks.map((k) => x[k]).find((y) => typeof y === 'string' && y.trim());
+  let nombre = v('nombre_completo', 'nombreCompleto', 'fullName', 'full_name', 'nombreCompletoPersona', 'name', 'razon_social', 'razonSocial');
+  if (!nombre) {
+    const partes = [v('nombres', 'names', 'firstname', 'first_name', 'nombre'), v('apellidoPaterno', 'apellido_paterno', 'paterno', 'lastname', 'last_name'), v('apellidoMaterno', 'apellido_materno', 'materno')].filter(Boolean);
+    if (v('apellidos', 'surnames')) partes.splice(1, 2, v('apellidos', 'surnames'));
+    nombre = partes.join(' ');
+  }
+  nombre = String(nombre || '').replace(/\s+/g, ' ').trim();
+  return nombre ? { nombre } : { error: 'Shalom no devolvió un nombre para ese DNI.' };
+}
+
+// Cuántas palabras del nombre del pedido están en el nombre del DNI
+export function cuantasCoinciden(a, b) {
+  const A = nrm(a).split(' ').filter((w) => w.length > 2);
+  const B = new Set(nrm(b).split(' ').filter((w) => w.length > 2));
+  return A.filter((w) => B.has(w)).length;
+}
+
+// Corregir DNI / celular / nombre desde «Crear guías» (solo pedidos de agencia Validado sin guía)
+export async function corregirDatos(env, o, b, userId) {
+  const set = {};
+  if (b.dni != null && String(b.dni).trim() !== '') {
+    const d = dig(b.dni);
+    if (!/^(\d{8}|\d{9,12})$/.test(d)) fail(400, 'El DNI tiene 8 números (el carnet de extranjería 9 o 12).');
+    if (d !== dig(o.dni)) set.dni = d;
+  }
+  if (b.celular != null && String(b.celular).trim() !== '') {
+    const c = dig(b.celular).slice(-9);
+    if (!/^9\d{8}$/.test(c)) fail(400, 'El celular tiene 9 números y empieza con 9.');
+    if (c !== dig(o.celular).slice(-9)) set.celular = c;
+  }
+  if (b.nombre != null && String(b.nombre).trim() !== '') {
+    const n = String(b.nombre).replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!partirNombre(n)) fail(400, 'Escribe el nombre y el apellido.');
+    if (n !== o.nombre) set.nombre = n;
+  }
+  const keys = Object.keys(set);
+  if (!keys.length) return false;
+  await env.DB.prepare(`UPDATE orders SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).bind(...keys.map((k) => set[k]), now(), o.id).run();
+  const nom = { dni: 'DNI', celular: 'celular', nombre: 'nombre' };
+  await addEvent(env, o.id, 'edicion', `Corrigió ${keys.map((k) => `${nom[k]} (${o[k] || 'vacío'} → ${set[k]})`).join(', ')} para crear la guía${b.verificado ? ` · DNI revisado en Shalom: ${b.verificado}` : ''}`, userId);
+  return true;
+}
+
+export async function pedidoParaGuia(env, orderId, storeId) {
+  return env.DB.prepare(`SELECT ${COLS_CREAR}, modo, guia FROM orders WHERE id = ? AND store_id = ?`).bind(orderId, storeId).first();
 }
 
 function datosDe(o) {
