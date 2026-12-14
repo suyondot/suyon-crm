@@ -7,12 +7,11 @@ import { storeFor, requireUser, loadAccess } from './auth.js';
 import { getOrder, addEvent, shape } from './orders.js';
 import { setOrderStatus, loadAutos } from './automations.js';
 import { trackOrder } from './rastreo.js';
-import { findAgencies } from './shalom.js';
 import { listaCobranzas } from './cobranza.js';
 import { controlGuias } from './control-guias.js';
 import { misTiendas } from './api-reportes.js';
 import { guardarFotoGuia } from './guias.js';
-import { porCrear, crearGuias, cfgEfectivo, claveDelDia, filaCrear, nombreDeDni, cuantasCoinciden, corregirDatos, pedidoParaGuia, agenciaCorta } from './crearguias.js';
+import { porCrear, crearGuias, cfgEfectivo, claveDelDia, filaCrear, nombreDeDni, cuantasCoinciden, corregirDatos, pedidoParaGuia, agenciaCorta, buscarAgenciasFlex } from './crearguias.js';
 import { shpInstanceFor, shpKeyFor } from './shalompro.js';
 import { leerBoleta, cruzarOlva } from './olva-boleta.js';
 import { guardarPend, resolverPend, marcarPend, listaPend } from './guias-pend.js';
@@ -425,7 +424,7 @@ r.post('/guias-pro/datos', async (c) => {
 r.get('/guias-pro/agencias', async (c) => {
   await requireUser(c);
   const q = String(c.req.query('q') || '').slice(0, 80);
-  return c.json({ agencias: (await findAgencies(c.env, q, 10)).map(agenciaCorta) });
+  return c.json({ agencias: (await buscarAgenciasFlex(c.env, q, '', 40)).map(agenciaCorta) });
 });
 r.post('/guias-pro/crear', async (c) => {
   const u = await requireUser(c);

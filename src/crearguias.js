@@ -7,7 +7,7 @@
 // espera a que el rastreo diga que Shalom recibió el paquete (aviso_espera = 1 → rastreo.js).
 import { now, fail, armarSede, sedeCorta, localParts } from './util.js';
 import { strip } from './catalogo.js';
-import { matchAgency, findAgencies } from './shalom.js';
+import { matchAgency } from './shalom.js';
 import { shpInstanceFor, shpCall, shpError, grupoDe } from './shalompro.js';
 import { linkGuide } from './envios.js';
 import { addEvent } from './orders.js';
@@ -208,16 +208,69 @@ export async function filaCrear(env, o, tienda) {
 // Agencias posibles para un pedido cuya sede no se reconoce («Belén 102»): por lo que escribió + su ciudad
 const AG_STOP = new Set(['shalom', 'olva', 'agencia', 'sede', 'av', 'avenida', 'jr', 'jiron', 'calle', 'psje', 'pasaje', 'mz', 'lt', 'nro', 'frente', 'cerca', 'altura', 'de', 'del', 'la', 'el', 'los', 'las', 'y', 'en']);
 export async function sugerirAgencias(env, o) {
-  const pal = (t) => strip(String(t || '')).toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter((w) => w.length > 2 && !AG_STOP.has(w));
-  const sede = pal(o.sede).slice(0, 3);
-  const ciudad = pal(o.ciudad).slice(0, 3);
-  const pruebas = [[...ciudad, ...sede], sede, ciudad].filter((x) => x.length);
-  const out = new Map();
-  for (const q of pruebas) {
-    for (const a of await findAgencies(env, q.join(' '), 8)) if (!out.has(a.id)) out.set(a.id, a);
-    if (out.size >= 6) break;
+  return (await buscarAgenciasFlex(env, o.sede, o.ciudad, 8)).map(agenciaCorta);
+}
+
+// Busca agencias por lo que escribió la clienta, aunque tenga faltas («Pacuarpata» = Paucarpata, «Belen» = Belén):
+// cada palabra se compara con el nombre, la dirección y el lugar de las 565 agencias guardadas (en memoria).
+const pal = (t) => nrm(t).split(' ').filter((w) => w.length > 2 && !AG_STOP.has(w) && !/^\d+$/.test(w));
+function casi(a, b) {
+  // distancia de edición con cambio de 2 letras vecinas (Damerau), cortando apenas pasa de 2
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const c = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + c);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
   }
-  return [...out.values()].slice(0, 8).map(agenciaCorta);
+  return d[a.length][b.length];
+}
+let IDX = null;
+async function indiceAgencias(env) {
+  const rows = await catalogo(env);
+  if (IDX?.rows === rows) return IDX;
+  const items = rows.map((r) => ({ r, lugar: new Set(pal(`${r.dist} ${r.prov} ${r.dep}`)), nom: new Set(pal(r.name)), dir: new Set(pal(r.address)) }));
+  const vocab = new Set();
+  for (const x of items) for (const set of [x.lugar, x.nom, x.dir]) for (const w of set) if (w.length >= 4) vocab.add(w);
+  IDX = { rows, items, vocab: [...vocab] };
+  return IDX;
+}
+function corregir(w, I) {
+  if (w.length < 4 || I.vocab.includes(w)) return w;
+  let best = null;
+  let bd = w.length >= 7 ? 2 : 1;
+  for (const v of I.vocab) {
+    const dd = casi(w, v);
+    if (dd <= bd) (best = v), (bd = dd);
+  }
+  return best || w;
+}
+export async function buscarAgenciasFlex(env, texto, ciudad = '', limit = 12) {
+  const I = await indiceAgencias(env);
+  const ws = [...new Set(pal(texto).map((w) => corregir(w, I)))];
+  const cs = [...new Set(pal(ciudad).map((w) => corregir(w, I)))];
+  if (!ws.length && !cs.length) return [];
+  const out = [];
+  for (const x of I.items) {
+    let s = 0;
+    let hit = 0;
+    for (const w of ws) {
+      if (x.lugar.has(w)) (s += 4), hit++;
+      else if (x.nom.has(w)) (s += 4), hit++;
+      else if (x.dir.has(w)) (s += 3), hit++;
+    }
+    let enCiudad = 0;
+    for (const c of cs) if (x.lugar.has(c) || x.nom.has(c)) enCiudad = 1;
+    if (ws.length && !hit) continue;
+    if (!ws.length && !enCiudad) continue;
+    s += enCiudad * 2;
+    out.push({ s, x });
+  }
+  out.sort((a, b) => b.s - a.s || String(a.x.r.name).localeCompare(String(b.x.r.name)));
+  return out.slice(0, limit).map((o) => o.x.r);
 }
 export const agenciaCorta = (a) => ({ id: a.id, sede: armarSede(a.name, a.dist || a.prov, a.dep), lugar: [a.dist, a.prov, a.dep].filter(Boolean).join(', '), address: a.address || '' });
 
