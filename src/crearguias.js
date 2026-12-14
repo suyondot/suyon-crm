@@ -125,10 +125,15 @@ export function partirNombre(n) {
 // Agencias de Shalom guardadas (con su ter_id = ext_id), en memoria por un rato
 let CAT = null;
 async function catalogo(env) {
+  // Antes contaba la tabla en CADA pedido de la lista (cientos de lecturas): ahora se revisa cada 5 minutos
+  if (CAT && Date.now() - CAT.visto < 5 * 60e3) return CAT.rows;
   const st = await env.DB.prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS at FROM shalom_agencies').first();
-  if (CAT && CAT.n === st?.n && CAT.at === st?.at) return CAT.rows;
+  if (CAT && CAT.n === st?.n && CAT.at === st?.at) {
+    CAT.visto = Date.now();
+    return CAT.rows;
+  }
   const { results } = await env.DB.prepare('SELECT id, ext_id, dep, prov, dist, name, address FROM shalom_agencies').all();
-  CAT = { n: st?.n, at: st?.at, rows: results.map((r) => ({ ...r, corta: nrm(armarSede(r.name, r.dist || r.prov, r.dep)), nn: nrm(r.name) })) };
+  CAT = { visto: Date.now(), n: st?.n, at: st?.at, rows: results.map((r) => ({ ...r, corta: nrm(armarSede(r.name, r.dist || r.prov, r.dep)), nn: nrm(r.name) })) };
   return CAT.rows;
 }
 

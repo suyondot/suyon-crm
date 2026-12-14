@@ -18,6 +18,7 @@ import { handlePagoIn } from './api-pagos.js';
 import { tokenReminders } from './signup.js';
 import { autoCapiAll } from './capi.js';
 import { notify } from './bot.js';
+import { instalarEnvoltura, olvidarMemo } from './dbwrap.js';
 
 const app = new Hono();
 
@@ -45,6 +46,8 @@ function protegerArchivo(res) {
 }
 
 app.use('*', async (c, next) => {
+  instalarEnvoltura(c.env);
+  if (c.req.method !== 'GET') olvidarMemo();
   const p = new URL(c.req.url).pathname;
   const t0 = Date.now();
   if (p.startsWith('/api/') || p === '/webhook' || p.startsWith('/shopify/') || p.startsWith('/pagos/')) await ensureSchema(c.env.DB);
@@ -182,6 +185,7 @@ export default {
   fetch: app.fetch,
   // Cada minuto: seguimientos y esperas del bot. Una vez al día: limpieza.
   async scheduled(event, env) {
+    instalarEnvoltura(env);
     await ensureSchema(env.DB);
     if (event.cron !== '0 8 * * *') {
       await runJobs(env);

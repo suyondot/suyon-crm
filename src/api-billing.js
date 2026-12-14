@@ -1,4 +1,5 @@
 // Registro de alumnos, «Mi plan» y Panel Suyon (solo administrador)
+import { dbTop } from './dbwrap.js';
 import { Hono } from 'hono';
 import { now, fail, hashPassword, insertStore, RUBROS, randomToken, sha256hex } from './util.js';
 import { requireUser, companyFor, createSession } from './auth.js';
@@ -615,6 +616,13 @@ r.get('/shalom/agencias', async (c) => {
   return c.json({ agencias: await findAgencies(c.env, c.req.query('q') || '', 20) });
 });
 
+
+// Qué consultas cargan la base (solo admin): ?orden=leidas|d1ms|n · &reset=1 empieza a contar de nuevo
+r.get('/admin/db-top', async (c) => {
+  const u = await requireUser(c);
+  if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');
+  return c.json(dbTop(c.req.query('orden') || 'leidas', c.req.query('reset') === '1'));
+});
 
 // Últimos errores del servidor (solo admin)
 r.get('/admin/errores', async (c) => {

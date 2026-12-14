@@ -3364,7 +3364,7 @@ async function revisarClaves() {
     }
   }
 }
-setInterval(() => !document.hidden && revisarClaves(), 40e3);
+setInterval(() => !document.hidden && revisarClaves(), 60e3);
 setTimeout(revisarClaves, 4000);
 document.addEventListener('visibilitychange', () => !document.hidden && revisarClaves());
 initShalomPro({ api, esc, toast });

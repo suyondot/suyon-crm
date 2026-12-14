@@ -85,7 +85,9 @@ function proceso(o, x) {
 export async function controlGuias(env, tiendas, q = {}) {
   const re = /^\d{4}-\d{2}-\d{2}$/;
   const hoy = localDay(now(), TZ);
-  const desde = re.test(q.desde || '') ? q.desde : '2026-12-06';
+  // Por defecto la última semana (antes desde el 6 dic: cada día leía más mensajes)
+  const semana = localDay(now() - 6 * 864e5, TZ);
+  const desde = re.test(q.desde || '') ? q.desde : semana > '2026-12-06' ? semana : '2026-12-06';
   const hasta = re.test(q.hasta || '') ? q.hasta : hoy;
   const ini = diaMs(desde);
   const fin = diaMs(hasta) + 864e5;
@@ -109,9 +111,11 @@ export async function controlGuias(env, tiendas, q = {}) {
     ).bind(...ids, t0),
     env.DB.prepare(
       `SELECT m.chat_id, m.type, m.status, m.error, m.extra, m.created_at FROM messages m
-        WHERE m.store_id IN (${ph}) AND m.direction = 'out' AND m.created_at > ?
+        WHERE m.chat_id IN (SELECT o.chat_id FROM orders o WHERE o.store_id IN (${ph}) AND o.modo = 'agencia' AND o.created_at > ?
+                              AND o.chat_id IS NOT NULL AND o.status NOT IN ('nuevo', 'por_pagar', 'cancelado', 'rechazado'))
+          AND m.direction = 'out' AND m.created_at > ?
           AND (m.extra LIKE '%"auto":"enviado"%' OR m.extra LIKE '%"auto":"guia_foto"%' OR m.extra LIKE '%"auto":"pide_ventana"%')`
-    ).bind(...ids, t0),
+    ).bind(...ids, t0, t0),
     env.DB.prepare(`SELECT order_id, run_at FROM order_jobs WHERE store_id IN (${ph}) AND kind = 'auto:enviado' AND done_at IS NULL AND canceled_at IS NULL`).bind(...ids),
   ]);
   const autos = await Promise.all(tiendas.map((s) => loadAutos(env, s.id).then((a) => [s.id, !!a.find((x) => x.key === 'enviado')?.on])));

@@ -1,4 +1,5 @@
 // API de Envíos (provincia: Shalom / Olva)
+import { recordar } from './dbwrap.js';
 import { Hono } from 'hono';
 import { anthropicKeyFor } from './billetera.js';
 import { now, fail, localDay } from './util.js';
@@ -95,12 +96,16 @@ const sinStore = ({ store, ...x }) => x;
 // Control de guías: cada pedido de provincia agendado de MIS tiendas, por fecha, con su estado y en qué paso está
 r.get('/control-guias', async (c) => {
   const { user, stores } = await loadAccess(c);
-  return c.json(await controlGuias(c.env, misTiendas(stores, user), c.req.query()));
+  const q = c.req.query();
+  return c.json(await recordar(`cg:${user.id}:${JSON.stringify(q)}`, 30, () => controlGuias(c.env, misTiendas(stores, user), q)));
 });
 
 // Cobranzas: todas las tiendas juntas (quien puede ver chats)
 r.get('/cobranzas', async (c) => {
   const { user, stores } = await loadAccess(c);
+  return c.json(await recordar(`cob:${user.id}`, 15, () => armarCobranzas(c, user, stores)));
+});
+async function armarCobranzas(c, user, stores) {
   // Cada quien ve SUS cobranzas: el dueño no ve las tiendas que tiene a cargo otra persona («dueño de tienda»)
   const ajenas = new Set();
   const duenoDe = [...new Set(stores.filter((s) => s.role === 'dueno').map((s) => s.company_id))];
@@ -121,8 +126,8 @@ r.get('/cobranzas', async (c) => {
     const t = x.enviado_at || x.guia_at;
     x.clave_recojo = x.guia ? x.clave || (t ? claveDelDia(cfgs.get(coDe[x.store_id])?.claves, t) : null) || null : null;
   }
-  return c.json({ lista, tiendas: mias.map((s) => ({ id: s.id, name: s.name, color: s.color })), t: Date.now() });
-});
+  return { lista, tiendas: mias.map((s) => ({ id: s.id, name: s.name, color: s.color })), t: Date.now() };
+}
 
 r.get('/stores/:id/envios', async (c) => {
   const st = await storeFor(c, c.req.param('id'), 'any');

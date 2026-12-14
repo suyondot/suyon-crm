@@ -844,7 +844,8 @@ function rangoControl() {
   if (CB.ctr === 'hoy') return [hoy, hoy];
   if (CB.ctr === 'ayer') return [ymd(Date.now() - 864e5), ymd(Date.now() - 864e5)];
   if (CB.ctr === 'rango') return [CB.ctd || hoy, CB.cth || hoy];
-  return ['2026-12-06', hoy];
+  const sem = ymd(Date.now() - 6 * 864e5);
+  return [sem > '2026-12-06' ? sem : '2026-12-06', hoy];
 }
 async function cargarControl(content, quieto) {
   const [d0, d1] = rangoControl();
@@ -906,7 +907,7 @@ function drawControl(content) {
     <p class="rsub" style="margin:8px 0 10px">Cada pedido de provincia agendado (✅) de tus tiendas, día por día. Toca un día para ver sus pedidos y en qué estado está cada uno.</p>
     <div class="gscope"><span class="note">Tus tiendas: <b>${H.esc(mias.map((s) => s.name).join(', ') || '—')}</b></span>${candidatas(H.S.me).length > 1 ? '<button class="chip" data-mtpick>✏️ Elegir mis tiendas</button>' : ''}</div>
     ${CB.pick ? elegirHtml(H.S.me) : ''}
-    <div class="rephead"><div class="seg">${[['desde', 'Desde el 6 dic'], ['hoy', 'Hoy'], ['ayer', 'Ayer'], ['rango', 'Elegir fechas']].map(([k, l]) => `<button data-ctr="${k}" aria-pressed="${CB.ctr === k}">${l}</button>`).join('')}</div>
+    <div class="rephead"><div class="seg">${[['desde', 'Última semana'], ['hoy', 'Hoy'], ['ayer', 'Ayer'], ['rango', 'Elegir fechas']].map(([k, l]) => `<button data-ctr="${k}" aria-pressed="${CB.ctr === k}">${l}</button>`).join('')}</div>
       <div class="repdates" ${CB.ctr === 'rango' ? '' : 'hidden'}><input type="date" id="ctd0" value="${e(rangoControl()[0])}"><span>a</span><input type="date" id="ctd1" value="${e(rangoControl()[1])}"></div>
       <span class="grow"></span><button class="iconbtn sm" data-ctre>↻ Actualizar</button></div>`;
   if (!g || g.cargando) return (content.innerHTML = `${head}<div class="empty"><span class="spin"></span></div></div>`);
