@@ -7,6 +7,7 @@ import { loadLanding, setVideo, removeVideo, addTestimonio, removeTestimonio } f
 import { loadShalom, saveShalom, shalomGet, syncAgencies, findAgencies, agencyStats, track, baseOf, syncOlva, olvaStats } from './shalom.js';
 import { loadSaldo, setSaldo } from './saldo.js';
 import { trackOlva } from './olva.js';
+import { graphCall } from './whatsapp.js';
 import { loadWallet, saveWallet, addRecarga, iaInfoOf, saveCompanyKey, removeCompanyKey } from './billetera.js';
 import { mailReady, sendCode } from './correo.js';
 import { guardarCfg as shpGuardarCfg, cfgDe as shpCfgDe, CONTENIDOS as SHP_CONTENIDOS, DECLARACIONES as SHP_DECLARACIONES } from './crearguias.js';
@@ -620,6 +621,30 @@ r.get('/admin/errores', async (c) => {
   await requireAdmin(c);
   const row = await c.env.DB.prepare("SELECT value FROM platform_settings WHERE key = 'errores'").first();
   return c.json({ errores: JSON.parse(row?.value || '[]') });
+});
+
+// Diagnóstico de un número con Meta (solo admin): estado de salud del número/cuenta + avisos de cuenta recibidos
+r.get('/admin/tiendas/:id/meta', async (c) => {
+  await requireAdmin(c);
+  const st = await c.env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(Number(c.req.param('id'))).first();
+  if (!st) fail(404, 'No existe esa tienda.');
+  const out = {};
+  const pedir = async (k, path) => {
+    try {
+      out[k] = await graphCall(c.env, st, path);
+    } catch (e) {
+      out[k] = { error: e.message, meta: e.meta || null };
+    }
+  };
+  await Promise.all([
+    pedir('numero', `${st.phone_number_id}?fields=health_status,status,name_status,quality_rating,messaging_limit_tier,throughput,account_mode,verified_name`),
+    pedir('salud_numero', `${st.phone_number_id}?fields=health_status`),
+    st.waba_id ? pedir('salud_cuenta', `${st.waba_id}?fields=health_status,account_review_status,name`) : null,
+    st.waba_id ? pedir('cuenta', `${st.waba_id}?fields=ban_state,decision,violation_info`) : null,
+  ]);
+  const { results } = await c.env.DB.prepare("SELECT received_at, kind, phone_number_id, detail FROM webhook_log WHERE kind IN ('campo_account_update','cuenta_desconocida','error_meta') OR phone_number_id = ? ORDER BY id DESC LIMIT 20").bind(st.phone_number_id || '-').all();
+  out.log = results;
+  return c.json(out);
 });
 
 // Saldo de IA de las claves del sistema (solo admin)
