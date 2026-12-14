@@ -256,6 +256,7 @@ const meta = http.createServer(async (req, res) => {
   if (req.method === 'POST' && p === `${PHONE_ID}/messages`) {
     if (body.status === 'read') return json(200, { success: true });
     if (body.to === '51900000000') return json(400, { error: { code: 131047, message: 'Re-engagement message' } });
+    if (/falla de meta/.test(body.text?.body || '') && !globalThis.__f131) { globalThis.__f131 = 1; return json(400, { error: { code: 131000, message: 'Something went wrong' } }); }
     return json(200, { messaging_product: 'whatsapp', messages: [{ id: 'wamid.OUT' + ++seq }] });
   }
   if (req.method === 'GET' && p.startsWith('MEDIA_')) return json(200, { url: `http://127.0.0.1:${META_PORT}/file/${p}`, mime_type: 'image/jpeg', file_size: IMG.length, id: p });
@@ -490,6 +491,13 @@ try {
 
   console.log('Enviar');
   let outId;
+  await step('falla momentánea de Meta (131000): se reintenta sola', async () => {
+    const r = await call('POST', `/api/chats/${chatId}/messages`, { text: 'prueba falla de meta' });
+    assert.equal(r.status, 200, JSON.stringify(r));
+    assert.equal(r.message.status, 'sent');
+    assert.equal(globalThis.__f131, 1);
+    assert.equal(calls.filter((c) => /falla de meta/.test(c.body?.text?.body || '')).length, 2);
+  });
   await step('envía texto', async () => {
     const r = await call('POST', `/api/chats/${chatId}/messages`, { text: 'Hola María 👋' });
     assert.equal(r.status, 200, JSON.stringify(r));

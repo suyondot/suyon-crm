@@ -4,6 +4,10 @@ import { HttpError } from './util.js';
 
 // Mensajes de error de Meta en palabras simples
 const META_ERRORS = {
+  131000: 'WhatsApp tuvo una falla momentánea y no envió el mensaje. Toca «Reintentar».',
+  131016: 'WhatsApp está con problemas en este momento. Toca «Reintentar» en unos minutos.',
+  1: 'WhatsApp tuvo una falla momentánea. Toca «Reintentar».',
+  2: 'WhatsApp no está disponible en este momento. Toca «Reintentar» en unos minutos.',
   131047: 'Pasaron más de 24 h desde el último mensaje de la clienta. Solo se puede enviar una plantilla aprobada.',
   131026: 'No se pudo entregar: el número no tiene WhatsApp o su app está desactualizada.',
   131051: 'WhatsApp no acepta ese tipo de mensaje.',
@@ -62,7 +66,22 @@ export async function tokenFor(env, store) {
   return t;
 }
 
-async function graph(env, store, path, { method = 'GET', json, form } = {}) {
+// Fallas momentáneas de Meta: un mensaje que no salió (sin wamid) se vuelve a intentar solo
+const MOMENTANEAS = new Set([131000, 131016, 1, 2]);
+
+async function graph(env, store, path, opts = {}) {
+  const intentos = opts.method === 'POST' && /\/messages$/.test(path) && !opts.form ? 3 : 1;
+  for (let i = 1; ; i++) {
+    try {
+      return await graphOnce(env, store, path, opts);
+    } catch (e) {
+      if (i >= intentos || !MOMENTANEAS.has(e.meta?.code)) throw e;
+      await new Promise((r) => setTimeout(r, env.TEST_MODE ? 50 : 1500 * i));
+    }
+  }
+}
+
+async function graphOnce(env, store, path, { method = 'GET', json, form } = {}) {
   const token = await tokenFor(env, store);
   const headers = { Authorization: `Bearer ${token}` };
   let body;
