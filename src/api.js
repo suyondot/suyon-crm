@@ -949,10 +949,10 @@ api.get('/sync', async (c) => {
   // celular/PC abierto y estas cuentas leían miles de filas → se pasó el límite diario de D1 (9 nov 2026).
   const key = ids.join(',');
   let cached = SYNC_COUNTS.get(key);
-  if (!cached || now() - cached.t > 20000) {
+  if (!cached || now() - cached.t > 45000) {
     const [un, avisos] = await Promise.all([
       ids.length
-        ? c.env.DB.prepare(`SELECT store_id, COUNT(*) AS n FROM chats WHERE unread > 0 AND sim = 0 AND store_id IN (${inList(ids.length)}) GROUP BY store_id`).bind(...ids).all()
+        ? c.env.DB.prepare(`SELECT store_id, COUNT(*) AS n FROM chats WHERE store_id IN (${inList(ids.length)}) AND last_msg_at > ? AND unread > 0 AND sim = 0 GROUP BY store_id`).bind(...ids, now() - 14 * 864e5).all()
         : { results: [] },
       pendingCounts(c.env.DB, ids),
     ]);

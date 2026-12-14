@@ -1027,6 +1027,16 @@ export const MIGRATIONS = [
          GROUP BY m.store_id, m.chat_id`,
     ],
   },
+  {
+    id: 61,
+    name: 'indices_order_jobs',
+    // 14 dic 2026 (base sobrecargada): Provincia buscaba el día de recojo de CADA pedido recorriendo toda la tabla
+    // order_jobs (~195 mil filas leídas por vez). Con estos índices lee solo las filas de ese pedido.
+    sql: [
+      `CREATE INDEX IF NOT EXISTS order_jobs_order ON order_jobs (order_id, kind)`,
+      `CREATE INDEX IF NOT EXISTS order_jobs_store_kind ON order_jobs (store_id, kind, run_at)`,
+    ],
+  },
 ];
 
 let ready = null;

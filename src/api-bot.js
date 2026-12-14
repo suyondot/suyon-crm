@@ -381,7 +381,7 @@ export async function pendingCounts(db, storeIds) {
      WHERE c.store_id IN (${inList(storeIds.length)}) AND c.last_msg_at > ? AND c.sim = 0
        AND EXISTS (SELECT 1 FROM chat_labels cl JOIN labels l ON l.id = cl.label_id WHERE cl.chat_id = c.id AND l.name = 'ASESOR')
        AND ${NEEDS_ASESORA} GROUP BY c.store_id`
-  ).bind(...storeIds, now() - 7 * 864e5).all()]);
+  ).bind(...storeIds, now() - 3 * 864e5).all()]);
   const out = {};
   for (const x of ev) out[x.store_id] = (out[x.store_id] || 0) + x.n;
   for (const x of ase) out[x.store_id] = (out[x.store_id] || 0) + x.n;

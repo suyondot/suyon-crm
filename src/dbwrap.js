@@ -5,7 +5,7 @@
 //    (solo admin) para saber qué está cargando la base. Los números son de este servidor (cada servidor cuenta lo suyo).
 
 const STATS = new Map();
-let DESDE = Date.now();
+let DESDE = 0; // en Workers Date.now() vale 0 fuera de una petición: se fija al primer uso
 let REINTENTOS = 0;
 let FALLAS = 0;
 
@@ -15,6 +15,7 @@ const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
 const clave = (sql) => String(sql || '').replace(/\s+/g, ' ').trim().slice(0, 180);
 
 function anotar(sql, meta, ms) {
+  if (!DESDE) DESDE = Date.now();
   const k = clave(sql);
   let s = STATS.get(k);
   if (!s) {
