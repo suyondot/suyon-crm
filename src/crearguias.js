@@ -117,7 +117,7 @@ export function partirNombre(n) {
     } else T.push(w[i]);
   }
   if (!T.length) return null;
-  if (T.length === 1) return { name: T[0], firstname: '', lastname: '' };
+  if (T.length === 1) return null; // Shalom pide al menos un apellido
   if (T.length === 2) return { name: T[0], firstname: T[1], lastname: '' };
   return { name: T.slice(0, T.length - 2).join(' '), firstname: T[T.length - 2], lastname: T[T.length - 1] };
 }
@@ -401,6 +401,12 @@ export async function crearGuias(env, items, userId) {
     listos.push({ o, store: it.store, ...dat, ag, s, cfg });
   }
   const soltar = (o) => env.DB.prepare('UPDATE orders SET guia_creando = NULL WHERE id = ?').bind(o.id).run();
+  const fallo = async (x, msg) => {
+    await soltar(x.o);
+    await addEvent(env, x.o.id, 'edicion', `No se pudo crear la guía en Shalom: ${msg}`, userId).catch(() => {});
+    out.push({ order_id: x.o.id, store_id: x.store.id, ok: false, error: `Pedido #${x.o.number}: ${limpiarError(msg)}` });
+  };
+  const TEST = !!env.TEST_MODE;
   // 2) con clave del día: en lote por cuenta de Shalom Pro (1 operación por lote); sin clave del día: una por una
   const grupos = new Map();
   for (const x of listos) {
@@ -412,42 +418,70 @@ export async function crearGuias(env, items, userId) {
     const { s, cfg } = xs[0];
     if (!k.startsWith('uno:')) {
       const clave = claveDelDia(cfg.claves);
-      for (let i = 0; i < xs.length; i += 10) {
-        const parte = xs.slice(i, i + 10);
-        const r = await shpCall(env, s.key, 'POST', '/account/register-bulk', {
-          instanceId: s.instanceId,
-          securityCode: clave,
-          shipments: parte.map((x) => ({ recipientDoc: x.doc, recipientPhone: x.cel, origin: String(cfg.origen.ter_id), destination: String(x.ag.ter_id), content: cfg.contenido, quantity: '1', declaracion_jurada: cfg.declaracion })),
-        });
-        const res = Array.isArray(r.data?.results) ? r.data.results : [];
-        for (let j = 0; j < parte.length; j++) {
-          const x = parte[j];
-          const rr = res.find((y) => Number(y.index) === j);
-          if (rr?.success && rr.data?.guia) out.push(await guardarCreada(env, x.store, x.o, rr.data, clave, x.doc, userId));
-          else {
-            await soltar(x.o);
-            const msg = rr?.error || rr?.message || (!res.length ? shpError(r) : 'Shalom no la creó');
-            await addEvent(env, x.o.id, 'edicion', `No se pudo crear la guía en Shalom: ${msg}`, userId).catch(() => {});
-            out.push({ order_id: x.o.id, store_id: x.store.id, ok: false, error: `Pedido #${x.o.number}: ${String(msg).slice(0, 200)}` });
+      // 14 dic 2026: Shalom responde «429 Demasiadas solicitudes» si van muchas seguidas (de 101 solo salieron 29).
+      // Ahora van de 5 en 5 con pausa, las que chocan con el 429 se reintentan solas (2 vueltas, esperando más cada vez)
+      // y la clienta que Shalom no tiene registrada («El nombre es obligatorio») se crea sola con su nombre y la misma clave.
+      let pend = xs;
+      for (let vuelta = 0; vuelta < 3 && pend.length; vuelta++) {
+        if (vuelta) await pausa(TEST ? 0 : 15000 * vuelta);
+        const reintentar = [];
+        for (let i = 0; i < pend.length; i += 5) {
+          if (i) await pausa(TEST ? 0 : 3000);
+          const parte = pend.slice(i, i + 5);
+          const r = await shpCall(env, s.key, 'POST', '/account/register-bulk', {
+            instanceId: s.instanceId,
+            securityCode: clave,
+            shipments: parte.map((x) => ({ recipientDoc: x.doc, recipientPhone: x.cel, origin: String(cfg.origen.ter_id), destination: String(x.ag.ter_id), content: cfg.contenido, quantity: '1', declaracion_jurada: cfg.declaracion })),
+          });
+          const res = Array.isArray(r.data?.results) ? r.data.results : [];
+          for (let j = 0; j < parte.length; j++) {
+            const x = parte[j];
+            const rr = res.find((y) => Number(y.index) === j);
+            if (rr?.success && rr.data?.guia) { out.push(await guardarCreada(env, x.store, x.o, rr.data, clave, x.doc, userId)); continue; }
+            const msg = String(rr?.error || rr?.message || (!res.length ? shpError(r) : 'Shalom no la creó'));
+            if (esLimite(msg) || (!res.length && r.status === 429)) { reintentar.push(x); x.ultimo = msg; continue; }
+            if (sinPersona(msg)) {
+              await pausa(TEST ? 0 : 2000);
+              const u = await crearUna(env, x, s, cfg, clave, userId);
+              if (u.ok) { out.push(u); continue; }
+              if (esLimite(u.error)) { reintentar.push(x); x.ultimo = u.error; continue; }
+              await fallo(x, u.error);
+              continue;
+            }
+            await fallo(x, msg);
           }
         }
+        pend = reintentar;
       }
+      for (const x of pend) await fallo(x, `Shalom está recibiendo demasiadas guías seguidas. Espera unos minutos y vuelve a crear esta guía. (${String(x.ultimo || '').slice(0, 120)})`);
       continue;
     }
     const x = xs[0];
-    const clave = claveNueva();
-    const r = await shpCall(env, s.key, 'POST', '/account/register', {
-      instanceId: s.instanceId, origen: cfg.origen.ter_id, destino: x.ag.ter_id, content: cfg.contenido, cantidad: 1,
-      documento: x.doc, ...x.nm, phone: Number(x.cel), clave, declaracion_jurada: cfg.declaracion,
-    });
-    const d = r.data?.data || {};
-    if (r.ok && d.guia) out.push(await guardarCreada(env, x.store, x.o, d, clave, x.doc, userId));
-    else {
-      await soltar(x.o);
-      const msg = shpError(r);
-      await addEvent(env, x.o.id, 'edicion', `No se pudo crear la guía en Shalom: ${msg}`, userId).catch(() => {});
-      out.push({ order_id: x.o.id, store_id: x.store.id, ok: false, error: `Pedido #${x.o.number}: ${msg}` });
-    }
+    const u = await crearUna(env, x, s, cfg, claveNueva(), userId);
+    if (u.ok) out.push(u);
+    else await fallo(x, u.error);
   }
   return out;
+}
+
+const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
+const esLimite = (m) => /\b429\b|demasiadas solicitudes|too many requests/i.test(String(m || ''));
+const sinPersona = (m) => /saveperson|nombre es obligatorio|first_name/i.test(String(m || ''));
+// El error de Shalom viene en inglés técnico + JSON: se deja solo la frase que se entiende
+function limpiarError(m) {
+  const t = String(m || '');
+  if (esLimite(t)) return 'Shalom recibió demasiadas guías seguidas. Espera unos minutos y vuelve a crearla.';
+  if (sinPersona(t)) return 'Shalom no tiene registrada a esta clienta y falta su nombre y apellido. Corrígelo en ✏️ y vuelve a crearla.';
+  const msg = t.match(/"message"\s*:\s*"([^"]+)"/);
+  return (msg ? msg[1] : t).slice(0, 200);
+}
+// Una guía sola (manda nombre y apellido: sirve cuando Shalom no tiene registrada a la clienta)
+async function crearUna(env, x, s, cfg, clave, userId) {
+  const r = await shpCall(env, s.key, 'POST', '/account/register', {
+    instanceId: s.instanceId, origen: cfg.origen.ter_id, destino: x.ag.ter_id, content: cfg.contenido, cantidad: 1,
+    documento: x.doc, ...x.nm, phone: Number(x.cel), clave, declaracion_jurada: cfg.declaracion,
+  });
+  const d = r.data?.data || {};
+  if (r.ok && d.guia) return guardarCreada(env, x.store, x.o, d, clave, x.doc, userId);
+  return { ok: false, error: shpError(r) };
 }

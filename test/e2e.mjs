@@ -136,7 +136,12 @@ const meta = http.createServer(async (req, res) => {
     if (p === 'shpro/instances/login') return body?.password === 'clave-buena' ? json(200, { success: true, message: 'Login successful' }) : json(401, { success: false, message: 'Credenciales incorrectas' });
     if (p === 'shpro/instances/status') return json(200, { isLoggedIn: true, sessionStatus: 'activa', username: 'tienda@correo.com' });
     if (p === 'shpro/instances/logout') return json(200, { success: true });
-    if (p === 'shpro/account/register-bulk') return json(200, { success: true, results: (body.shipments || []).map((x, i) => ({ index: i, success: true, recipientDoc: x.recipientDoc, data: { guia: 50000000 + i, codigo: 'BKX' + i, ose_id: 900 + i, clave: body.securityCode } })) });
+    if (p === 'shpro/account/register-bulk') return json(200, { success: true, results: (body.shipments || []).map((x, i) => {
+      // 43330077: la 1.ª vez Shalom responde 429 · 43330088: Shalom no tiene a la persona (falta nombre)
+      if (x.recipientDoc === '43330077' && !globalThis.__vez429) { globalThis.__vez429 = 1; return { index: i, success: false, error: 'SearchRecipient failed (429): {"success":false,"message":"Demasiadas solicitudes. Intentelo de nuevo más tarde."}' }; }
+      if (x.recipientDoc === '43330088') return { index: i, success: false, error: 'SavePerson failed (422): {"success":false,"message":"El nombre es obligatorio."}' };
+      return { index: i, success: true, recipientDoc: x.recipientDoc, data: { guia: 50000000 + i, codigo: 'BKX' + i, ose_id: 900 + i, clave: body.securityCode } };
+    }) });
     if (p === 'shpro/track/voucher') {
       if (!url.searchParams.get('instanceId') || url.searchParams.get('format') !== 'jpg') return json(400, { error: 'faltan datos' });
       res.writeHead(200, { 'content-type': 'image/jpeg' });
@@ -3052,6 +3057,14 @@ try {
         assert.equal(gd.fila.dni, '43330009');
         const pdm = (await call('GET', `/api/pedidos/${mid}`)).pedido;
         assert.equal(pdm.dni, '43330009');
+      }
+      // Shalom con «429 Demasiadas solicitudes» se reintenta solo, y la clienta que Shalom no tiene se crea con su nombre
+      {
+        const fm = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Ana Limite Prueba\nDNI: 43330077\nCel: 912 000 041\n\nShalom: Puno Centro\nNombre: Bea Nueva Prueba\nDNI: 43330088\nCel: 912 000 042' });
+        const ids = fm.resultados.map((x) => x.id);
+        const cr = await call('POST', '/api/guias-pro/crear', { items: ids.map((order_id) => ({ order_id, store_id: sid })) });
+        assert.ok(cr.resultados.every((x) => x.ok), JSON.stringify(cr));
+        assert.ok(calls.some((x) => x.path === 'shpro/account/register' && x.body.documento === '43330088' && x.body.name), 'la nueva va sola con su nombre');
       }
       // Agencia que no existe («Belén 102»): se busca la agencia real y se elige desde «Crear guías»
       {
