@@ -75,10 +75,37 @@ async function graph(env, store, path, opts = {}) {
     try {
       return await graphOnce(env, store, path, opts);
     } catch (e) {
-      if (i >= intentos || !MOMENTANEAS.has(e.meta?.code)) throw e;
+      if (!MOMENTANEAS.has(e.meta?.code)) throw e;
+      if (i >= intentos) {
+        // No era momentáneo: se pregunta a Meta si el número o la cuenta están bloqueados (tarjeta, etc.)
+        const motivo = intentos > 1 ? await motivoBloqueo(env, store).catch(() => null) : null;
+        if (motivo) e.message = motivo;
+        throw e;
+      }
       await new Promise((r) => setTimeout(r, env.TEST_MODE ? 50 : 1500 * i));
     }
   }
+}
+
+// Si Meta bloqueó el número o su cuenta, se dice por qué en palabras simples (se guarda 10 min por número)
+const BLOQUEOS = new Map();
+async function motivoBloqueo(env, store) {
+  if (!store.phone_number_id) return null;
+  const k = store.phone_number_id;
+  const hit = BLOQUEOS.get(k);
+  if (hit && Date.now() - hit.at < 10 * 60e3) return hit.motivo;
+  const d = await graphOnce(env, store, `${k}?fields=health_status`);
+  let motivo = null;
+  const h = d?.health_status;
+  if (h && h.can_send_message === 'BLOCKED') {
+    const errs = (h.entities || []).flatMap((x) => (x.can_send_message === 'BLOCKED' ? (x.errors || []).map((er) => ({ ...er, tipo: x.entity_type })) : []));
+    const pago = errs.find((er) => er.error_code === 141006 || /payment/i.test(er.error_description || ''));
+    if (pago) motivo = 'Meta bloqueó los envíos de este número: la cuenta de WhatsApp tiene un problema con su tarjeta (método de pago). Agrega o cambia la tarjeta en Meta → Facturación y pagos y vuelve a tocar «Reintentar». (código 141006)';
+    else if (errs.length) motivo = `Meta bloqueó los envíos de este número: «${String(errs[0].error_description || '').slice(0, 160)}» (código ${errs[0].error_code})`;
+    else motivo = 'Meta bloqueó los envíos de este número. Revisa el Administrador de WhatsApp.';
+  }
+  BLOQUEOS.set(k, { at: Date.now(), motivo });
+  return motivo;
 }
 
 async function graphOnce(env, store, path, { method = 'GET', json, form } = {}) {
