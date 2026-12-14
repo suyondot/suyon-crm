@@ -1009,6 +1009,24 @@ export const MIGRATIONS = [
          AND (SELECT company_id FROM stores WHERE id = 10) = 2`,
     ],
   },
+  {
+    id: 60,
+    name: 'reintento_al_agendar_caida',
+    // 13 dic 2026 (caída de WhatsApp desde las 11 p. m.): los mensajes de agendado que fallaron se vuelven a mandar
+    // a las 9 a. m. del 14 dic, con el texto de esa hora («HOY»), si la clienta sigue con su ✅ y su ventana abierta.
+    sql: [
+      `INSERT INTO order_jobs (store_id, kind, run_at, created_at)
+         SELECT m.store_id,
+           'al_agendar:' || CASE WHEN EXISTS (SELECT 1 FROM chat_labels cl JOIN labels l ON l.id = cl.label_id WHERE cl.chat_id = m.chat_id AND l.name LIKE '%PROVINCIA%' AND l.name LIKE '✅%') THEN 'provincia' ELSE 'lima' END || ':' || m.chat_id,
+           1797256800000, MAX(m.created_at)
+         FROM messages m
+         WHERE m.direction = 'out' AND m.status = 'failed' AND m.created_at > 1797219000000
+           AND json_extract(m.extra, '$.auto') = 'al_agendar'
+           AND NOT EXISTS (SELECT 1 FROM messages m2 WHERE m2.chat_id = m.chat_id AND m2.direction = 'out' AND m2.id > m.id AND json_extract(m2.extra, '$.auto') = 'al_agendar' AND COALESCE(m2.status, '') != 'failed')
+           AND NOT EXISTS (SELECT 1 FROM order_jobs j WHERE j.kind LIKE 'al_agendar:%:' || m.chat_id AND j.done_at IS NULL AND j.canceled_at IS NULL)
+         GROUP BY m.store_id, m.chat_id`,
+    ],
+  },
 ];
 
 let ready = null;

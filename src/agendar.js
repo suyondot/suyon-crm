@@ -3,7 +3,7 @@ import { now, windowOpen, localParts, localDay, clip } from './util.js';
 import { draftFromChat, insertOrder, varsFromForm, cfgOf, avisoCantidad, pedidoAbierto, shape, itemsFromVars, storeColors, cantidadNoCuadra, units, itemsText, addEvent } from './orders.js';
 import { sendText } from './whatsapp.js';
 import { entregaDia, loadSettings, sedeValida } from './bot.js';
-import { onOrderCreated, setOrderStatus } from './automations.js';
+import { onOrderCreated, setOrderStatus, aLaHora } from './automations.js';
 import { diaTexto } from './fecha.js';
 
 export async function pedidoAlAgendar(env, store, chatId, zona, userId) {
@@ -80,7 +80,7 @@ export async function mensajeAlAgendar(env, store, chatId, zona, userId) {
   }
   // Si ese mismo texto ya salió en las últimas 24 h (la IA o el equipo), no se repite
   const norm = (x) => String(x || '').replace(/\s+/g, ' ').trim().toLowerCase();
-  const { results: prev } = await env.DB.prepare("SELECT body FROM messages WHERE chat_id = ? AND direction = 'out' AND created_at > ? ORDER BY id DESC LIMIT 30").bind(chat.id, now() - 864e5).all();
+  const { results: prev } = await env.DB.prepare("SELECT body FROM messages WHERE chat_id = ? AND direction = 'out' AND created_at > ? AND COALESCE(status, '') != 'failed' ORDER BY id DESC LIMIT 30").bind(chat.id, now() - 864e5).all();
   if (prev.some((m) => norm(m.body) === norm(text))) return { skipped: 'repetido' };
   const t = now();
   const r = await env.DB.prepare(
@@ -92,13 +92,59 @@ export async function mensajeAlAgendar(env, store, chatId, zona, userId) {
     await env.DB.prepare("UPDATE messages SET wamid = ?, status = 'sent', updated_at = ? WHERE id = ?").bind(wamid || null, now(), id).run();
   } catch (e) {
     await env.DB.prepare("UPDATE messages SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").bind(clip(e.message, 300), now(), id).run();
-    return { ok: false, error: e.message };
+    await programarReintento(env, store, chat.id, zona).catch(() => null);
+    return { ok: false, error: e.message, reintento: true };
   }
   await env.DB.batch([
     env.DB.prepare("UPDATE chats SET last_msg_at = ?, last_preview = ?, last_dir = 'out', updated_at = ? WHERE id = ?").bind(t, clip(text.split('\n')[0], 120), t, chat.id),
     env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id),
   ]);
   return { ok: true };
+}
+
+// Si el mensaje de agendado falló (WhatsApp caído, problema de Meta…), se vuelve a intentar solo.
+// De día (9 a. m. a 9 p. m.) a los 15 min; de noche a las 9 a. m. Al reintentar el texto se arma con la hora de ESE momento:
+// lo que anoche decía «MAÑANA» o «el LUNES», a las 9 a. m. de ese día dice «HOY» (decisión de Jordan, 13 dic 2026).
+const REINTENTOS_MAX = 4;
+function horaReintento(t, tz) {
+  const h = localParts(t, tz).h;
+  if (h >= 9 && h < 21) return t + 15 * 60e3;
+  return aLaHora(t, tz, h >= 21 ? 1 : 0, 9);
+}
+export async function programarReintento(env, store, chatId, zona) {
+  const kind = `al_agendar:${zona === 'lima' ? 'lima' : 'provincia'}:${chatId}`;
+  const ya = await env.DB.prepare('SELECT COUNT(*) AS n, SUM(CASE WHEN done_at IS NULL AND canceled_at IS NULL THEN 1 ELSE 0 END) AS pend FROM order_jobs WHERE store_id = ? AND kind = ? AND created_at > ?')
+    .bind(store.id, kind, now() - 3 * 864e5).first();
+  if (ya?.pend) return { ya: true };
+  if ((ya?.n || 0) >= REINTENTOS_MAX) {
+    const ch = await env.DB.prepare('SELECT name, wa_id FROM chats WHERE id = ?').bind(chatId).first();
+    const { notify } = await import('./bot.js');
+    await notify(env, store.id, { chatId, kind: 'aviso', title: 'No salió el mensaje de agendado', body: `${ch?.name || ch?.wa_id || 'Una clienta'}: WhatsApp no dejó mandarlo después de ${REINTENTOS_MAX} intentos. Mándaselo a mano.` }).catch(() => {});
+    return { agotado: true };
+  }
+  const t = now();
+  const runAt = env.TEST_MODE ? t : horaReintento(t, store.timezone || 'America/Lima');
+  await env.DB.prepare('INSERT INTO order_jobs (store_id, kind, run_at, created_at) VALUES (?, ?, ?, ?)').bind(store.id, kind, runAt, t).run();
+  return { run_at: runAt };
+}
+export async function reintentoAlAgendar(env, store, job) {
+  const [, zona, cid] = job.kind.split(':');
+  const chatId = Number(cid);
+  // Si ya salió uno después de crear el reintento (la asesora lo mandó a mano o salió otro), no se repite
+  const salio = await env.DB.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND direction = 'out' AND created_at > ? AND json_extract(extra, '$.auto') = 'al_agendar' AND COALESCE(status, '') != 'failed' LIMIT 1").bind(chatId, job.created_at - 864e5).first();
+  if (salio) return { skipped: 'ya salió' };
+  // Sigue agendada: con su ✅ y con un pedido que no se canceló
+  const lab = await env.DB.prepare("SELECT 1 FROM chat_labels cl JOIN labels l ON l.id = cl.label_id WHERE cl.chat_id = ? AND (l.name LIKE '%LIMA%' OR l.name LIKE '%PROVINCIA%') AND l.name LIKE '✅%' LIMIT 1").bind(chatId).first();
+  if (!lab) return { skipped: 'sin ✅' };
+  const o = await env.DB.prepare('SELECT status FROM orders WHERE chat_id = ? AND created_at > ? ORDER BY id DESC LIMIT 1').bind(chatId, now() - 10 * 864e5).first();
+  if (o && ['cancelado', 'rechazado', 'no_recogido'].includes(o.status)) return { skipped: 'cancelado' };
+  const r = await mensajeAlAgendar(env, store, chatId, zona, null);
+  if (r?.skipped === 'ventana') {
+    const ch = await env.DB.prepare('SELECT name, wa_id FROM chats WHERE id = ?').bind(chatId).first();
+    const { notify } = await import('./bot.js');
+    await notify(env, store.id, { chatId, kind: 'aviso', title: 'No salió el mensaje de agendado', body: `${ch?.name || ch?.wa_id || 'Una clienta'}: su ventana de 24 h ya cerró. Mándale una plantilla o llámala.` }).catch(() => {});
+  }
+  return r;
 }
 
 // La asesora mandó un formulario («Pedido: … / Cantidad / Color / Monto total») en un chat que ya tiene pedido:

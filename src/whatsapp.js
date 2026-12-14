@@ -100,11 +100,11 @@ async function motivoBloqueo(env, store) {
   if (h && h.can_send_message === 'BLOCKED') {
     const errs = (h.entities || []).flatMap((x) => (x.can_send_message === 'BLOCKED' ? (x.errors || []).map((er) => ({ ...er, tipo: x.entity_type })) : []));
     const pago = errs.find((er) => er.error_code === 141006 || /payment/i.test(er.error_description || ''));
-    if (pago) motivo = 'Meta bloqueó los envíos de este número: la cuenta de WhatsApp tiene un problema con su tarjeta (método de pago). Agrega o cambia la tarjeta en Meta → Facturación y pagos y vuelve a tocar «Reintentar». (código 141006)';
+    if (pago) motivo = 'WhatsApp no dejó enviar: Meta dice que hay un problema con el método de pago de la cuenta. A veces sale así cuando WhatsApp está caído: espera unos minutos y toca «Reintentar»; si sigue igual, revisa la tarjeta en Meta → Facturación y pagos. (código 141006)';
     else if (errs.length) motivo = `Meta bloqueó los envíos de este número: «${String(errs[0].error_description || '').slice(0, 160)}» (código ${errs[0].error_code})`;
     else motivo = 'Meta bloqueó los envíos de este número. Revisa el Administrador de WhatsApp.';
   }
-  BLOQUEOS.set(k, { at: Date.now(), motivo });
+  BLOQUEOS.set(k, { at: Date.now() - (motivo ? 7 * 60e3 : 0), motivo }); // un bloqueo se vuelve a revisar a los 3 min
   return motivo;
 }
 

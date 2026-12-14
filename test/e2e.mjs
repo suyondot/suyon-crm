@@ -256,6 +256,7 @@ const meta = http.createServer(async (req, res) => {
   if (req.method === 'POST' && p === `${PHONE_ID}/messages`) {
     if (body.status === 'read') return json(200, { success: true });
     if (body.to === '51900000000') return json(400, { error: { code: 131047, message: 'Re-engagement message' } });
+    if (globalThis.__fListo != null && globalThis.__fListo < 3 && /PEDIDO LISTO/.test(body.text?.body || '')) { globalThis.__fListo++; return json(400, { error: { code: 131000, message: 'Something went wrong' } }); }
     if (/falla de meta/.test(body.text?.body || '') && !globalThis.__f131) { globalThis.__f131 = 1; return json(400, { error: { code: 131000, message: 'Something went wrong' } }); }
     return json(200, { messaging_product: 'whatsapp', messages: [{ id: 'wamid.OUT' + ++seq }] });
   }
@@ -1867,11 +1868,18 @@ try {
     assert.equal(ag.cfg.al_agendar.on, 1);
     assert.match(ag.cfg.al_agendar.lima_manana, /\{entrega\}/);
     const nTxt = calls.filter((x) => x.body?.to === '51912345678' && x.body?.type === 'text').length;
+    // WhatsApp caído al agendar: el mensaje falla (3 intentos) y queda programado para reintentarse solo
+    globalThis.__fListo = 0;
     const put = await call('PUT', `/api/chats/${lz.id}/labels/${labsL.find((l) => l.name === '✅ LIMA').id}`);
     assert.equal(put.pedido?.estado, 'confirmado', JSON.stringify(put));
-    assert.equal(put.pedido?.mensaje, 'enviado', JSON.stringify(put));
-    const listo = calls.filter((x) => x.body?.to === '51912345678' && x.body?.type === 'text').slice(nTxt);
-    assert.equal(listo.length, 1, 'un solo mensaje (sin el «Pedido confirmado» repetido)');
+    assert.match(String(put.pedido?.mensaje), /131000/, JSON.stringify(put));
+    assert.equal(globalThis.__fListo, 3);
+    await call('POST', '/__test/jobs');
+    const listo = await until(async () => { const l = calls.filter((x) => x.body?.to === '51912345678' && x.body?.type === 'text' && /PEDIDO LISTO/.test(x.body.text.body)).slice(3); return l.length ? l : null; });
+    globalThis.__fListo = null;
+    await call('POST', '/__test/jobs');
+    assert.equal(calls.filter((x) => x.body?.to === '51912345678' && x.body?.type === 'text' && /PEDIDO LISTO/.test(x.body.text.body)).length, 4, 'se reintenta una sola vez');
+    assert.equal(calls.filter((x) => x.body?.to === '51912345678' && x.body?.type === 'text').slice(nTxt).filter((x) => !/PEDIDO LISTO/.test(x.body.text.body)).length, 0, 'sin el «Pedido confirmado» repetido');
     assert.match(listo[0].body.text.body, /PEDIDO LISTO[\s\S]*(HOY|MAÑANA|LUNES)/);
     assert.ok(!/\{entrega\}/.test(listo[0].body.text.body));
     const { cfgForChat, preciosAntiguos } = await import('../src/orders.js');

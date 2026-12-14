@@ -277,7 +277,7 @@ export async function soltarAvisoGuia(env, store, order) {
 }
 
 // Hora local de la tienda → milisegundos (día que sea + N días, a la hora h)
-function aLaHora(t, tz, dias, h) {
+export function aLaHora(t, tz, dias, h) {
   const p = localParts(t + dias * 864e5, tz);
   const guess = Date.UTC(p.y, p.mo - 1, p.d, h);
   return guess - tzOffset(guess, tz);
@@ -458,6 +458,10 @@ export async function runOrderJobs(env) {
         const o = await getOrder(env, j.order_id);
         const ok = key === 'enviado' ? ['enviado', 'en_camino'] : key === 'en_agencia' ? ['en_agencia'] : [];
         if (o && ok.includes(o.status)) await sendAuto(env, store, key, { order: o });
+      } else if (j.kind.startsWith('al_agendar:')) {
+        // El mensaje de agendado no salió (WhatsApp caído, etc.): se vuelve a intentar con el texto de esta hora
+        const { reintentoAlAgendar } = await import('./agendar.js');
+        await reintentoAlAgendar(env, store, j);
       } else if (j.kind === 'cobro' || j.kind === 'cobro7' || j.kind === 'cobro_dia') {
         const o = await getOrder(env, j.order_id);
         if (!o || o.status !== 'en_agencia') continue;
