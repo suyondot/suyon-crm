@@ -99,9 +99,13 @@ function vigilar() {
       const box = content.querySelector('.cobinbox');
       const top = box ? box.scrollTop : 0;
       const ctop = content.scrollTop;
+      const cl = content.querySelector('.cglist');
+      const cltop = cl ? cl.scrollTop : 0;
       draw(content);
       const nb = content.querySelector('.cobinbox');
       if (nb) nb.scrollTop = top;
+      const ncl = content.querySelector('.cglist');
+      if (ncl) ncl.scrollTop = cltop;
       content.scrollTop = ctop;
     } catch {
       /* sin conexión: se intenta en la siguiente vuelta */
@@ -326,7 +330,7 @@ async function abrirCrear(content) {
     const ayer = new Date(Date.now() - 5 * 3600e3);
     ayer.setUTCHours(0, 0, 0, 0);
     const desde = ayer.getTime() + 5 * 3600e3 - 864e5;
-    CB.cg = { ...d, desde, sel: new Set(d.lista.filter((x) => !x.falta.length && !x.creando && x.agendado_at >= desde).map((x) => x.order_id)) };
+    CB.cg = { ...d, desde, sel: new Set(d.lista.filter((x) => !x.falta.length && !x.creando && x.agendado_at >= desde).map((x) => x.order_id)), rango: false, ancla: null, ult: null, tramo: null };
   } catch (er) {
     CB.cg = { error: er.message };
   }
@@ -352,17 +356,66 @@ function panelCrear() {
   const n = g.sel.size;
   return `<div class="cobup"><div class="cobuph"><b>🚚 Crear guías en Shalom Pro</b>${cerrar}</div>
     <p>Desde <b>${e(g.origen.name)}</b> · ${e(g.contenido || '')}${g.clave_hoy ? ` · clave de hoy 🔒 <b>${e(g.clave_hoy)}</b>` : ' · cada guía con su clave'} · cuenta ${e(g.cuenta?.usuario || g.cuenta?.empresa || '')}</p>
-    <p class="note">Marcadas solo las agendadas desde ayer. Las más viejas (en rojo) pueden haber salido ya con una guía hecha a mano: márcalas solo si sabes que no se enviaron.</p>
-    ${g.lista.length ? `<div class="cglist">${g.lista.map((x) => `<label class="cgrow${x.falta.length ? ' bad' : ''}"><input type="checkbox" data-cgsel="${x.order_id}" ${g.sel.has(x.order_id) ? 'checked' : ''} ${x.falta.length || x.creando ? 'disabled' : ''}>
-      <span><b>${e(x.nombre || 'Sin nombre')}</b> · #${x.number} · ${e(x.tienda)} · ${x.prendas} prenda${x.prendas === 1 ? '' : 's'} · <span class="${x.agendado_at < g.desde ? 'needb' : 'note'}">agendado ${e(new Date(x.agendado_at).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'America/Lima' }))}</span><br><small>${x.agencia ? `📍 ${e(x.agencia.name)}` : `⚠️ Agencia: «${e(x.sede || 'vacía')}»`}${x.falta.length ? ` · <b>Falta ${e(x.falta.join(', '))}</b> (corrígelo en el pedido)` : ''}${x.creando ? ' · creándose…' : ''}</small></span></label>`).join('')}</div>` : '<p>No hay pedidos agendados (Validado) sin guía.</p>'}
+    ${g.lista.length ? barraRango(g) : ''}
+    ${g.lista.length ? `<div class="cglist${g.rango ? ' rango' : ''}">${g.lista.map((x, i) => {
+      const extremo = g.ancla === i ? ' ancla' : g.tramo && (i === g.tramo[0] || i === g.tramo[1]) ? ' tope' : '';
+      const dentro = g.tramo && i >= g.tramo[0] && i <= g.tramo[1] ? ' entra' : '';
+      return `<label class="cgrow${x.falta.length ? ' bad' : ''}${extremo}${dentro}" data-cgrow="${i}"><span class="cgn">${i + 1}</span><input type="checkbox" data-cgsel="${x.order_id}" data-cgi="${i}" ${g.sel.has(x.order_id) ? 'checked' : ''} ${x.falta.length || x.creando ? 'disabled' : ''}>
+      <span><b>${e(x.nombre || 'Sin nombre')}</b> · #${x.number} · ${e(x.tienda)} · ${x.prendas} prenda${x.prendas === 1 ? '' : 's'} · <span class="${x.agendado_at < g.desde ? 'needb' : 'note'}">agendado ${e(cuando(x.agendado_at))}</span>${g.ancla === i ? ' <b class="cgtag">Desde aquí</b>' : ''}<br><small>${x.agencia ? `📍 ${e(x.agencia.name)}` : `⚠️ Agencia: «${e(x.sede || 'vacía')}»`}${x.falta.length ? ` · <b>Falta ${e(x.falta.join(', '))}</b> (corrígelo en el pedido)` : ''}${x.creando ? ' · creándose…' : ''}</small></span></label>`;
+    }).join('')}</div>` : '<p>No hay pedidos agendados (Validado) sin guía.</p>'}
     ${g.lista.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="iconbtn btn-solid" data-cgcrear ${n ? '' : 'disabled'}>Crear ${n} guía${n === 1 ? '' : 's'}</button><button class="iconbtn sm" data-cgtodo>${n ? 'Quitar todas' : 'Elegir todas'}</button></div>` : ''}
   </div>`;
+}
+// Día y hora en que se agendó (hora de Lima), para saber dónde empieza y dónde termina el rango
+const cuando = (t) => new Date(t).toLocaleString('es-PE', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'America/Lima' });
+const sePuede = (x) => !x.falta.length && !x.creando;
+// Barra «Desde – hasta»: tocar el primero y el último, o escribir los números de fila
+function barraRango(g) {
+  const N = g.lista.length;
+  let res = '';
+  if (g.tramo) {
+    const [a, b] = g.tramo;
+    const parte = g.lista.slice(a, b + 1);
+    const ok = parte.filter(sePuede).length;
+    const salta = parte.length - ok;
+    const p = (i) => `${i + 1}. ${g.lista[i].nombre || 'Sin nombre'} (${cuando(g.lista[i].agendado_at)})`;
+    res = `<p class="cgres">✅ Marcados <b>${ok}</b> pedido${ok === 1 ? '' : 's'}: del <b>${e(p(a))}</b> al <b>${e(p(b))}</b>${salta ? ` · ⚠️ ${salta} se salta${salta === 1 ? '' : 'n'} porque le${salta === 1 ? '' : 's'} falta algo o ya se está creando` : ''}.</p>`;
+  }
+  return `<div class="cgrango">
+    <button class="iconbtn sm${g.rango ? ' btn-solid' : ''}" data-cgrango>${g.rango ? (g.ancla == null ? '👆 Toca el PRIMER pedido…' : '👆 Ahora toca el ÚLTIMO…') : '↕️ Elegir desde – hasta'}</button>
+    ${g.rango ? '<button class="iconbtn sm" data-cgrangox>Cancelar</button>' : ''}
+    <span class="cgnum">o del n.º <input type="number" min="1" max="${N}" inputmode="numeric" id="cgdel" value="${g.tramo ? g.tramo[0] + 1 : ''}" placeholder="1"> al n.º <input type="number" min="1" max="${N}" inputmode="numeric" id="cgal" value="${g.tramo ? g.tramo[1] + 1 : ''}" placeholder="${N}"> <button class="iconbtn sm" data-cgmarcar>Marcar</button></span>
+  </div>
+  <p class="note">${g.rango ? 'Toca el primer pedido y luego el último: se marcan solos todos los del medio (y se desmarcan los demás).' : 'Marcadas solo las agendadas desde ayer. Las más viejas (en rojo) pueden haber salido ya con una guía hecha a mano: márcalas solo si sabes que no se enviaron. En la PC también puedes hacer clic en uno y <b>Shift + clic</b> en otro.'}</p>
+  ${res}`;
+}
+// Marca SOLO los pedidos entre a y b (incluidos); los que no se pueden crear se saltan
+function marcarTramo(g, a, b) {
+  if (a > b) [a, b] = [b, a];
+  g.sel = new Set(g.lista.slice(a, b + 1).filter(sePuede).map((x) => x.order_id));
+  g.tramo = [a, b];
+  g.rango = false;
+  g.ancla = null;
+  g.ult = b;
+}
+// Redibuja sin que la lista salte al inicio
+function drawCg(content) {
+  const l = content.querySelector('.cglist');
+  const top = l ? l.scrollTop : 0;
+  const ctop = content.scrollTop;
+  draw(content);
+  const nl = content.querySelector('.cglist');
+  if (nl) nl.scrollTop = top;
+  content.scrollTop = ctop;
 }
 async function crearSel(content) {
   const g = CB.cg;
   const items = g.lista.filter((x) => g.sel.has(x.order_id)).map((x) => ({ order_id: x.order_id, store_id: x.store_id }));
   if (!items.length) return;
-  if (!confirm(`Se crearán ${items.length} guías REALES en tu cuenta de Shalom Pro${g.cuenta?.usuario ? ` (${g.cuenta.usuario})` : ''}, desde ${g.origen.name}.\n\n¿Seguro?`)) return;
+  const marcadas = g.lista.filter((x) => g.sel.has(x.order_id));
+  const pos = (x) => `${g.lista.indexOf(x) + 1}. ${x.nombre || 'Sin nombre'} (${cuando(x.agendado_at)})`;
+  const deA = marcadas.length > 1 ? `\nDel ${pos(marcadas[0])}\nal ${pos(marcadas[marcadas.length - 1])}.` : `\n${pos(marcadas[0])}.`;
+  if (!confirm(`Se crearán ${items.length} guía${items.length === 1 ? '' : 's'} REAL${items.length === 1 ? '' : 'ES'} en tu cuenta de Shalom Pro${g.cuenta?.usuario ? ` (${g.cuenta.usuario})` : ''}, desde ${g.origen.name}.${deA}\n\n¿Seguro?`)) return;
   CB.cg = { ...g, creando: true, hechas: 0, total: items.length };
   draw(content);
   const res = [];
@@ -955,15 +1008,52 @@ function draw(content) {
     if (ev.target.closest('[data-cgtodo]')) {
       const g = CB.cg;
       if (g.sel.size) g.sel.clear();
-      else for (const x of g.lista) if (!x.falta.length && !x.creando) g.sel.add(x.order_id);
-      return draw(content);
+      else for (const x of g.lista) if (sePuede(x)) g.sel.add(x.order_id);
+      g.tramo = null;
+      return drawCg(content);
+    }
+    if (ev.target.closest('[data-cgrango]')) {
+      const g = CB.cg;
+      if (!g.rango) Object.assign(g, { rango: true, ancla: null });
+      return drawCg(content);
+    }
+    if (ev.target.closest('[data-cgrangox]')) return (Object.assign(CB.cg, { rango: false, ancla: null }), drawCg(content));
+    if (ev.target.closest('[data-cgmarcar]')) {
+      const g = CB.cg;
+      const N = g.lista.length;
+      const a = Number(content.querySelector('#cgdel')?.value);
+      const b = Number(content.querySelector('#cgal')?.value);
+      if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b < 1 || a > N || b > N) return H.toast(`Escribe dos números de fila entre 1 y ${N}.`);
+      marcarTramo(g, a - 1, b - 1);
+      return drawCg(content);
+    }
+    // Modo «desde – hasta» o Shift + clic: la fila entera marca el rango (no se marca/desmarca una sola)
+    const fila = ev.target.closest('[data-cgrow]');
+    if (fila && CB.cg && (CB.cg.rango || (ev.shiftKey && CB.cg.ult != null))) {
+      ev.preventDefault();
+      const g = CB.cg;
+      const i = Number(fila.dataset.cgrow);
+      if (g.rango) {
+        if (g.ancla == null) g.ancla = i;
+        else marcarTramo(g, g.ancla, i);
+      } else {
+        // Shift + clic: del último que tocó hasta este, todos quedan como queda este
+        const poner = !g.sel.has(g.lista[i].order_id);
+        const [a, b] = g.ult < i ? [g.ult, i] : [i, g.ult];
+        for (const x of g.lista.slice(a, b + 1)) if (sePuede(x)) poner ? g.sel.add(x.order_id) : g.sel.delete(x.order_id);
+        g.tramo = poner ? [a, b] : null;
+        g.ult = i;
+      }
+      return drawCg(content);
     }
     const cs = ev.target.closest('[data-cgsel]');
     if (cs) {
       const id = Number(cs.dataset.cgsel);
       if (cs.checked) CB.cg.sel.add(id);
       else CB.cg.sel.delete(id);
-      return draw(content);
+      CB.cg.ult = Number(cs.dataset.cgi);
+      CB.cg.tramo = null;
+      return drawCg(content);
     }
     const bu = ev.target.closest('[data-cobbus]');
     if (bu) return buscarMano(content, Number(bu.dataset.cobbus), bu);
