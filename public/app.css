@@ -1723,6 +1723,8 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .cgrango{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0 2px}
 .cgnum{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:var(--muted);flex-wrap:wrap}
 .cgnum input{width:64px;padding:5px 6px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--fg);font:inherit}
+.cgctas{margin:6px 0 2px}
+.cgwho{color:var(--accent);font-weight:600}
 .cgres{background:rgba(39,174,96,.1);border-radius:8px;padding:6px 8px;font-size:13px}
 /* Control de guías (Provincia) */
 .cobmodo { margin: 0 0 4px; }

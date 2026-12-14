@@ -330,7 +330,7 @@ async function abrirCrear(content) {
     const ayer = new Date(Date.now() - 5 * 3600e3);
     ayer.setUTCHours(0, 0, 0, 0);
     const desde = ayer.getTime() + 5 * 3600e3 - 864e5;
-    CB.cg = { ...d, desde, sel: new Set(d.lista.filter((x) => !x.falta.length && !x.creando && x.agendado_at >= desde).map((x) => x.order_id)), rango: false, ancla: null, ult: null, tramo: null, fix: {} };
+    CB.cg = { ...d, desde, sel: new Set(d.lista.filter((x) => !x.falta.length && !x.creando && x.agendado_at >= desde).map((x) => x.order_id)), rango: false, ancla: null, ult: null, tramo: null, fix: {}, todo: d.lista, cta: 0 };
   } catch (er) {
     CB.cg = { error: er.message };
   }
@@ -356,16 +356,41 @@ function panelCrear() {
   const n = g.sel.size;
   return `<div class="cobup"><div class="cobuph"><b>🚚 Crear guías en Shalom Pro</b>${cerrar}</div>
     <p>Desde <b>${e(g.origen.name)}</b> · ${e(g.contenido || '')}${g.clave_hoy ? ` · clave de hoy 🔒 <b>${e(g.clave_hoy)}</b>` : ' · cada guía con su clave'} · cuenta ${e(g.cuenta?.usuario || g.cuenta?.empresa || '')}</p>
+    ${chipsCuenta(g)}
     ${g.lista.length ? barraRango(g) : ''}
     ${g.lista.length ? `<div class="cglist${g.rango ? ' rango' : ''}">${g.lista.map((x, i) => {
       const extremo = g.ancla === i ? ' ancla' : g.tramo && (i === g.tramo[0] || i === g.tramo[1]) ? ' tope' : '';
       const dentro = g.tramo && i >= g.tramo[0] && i <= g.tramo[1] ? ' entra' : '';
       const arreglo = x.creando ? '' : cajaArreglo(g, x);
       return `<div class="cgrow${x.falta.length ? ' bad' : ''}${extremo}${dentro}${arreglo ? ' confix' : ''}" data-cgrow="${i}"><label class="cglab"><span class="cgn">${i + 1}</span><input type="checkbox" data-cgsel="${x.order_id}" data-cgi="${i}" ${g.sel.has(x.order_id) ? 'checked' : ''} ${x.falta.length || x.creando ? 'disabled' : ''}>
-      <span><b>${e(x.nombre || 'Sin nombre')}</b> · #${x.number} · ${e(x.tienda)} · ${x.prendas} prenda${x.prendas === 1 ? '' : 's'} · <span class="${x.agendado_at < g.desde ? 'needb' : 'note'}">agendado ${e(cuando(x.agendado_at))}</span>${g.ancla === i ? ' <b class="cgtag">Desde aquí</b>' : ''}<br><small>${x.agencia ? `📍 ${e(x.agencia.name)}` : `⚠️ Agencia: «${e(x.sede || 'vacía')}»`}${x.dni ? ` · DNI ${e(x.dni)}` : ''}${x.falta.length ? ` · <b>Falta ${e(x.falta.join(', '))}</b>${arreglo ? ' 👉' : ' (corrígelo en el pedido)'}` : ''}${x.creando ? ' · creándose…' : ''}</small></span></label>${arreglo}</div>`;
+      <span><b>${e(x.nombre || 'Sin nombre')}</b> · #${x.number} · ${e(x.tienda)}${quienDe(g, x)} · ${x.prendas} prenda${x.prendas === 1 ? '' : 's'} · <span class="${x.agendado_at < g.desde ? 'needb' : 'note'}">agendado ${e(cuando(x.agendado_at))}</span>${g.ancla === i ? ' <b class="cgtag">Desde aquí</b>' : ''}<br><small>${x.agencia ? `📍 ${e(x.agencia.name)}` : `⚠️ Agencia: «${e(x.sede || 'vacía')}»`}${x.dni ? ` · DNI ${e(x.dni)}` : ''}${x.falta.length ? ` · <b>Falta ${e(x.falta.join(', '))}</b>${arreglo ? ' 👉' : ' (corrígelo en el pedido)'}` : ''}${x.creando ? ' · creándose…' : ''}</small></span></label>${arreglo}</div>`;
     }).join('')}</div>` : '<p>No hay pedidos agendados (Validado) sin guía.</p>'}
     ${g.lista.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="iconbtn btn-solid" data-cgcrear ${n ? '' : 'disabled'}>Crear ${n} guía${n === 1 ? '' : 's'}</button><button class="iconbtn sm" data-cgtodo>${n ? 'Quitar todas' : 'Elegir todas'}</button></div>` : ''}
   </div>`;
+}
+// 👥 Las dos cuentas (Jordan y Angelo) se registran juntas; se puede elegir solo una
+const primerNombre = (n) => String(n || '').trim().split(/\s+/)[0] || '';
+function quienDe(g, x) {
+  if ((g.cuentas || []).length < 2) return '';
+  const c = g.cuentas.find((k) => k.id === x.company_id);
+  return c ? ` · <span class="cgwho">👤 ${e(primerNombre(c.nombre))}</span>` : '';
+}
+function chipsCuenta(g) {
+  const C = g.cuentas || [];
+  if (C.length < 2) return '';
+  const n = (id) => g.todo.filter((x) => !id || x.company_id === id).length;
+  const chip = (id, txt) => `<button class="chip" data-cgcta="${id}" aria-pressed="${g.cta === id}">${txt} <span class="n">${n(id) || ''}</span></button>`;
+  return `<div class="chips cgctas">${chip(0, '👥 Las dos cuentas')}${C.map((c) => chip(c.id, `👤 ${e(c.nombre)}`)).join('')}</div>
+    <p class="note">Todas salen de tu cuenta de Shalom Pro, desde la misma agencia y con la misma clave del día. ${g.cta ? `Solo se ven los pedidos de las tiendas de <b>${e(C.find((c) => c.id === g.cta)?.nombre || '')}</b>: ${e((C.find((c) => c.id === g.cta)?.tiendas || []).join(', '))}.` : `Tiendas: ${C.map((c) => `<b>${e(primerNombre(c.nombre))}</b> (${e(c.tiendas.join(', '))})`).join(' · ')}.`}</p>`;
+}
+function elegirCuenta(content, id) {
+  const g = CB.cg;
+  g.cta = id;
+  g.lista = g.todo.filter((x) => !id || x.company_id === id);
+  const ver = new Set(g.lista.map((x) => x.order_id));
+  g.sel = new Set([...g.sel].filter((o) => ver.has(o)));
+  Object.assign(g, { rango: false, ancla: null, ult: null, tramo: null });
+  draw(content);
 }
 // ✏️ Caja al costado para arreglar el DNI (y celular / nombre) sin salir: revisar con Shalom → «Sí, regístralo así»
 const soloNum = (v) => String(v || '').replace(/\D/g, '');
@@ -421,6 +446,8 @@ async function guardarArreglo(content, id) {
   try {
     const r = await H.api('POST', '/guias-pro/datos', b);
     g.lista[i] = r.fila;
+    const j = g.todo.findIndex((y) => y.order_id === id);
+    if (j >= 0) g.todo[j] = r.fila;
     delete g.fix[id];
     if (!r.fila.falta.length) {
       g.sel.add(id);
@@ -481,7 +508,8 @@ async function crearSel(content) {
   const marcadas = g.lista.filter((x) => g.sel.has(x.order_id));
   const pos = (x) => `${g.lista.indexOf(x) + 1}. ${x.nombre || 'Sin nombre'} (${cuando(x.agendado_at)})`;
   const deA = marcadas.length > 1 ? `\nDel ${pos(marcadas[0])}\nal ${pos(marcadas[marcadas.length - 1])}.` : `\n${pos(marcadas[0])}.`;
-  if (!confirm(`Se crearán ${items.length} guía${items.length === 1 ? '' : 's'} REAL${items.length === 1 ? '' : 'ES'} en tu cuenta de Shalom Pro${g.cuenta?.usuario ? ` (${g.cuenta.usuario})` : ''}, desde ${g.origen.name}.${deA}\n\n¿Seguro?`)) return;
+  const deQuien = (g.cuentas || []).length > 1 ? `\nDe: ${(g.cuentas || []).filter((c) => marcadas.some((x) => x.company_id === c.id)).map((c) => `${c.nombre} (${marcadas.filter((x) => x.company_id === c.id).length})`).join(' y ')}.` : '';
+  if (!confirm(`Se crearán ${items.length} guía${items.length === 1 ? '' : 's'} REAL${items.length === 1 ? '' : 'ES'} en tu cuenta de Shalom Pro${g.cuenta?.usuario ? ` (${g.cuenta.usuario})` : ''}, desde ${g.origen.name}.${deQuien}${deA}\n\n¿Seguro?`)) return;
   CB.cg = { ...g, creando: true, hechas: 0, total: items.length };
   draw(content);
   const res = [];
@@ -1120,6 +1148,8 @@ function draw(content) {
       marcarTramo(g, a - 1, b - 1);
       return drawCg(content);
     }
+    const ct = ev.target.closest('[data-cgcta]');
+    if (ct) return elegirCuenta(content, Number(ct.dataset.cgcta));
     // ✏️ Arreglar el DNI al costado
     const rv = ev.target.closest('[data-cgrev]');
     if (rv) return revisarDni(content, Number(rv.dataset.cgrev));

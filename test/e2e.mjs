@@ -3018,6 +3018,7 @@ try {
       const gp = await call('GET', '/api/guias-pro');
       const it = gp.lista.find((x) => x.order_id === oid);
       assert.ok(it && it.agencia?.ter_id === 1 && !it.falta.length, JSON.stringify(it));
+      assert.ok(gp.cuentas?.length >= 1 && it.company_id, 'cuentas del registro masivo ' + JSON.stringify(gp.cuentas));
       const dow = new Date(Date.now() - 5 * 3600e3).getUTCDay();
       const esperada = [1, 3, 5].includes(dow) ? '1010' : '5050';
       assert.equal(gp.clave_hoy, esperada);

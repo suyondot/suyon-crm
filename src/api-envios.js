@@ -356,15 +356,33 @@ async function tiendasGuias(c) {
   const { stores } = await loadAccess(c);
   const st = stores.find((x) => !x.company_blocked && ['dueno', 'tienda', 'asesora', 'despacho_prov'].includes(x.role));
   if (!st) fail(404, 'No tienes tiendas.');
-  return guiaStores(c, st);
+  const todas = await guiaStores(c, st);
+  // Las tiendas que maneja otra persona (alumnos, p. ej. Nuvora) no entran en el registro masivo de las suyas
+  return st.ia_ajena ? todas : todas.filter((x) => !x.ia_ajena);
+}
+// Cuentas (empresas) de esas tiendas, con el nombre de su dueño: «Jordan Suyon», «Angelo Suyon»
+async function cuentasDe(env, stores) {
+  const ids = [...new Set(stores.map((s) => s.company_id))];
+  if (!ids.length) return [];
+  const { results } = await env.DB.prepare(
+    `SELECT co.id, co.name, u.name AS dueno FROM companies co LEFT JOIN users u ON u.id = co.owner_user_id WHERE co.id IN (${ids.map(() => '?').join(',')})`
+  ).bind(...ids).all();
+  return ids.map((id) => {
+    const r = results.find((x) => x.id === id) || {};
+    return { id, nombre: r.dueno || r.name || `Cuenta ${id}`, empresa: r.name || '', tiendas: stores.filter((s) => s.company_id === id).map((s) => s.name) };
+  });
 }
 r.get('/guias-pro', async (c) => {
   const todas = await tiendasGuias(c);
   const lista = await porCrear(c.env, todas);
+  const cia = Object.fromEntries(todas.map((t) => [t.id, t.company_id]));
+  for (const x of lista) x.company_id = cia[x.store_id];
+  const cuentas = await cuentasDe(c.env, todas);
   const s = await shpInstanceFor(c.env, todas[0].company_id);
   const cfg = s ? await cfgEfectivo(c.env, s.de) : null;
   return c.json({
     lista,
+    cuentas,
     conectado: !!s,
     cuenta: s ? { empresa: s.empresa, usuario: s.usuario } : null,
     origen: cfg?.origen || null,
@@ -395,7 +413,7 @@ r.post('/guias-pro/datos', async (c) => {
   await corregirDatos(c.env, o, { dni, celular: b.celular, nombre: b.nombre, verificado: b.verificado }, u.id);
   o = await pedidoParaGuia(c.env, o.id, st.id);
   await bump(c.env, st.id);
-  return c.json({ ok: true, fila: await filaCrear(c.env, o, st.name) });
+  return c.json({ ok: true, fila: { ...(await filaCrear(c.env, o, st.name)), company_id: st.company_id } });
 });
 r.post('/guias-pro/crear', async (c) => {
   const u = await requireUser(c);
