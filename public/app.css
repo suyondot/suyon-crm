@@ -1711,6 +1711,10 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .cgreniec{border-radius:8px;padding:6px 8px;font-size:12.5px;line-height:1.4}
 .cgreniec.ok{background:rgba(39,174,96,.12)}
 .cgreniec.warn{background:rgba(230,126,34,.14)}
+.cgags{display:grid;gap:4px;max-height:220px;overflow:auto}
+.cgag{display:grid;text-align:left;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:8px;padding:5px 8px;font:inherit;font-size:12.5px;cursor:pointer}
+.cgag:hover{border-color:var(--accent);background:var(--accent-soft)}
+.cgag small{color:var(--muted);font-size:11.5px}
 .cgfix .btn-solid{justify-self:start}
 @media (max-width:640px){.cgfix{flex-basis:100%}}
 .cgrow small{color:var(--muted)}

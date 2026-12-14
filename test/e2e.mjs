@@ -3053,6 +3053,19 @@ try {
         const pdm = (await call('GET', `/api/pedidos/${mid}`)).pedido;
         assert.equal(pdm.dni, '43330009');
       }
+      // Agencia que no existe («Belén 102»): se busca la agencia real y se elige desde «Crear guías»
+      {
+        const fm = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Belén 102\nNombre: Maria Luz Monroy\nDNI: 43330011\nCel: 912 000 031' });
+        const mid = fm.resultados[0].id;
+        const fila = (await call('GET', '/api/guias-pro')).lista.find((x) => x.order_id === mid);
+        assert.ok(fila?.falta.includes('agencia'), JSON.stringify(fila));
+        assert.ok(Array.isArray(fila.ag_sug));
+        const ags = (await call('GET', '/api/guias-pro/agencias?q=puno')).agencias;
+        assert.ok(ags.length && ags[0].sede, JSON.stringify(ags));
+        const gd = await call('POST', '/api/guias-pro/datos', { order_id: mid, store_id: sid, agencia: ags[0].id, guardar: true });
+        assert.deepEqual(gd.fila?.falta, [], JSON.stringify(gd));
+        assert.equal((await call('GET', `/api/pedidos/${mid}`)).pedido.sede, ags[0].sede);
+      }
       // Rastreo con la Shalom API nueva: una guía sola al crearla y luego en lote (1 operación por 50)
       const antes = calls.filter((x) => x.path === 'shpro/track/batch').length;
       const tj = await call('POST', '/__test/jobs?track=1');

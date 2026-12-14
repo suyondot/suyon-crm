@@ -400,7 +400,7 @@ function elegirCuenta(content, id) {
 // ✏️ Caja al costado para arreglar el DNI (y celular / nombre) sin salir: revisar con Shalom → «Sí, regístralo así»
 const soloNum = (v) => String(v || '').replace(/\D/g, '');
 function cajaArreglo(g, x) {
-  const pide = ['DNI', 'celular', 'nombre'].filter((k) => x.falta.includes(k));
+  const pide = ['DNI', 'celular', 'nombre', 'agencia'].filter((k) => x.falta.includes(k));
   if (!pide.length) return '';
   const f = (g.fix ||= {})[x.order_id] || {};
   const val = (k, def) => e(f[k] ?? def);
@@ -414,9 +414,36 @@ function cajaArreglo(g, x) {
     ${pide.includes('celular') ? `<div class="cgfrow"><span>Celular</span><input data-cgfx="${x.order_id}:celular" inputmode="numeric" maxlength="12" placeholder="9 números" value="${val('celular', soloNum(x.celular))}"></div>${sug('celular') ? `<div class="cgsugs">En su chat: ${sug('celular')}</div>` : ''}` : ''}
     ${pide.includes('nombre') || (r?.nombre && !r.coinciden) ? `<div class="cgfrow"><span>Nombre</span><input data-cgfx="${x.order_id}:nombre" maxlength="80" placeholder="Nombre y apellido" value="${val('nombre', x.nombre || '')}"></div>` : ''}
     ${r ? (r.nombre ? `<div class="cgreniec${r.coinciden ? ' ok' : ' warn'}">🪪 Ese DNI es de <b>${e(r.nombre)}</b><br>${r.coinciden ? '✅ Coincide con el pedido.' : `⚠️ El pedido dice «${e(x.nombre || 'sin nombre')}». La guía sale a nombre del dueño del DNI.`}${!r.coinciden ? ` <button class="iconbtn sm" data-cgusar="${x.order_id}">Usar este nombre</button>` : ''}</div>` : `<div class="cgreniec warn">${e(r.error)}</div>`) : ''}
+    ${pide.includes('agencia') ? cajaAgencia(x, f, val) : ''}
     ${f.err ? `<div class="cgreniec warn">${e(f.err)}</div>` : ''}
     <button class="iconbtn btn-solid sm" data-cgok="${x.order_id}" ${f.busy ? 'disabled' : ''}>✅ Sí, regístralo así</button>
   </div>`;
+}
+// Agencia que no se reconoce («Belén 102»): buscar la agencia de Shalom de verdad y elegirla con un toque
+function cajaAgencia(x, f, val) {
+  const id = x.order_id;
+  const lista = f.agres ?? x.ag_sug ?? [];
+  return `<div class="cgfrow"><span>Agencia</span><input data-cgfx="${id}:agq" maxlength="80" placeholder="Ciudad o distrito (ej. Iquitos Belén)" value="${val('agq', x.ciudad || '')}"><button class="iconbtn sm" data-cgagb="${id}" ${f.busy ? 'disabled' : ''}>🔎 Buscar</button></div>
+    <small class="note">Escribió: «${e(x.sede || 'vacía')}»${x.ciudad ? ` · ciudad del pedido: ${e(x.ciudad)}` : ''}</small>
+    ${f.agencia
+      ? `<div class="cgreniec ok">📍 Elegiste <b>${e(f.agNom)}</b> <button class="iconbtn sm" data-cgagx="${id}">Cambiar</button></div>`
+      : `<div class="cgags">${lista.length ? `<small class="note">Toca la agencia correcta:</small>${lista.map((a) => `<button class="cgag" data-cgagp="${id}:${a.id}"><b>${e(a.sede)}</b><small>${e(a.address || a.lugar)}</small></button>`).join('')}` : `<small class="note">${f.agres ? 'No encontré agencias con eso. Prueba solo con la ciudad o el distrito.' : 'Escribe la ciudad o el distrito y toca Buscar.'}</small>`}</div>`}`;
+}
+async function buscarAgencia(content, id) {
+  const g = CB.cg;
+  const x = g.lista.find((y) => y.order_id === id);
+  const f = (g.fix[id] ||= {});
+  const q = String(f.agq ?? x.ciudad ?? '').trim();
+  if (q.length < 3) return H.toast('Escribe la ciudad o el distrito de la clienta.');
+  Object.assign(f, { busy: true, err: '' });
+  drawCg(content);
+  try {
+    f.agres = (await H.api('GET', `/guias-pro/agencias?q=${encodeURIComponent(q)}`)).agencias || [];
+  } catch (er) {
+    f.err = er.message;
+  }
+  f.busy = false;
+  drawCg(content);
 }
 async function revisarDni(content, id) {
   const g = CB.cg;
@@ -446,6 +473,8 @@ async function guardarArreglo(content, id) {
   if (f.celular != null) b.celular = soloNum(f.celular);
   if (f.nombre != null) b.nombre = f.nombre;
   if (f.reniec?.nombre && f.reniecDe === b.dni) b.verificado = f.reniec.nombre;
+  if (f.agencia) b.agencia = f.agencia;
+  else if (x.falta.includes('agencia') && x.falta.length === 1) return H.toast('Elige primero la agencia correcta (búscala por su ciudad o distrito).');
   Object.assign(f, { busy: true, err: '' });
   drawCg(content);
   try {
@@ -1132,6 +1161,7 @@ function draw(content) {
     const [id, k] = t.dataset.cgfx.split(':');
     const f = CB.cg.fix[id] || {};
     if (k === 'dni' && soloNum(t.value).length === 8 && !f.reniec) return revisarDni(content, Number(id));
+    if (k === 'agq') return buscarAgencia(content, Number(id));
     return guardarArreglo(content, Number(id));
   };
   content.onclick = (ev) => {
@@ -1204,6 +1234,23 @@ function draw(content) {
       f[k] = n;
       if (k === 'dni') delete f.reniec;
       return k === 'dni' && n.length === 8 ? revisarDni(content, Number(id)) : drawCg(content);
+    }
+    const agb = ev.target.closest('[data-cgagb]');
+    if (agb) return buscarAgencia(content, Number(agb.dataset.cgagb));
+    const agp = ev.target.closest('[data-cgagp]');
+    if (agp) {
+      const [id, aid] = agp.dataset.cgagp.split(':').map(Number);
+      const x = CB.cg.lista.find((y) => y.order_id === id);
+      const f = (CB.cg.fix[id] ||= {});
+      const a = (f.agres ?? x?.ag_sug ?? []).find((z) => z.id === aid);
+      if (a) Object.assign(f, { agencia: a.id, agNom: a.sede, err: '' });
+      return drawCg(content);
+    }
+    const agx = ev.target.closest('[data-cgagx]');
+    if (agx) {
+      const f = CB.cg.fix[agx.dataset.cgagx];
+      if (f) delete f.agencia;
+      return drawCg(content);
     }
     const us = ev.target.closest('[data-cgusar]');
     if (us) {

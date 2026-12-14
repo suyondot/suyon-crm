@@ -7,7 +7,7 @@
 // espera a que el rastreo diga que Shalom recibió el paquete (aviso_espera = 1 → rastreo.js).
 import { now, fail, armarSede, sedeCorta, localParts } from './util.js';
 import { strip } from './catalogo.js';
-import { matchAgency } from './shalom.js';
+import { matchAgency, findAgencies } from './shalom.js';
 import { shpInstanceFor, shpCall, shpError, grupoDe } from './shalompro.js';
 import { linkGuide } from './envios.js';
 import { addEvent } from './orders.js';
@@ -198,8 +198,28 @@ export async function filaCrear(env, o, tienda) {
     agendado_at: o.status_at || o.created_at, agencia: ag, falta, prendas: it.reduce((s, i) => s + (Number(i.cantidad) || 1), 0) || 1, creando: o.guia_creando && now() - o.guia_creando < 3 * 60e3,
   };
   if ((falta.includes('DNI') || falta.includes('celular')) && o.chat_id) row.sugerencias = await numerosDelChat(env, o.chat_id, o).catch(() => null);
+  if (falta.includes('agencia')) {
+    row.ciudad = o.ciudad || '';
+    row.ag_sug = await sugerirAgencias(env, o).catch(() => []);
+  }
   return row;
 }
+
+// Agencias posibles para un pedido cuya sede no se reconoce («Belén 102»): por lo que escribió + su ciudad
+const AG_STOP = new Set(['shalom', 'olva', 'agencia', 'sede', 'av', 'avenida', 'jr', 'jiron', 'calle', 'psje', 'pasaje', 'mz', 'lt', 'nro', 'frente', 'cerca', 'altura', 'de', 'del', 'la', 'el', 'los', 'las', 'y', 'en']);
+export async function sugerirAgencias(env, o) {
+  const pal = (t) => strip(String(t || '')).toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter((w) => w.length > 2 && !AG_STOP.has(w));
+  const sede = pal(o.sede).slice(0, 3);
+  const ciudad = pal(o.ciudad).slice(0, 3);
+  const pruebas = [[...ciudad, ...sede], sede, ciudad].filter((x) => x.length);
+  const out = new Map();
+  for (const q of pruebas) {
+    for (const a of await findAgencies(env, q.join(' '), 8)) if (!out.has(a.id)) out.set(a.id, a);
+    if (out.size >= 6) break;
+  }
+  return [...out.values()].slice(0, 8).map(agenciaCorta);
+}
+export const agenciaCorta = (a) => ({ id: a.id, sede: armarSede(a.name, a.dist || a.prov, a.dep), lugar: [a.dist, a.prov, a.dep].filter(Boolean).join(', '), address: a.address || '' });
 
 // Números que la clienta escribió en su chat: DNI (8), carnet (9 que no empieza con 9, o 12) y celular (9 con 9)
 export async function numerosDelChat(env, chatId, o = {}) {
@@ -266,10 +286,17 @@ export async function corregirDatos(env, o, b, userId) {
     if (!partirNombre(n)) fail(400, 'Escribe el nombre y el apellido.');
     if (n !== o.nombre) set.nombre = n;
   }
+  if (b.agencia) {
+    const ag = await env.DB.prepare('SELECT id, ext_id, dep, prov, dist, name FROM shalom_agencies WHERE id = ?').bind(Number(b.agencia)).first();
+    if (!ag?.ext_id) fail(400, 'No encontré esa agencia de Shalom. Búscala otra vez.');
+    const sede = armarSede(ag.name, ag.dist || ag.prov, ag.dep);
+    if (sede !== o.sede) set.sede = sede;
+    if (o.courier && o.courier !== 'shalom') set.courier = 'shalom';
+  }
   const keys = Object.keys(set);
   if (!keys.length) return false;
   await env.DB.prepare(`UPDATE orders SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).bind(...keys.map((k) => set[k]), now(), o.id).run();
-  const nom = { dni: 'DNI', celular: 'celular', nombre: 'nombre' };
+  const nom = { dni: 'DNI', celular: 'celular', nombre: 'nombre', sede: 'agencia', courier: 'courier' };
   await addEvent(env, o.id, 'edicion', `Corrigió ${keys.map((k) => `${nom[k]} (${o[k] || 'vacío'} → ${set[k]})`).join(', ')} para crear la guía${b.verificado ? ` · DNI revisado en Shalom: ${b.verificado}` : ''}`, userId);
   return true;
 }
