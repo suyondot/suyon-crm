@@ -1725,6 +1725,10 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .cgnum input{width:64px;padding:5px 6px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--fg);font:inherit}
 .cgctas{margin:6px 0 2px}
 .cgwho{color:var(--accent);font-weight:600}
+.cgday{font-size:12px;font-weight:700;color:var(--accent);padding:6px 8px 4px;border-bottom:1px solid var(--line)}
+.cgday span{font-weight:600;color:var(--muted);margin-left:4px}
+.cgup{align-self:center;flex:none;border:1px solid var(--line);background:var(--surface);color:var(--fg);border-radius:999px;padding:4px 10px;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+.cgup:hover{border-color:var(--accent);color:var(--accent)}
 .cgres{background:rgba(39,174,96,.1);border-radius:8px;padding:6px 8px;font-size:13px}
 /* Control de guías (Provincia) */
 .cobmodo { margin: 0 0 4px; }
