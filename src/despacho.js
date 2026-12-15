@@ -56,7 +56,7 @@ function fila(o, store, agendadoAt) {
     adelanto: o.adelanto,
     status: o.status,
     guia: o.guia_codigo || o.guia || '',
-    agendado_at: agendadoAt || o.status_at || o.created_at,
+    agendado_at: agendadoAt || o.created_at,
     qr: o.qr || '',
     etiqueta_at: o.etiqueta_at || null,
     desp: o.desp || '',
@@ -79,8 +79,9 @@ export async function listarDespacho(env, stores, { modo = 'prov', desde, hasta 
   const sts = AGENDADO[modo] || AGENDADO.prov;
   const modos = modo === 'lima' ? ['lima'] : ['agencia'];
   const { results } = await env.DB.prepare(
-    `SELECT o.*, (SELECT MIN(e.created_at) FROM order_events e WHERE e.order_id = o.id AND e.kind = 'estado'
-        AND (e.detail LIKE '%→ Confirmado%' OR e.detail LIKE '%→ Validado%')) AS ag_at
+    `SELECT o.*, (SELECT MIN(e.created_at) FROM order_events e WHERE e.order_id = o.id AND (
+        (e.kind = 'estado' AND (e.detail LIKE '%→ Confirmado%' OR e.detail LIKE '%→ Validado%'))
+        OR (e.kind = 'creado' AND (e.detail LIKE '%Confirmado%' OR e.detail LIKE '%Validado%')))) AS ag_at
      FROM orders o
      WHERE o.store_id IN (${ids.map(() => '?').join(',')}) AND o.modo IN (${modos.map(() => '?').join(',')})
        AND o.status IN (${sts.map(() => '?').join(',')}) AND o.created_at >= ? AND o.created_at < ?
@@ -90,7 +91,9 @@ export async function listarDespacho(env, stores, { modo = 'prov', desde, hasta 
   const lista = [];
   const atras = [];
   for (const o of results) {
-    const ag = o.ag_at || o.status_at || o.created_at;
+    // (15 dic) Sin evento de agendado se usa cuándo se creó, NO status_at: status_at cambia al registrar la guía
+    // o avanzar el rastreo, y un pedido del 11 dic salía como «agendado hoy» (caso #114 Noemi, Jean Sirena)
+    const ag = o.ag_at || o.created_at;
     const f = fila(o, byId[o.store_id], ag);
     if (ag >= ini && ag < fin) lista.push(f);
     // De días anteriores: siguen en el almacén y no salieron (falta stock, reprogramado o nunca se escaneó)
