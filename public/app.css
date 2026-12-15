@@ -1963,3 +1963,5 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .despbres.salio{background:#fdecea;border-radius:8px;padding:8px}
 .empselbar{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
 .emprow .empsel{width:22px;height:22px;flex:0 0 auto;margin:4px 8px 0 0;accent-color:#7a1f3d}
+.empscan .emplista{max-height:32vh;overflow:auto;display:flex;flex-direction:column;gap:6px;margin:8px 0}
+.empscan [data-eregl]{width:100%;margin-top:4px}

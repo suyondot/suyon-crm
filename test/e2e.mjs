@@ -3257,8 +3257,13 @@ try {
           assert.ok(qe.quitados >= 1, JSON.stringify(qe));
           assert.equal((await call('GET', '/api/despacho/tablero')).filas.find((y) => y.order_id === gid)?.estado, 'no_empacada');
           assert.equal((await call('GET', '/api/despacho/tablero')).filas.find((y) => y.order_id === oid)?.estado, 'registrada', 'lo que ya tiene guía no se toca');
+          assert.match((await call('POST', '/api/despacho/registrar-qr', { code: qrG })).aviso || '', /NO está empacado/, 'la Cámara 2 no junta lo que no se empacó');
+          await call('POST', '/api/despacho/empacar', { code: qrG });
           const rq = await call('POST', '/api/despacho/registrar-qr', { code: qrG });
-          assert.equal(rq.resultado?.ok, true, JSON.stringify(rq));
+          assert.equal(rq.listo, true, JSON.stringify(rq));
+          assert.equal((await call('GET', '/api/despacho/tablero')).filas.find((y) => y.order_id === gid)?.estado, 'por_registrar', 'escanear con la Cámara 2 no registra: espera el botón');
+          const rgq = await call('POST', '/api/despacho/registrar', { items: [{ order_id: gid, store_id: sid }] });
+          assert.ok(rgq.resultados[0].ok, JSON.stringify(rgq));
           assert.equal((await call('POST', '/api/despacho/registrar-qr', { code: qrG })).ya, true, 'escanear otra vez no crea otra guía');
           const qrF = (await call('POST', '/api/despacho/etiquetas', { pedidos: [{ order_id: fid, store_id: sid }] })).pedidos[0].qr;
           assert.match((await call('POST', '/api/despacho/registrar-qr', { code: qrF })).aviso || '', /no sale/, 'lo marcado sin stock no se registra');

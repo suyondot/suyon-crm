@@ -163,7 +163,7 @@ export async function quitarEmpacados(env, stores, dia, userId) {
 }
 
 // 🚚 Escanear para registrar en Shalom: el QR del paquete → su pedido, listo para crear la guía (si no estaba empacado, queda empacado)
-export async function paraRegistrar(env, stores, code, userId) {
+export async function paraRegistrar(env, stores, code) {
   const qr = limpiarQR(code);
   if (qr.length < 4) return { error: 'Ese código no es de una etiqueta.' };
   const ids = stores.map((s) => s.id);
@@ -177,10 +177,7 @@ export async function paraRegistrar(env, stores, code, userId) {
   if (o.guia && yaSalio(o, 0)) return { pedido, aviso: `⛔ Ya salió el ${fecha(o.enviado_at || o.guia_at)}. NO lo envíes otra vez.` };
   if (o.guia) return { pedido, ya: true, guia: o.guia_codigo || o.guia };
   if (o.desp && o.desp !== 'salio') return { pedido, aviso: `Está marcado «${DESP_TXT[o.desp] || o.desp}»: no sale.` };
-  if (o.desp !== 'salio') {
-    const t = now();
-    await env.DB.prepare("UPDATE orders SET desp = 'salio', desp_at = ?, desp_by = ?, desp_nota = NULL, updated_at = ? WHERE id = ?").bind(t, userId, t, o.id).run();
-    await addEvent(env, o.id, 'edicion', '📦 Empacado (escaneado al registrar)', userId).catch(() => {});
-  }
-  return { pedido, order: o, store: st };
+  // Candado de Jordan: la Cámara 2 solo junta lo que ya pasó por la Cámara 1 (empacado)
+  if (o.desp !== 'salio') return { pedido, aviso: 'Todavía NO está empacado: pásalo primero por la Cámara 1.' };
+  return { pedido, listo: true };
 }

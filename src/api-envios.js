@@ -485,17 +485,14 @@ r.post('/despacho/quitar-empacados', async (c) => {
   return c.json(res);
 });
 // 🚚 Cámara de registrar: cada QR escaneado se registra en Shalom al toque (solo Shalom, ni Lima ni Olva)
+// Cámara 2: solo revisa el paquete y lo junta en la lista; se registra al final con el botón
 r.post('/despacho/registrar-qr', async (c) => {
-  const u = await requireUser(c);
+  await requireUser(c);
   const todas = await tiendasGuias(c);
   const b = await body(c);
-  const p = await paraRegistrar(c.env, todas, b.code, u.id);
+  const p = await paraRegistrar(c.env, todas, b.code);
   if (p.error) fail(404, p.error);
-  if (!p.order) return c.json(p);
-  const [x] = await crearGuias(c.env, [{ order_id: p.order.id, store: p.store }], u.id);
-  if (x?.ok && x.track) c.executionCtx.waitUntil(getOrder(c.env, x.order_id).then((o) => trackOrder(c.env, p.store, o, u.id)).catch(() => {}));
-  await bump(c.env, p.store.id);
-  return c.json({ pedido: p.pedido, resultado: x || { ok: false, error: 'No respondió Shalom.' } });
+  return c.json(p);
 });
 r.post('/despacho/registrar', async (c) => {
   const u = await requireUser(c);

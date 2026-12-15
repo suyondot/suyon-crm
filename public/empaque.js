@@ -89,10 +89,11 @@ function draw() {
       ${d.puede_registrar ? `<button class="iconbtn btn-solid empbig empreg" data-escanreg>📷 Cámara 2 · Registrar en Shalom</button>` : ''}
     </div>
     <div class="empacts">
+      ${d.puede_registrar && leerLista().length ? `<button class="iconbtn sm btn-solid" data-eregl2>🚚 Registrar los ${leerLista().length} escaneados con la Cámara 2</button>` : ''}
       ${d.puede_registrar ? `<button class="iconbtn sm" data-ereg ${porReg.length ? '' : 'disabled'}>🚚 Registrar de una vez los ${porReg.length} empacados de Shalom</button>` : ''}
       ${empShalom + empOlva - empGuia > 0 ? `<button class="iconbtn sm" data-eborrar>↺ Borrar los empacados de este día (los que no tienen guía)</button>` : ''}
     </div>
-    <small class="muted"><b>Cámara 1:</b> solo marca ✅ Empacado (Shalom y Olva). <b>Cámara 2:</b> cada paquete que escaneas se registra en Shalom al toque y sale su clave; los de Olva y Lima no se registran.</small>
+    <small class="muted"><b>Cámara 1:</b> solo marca ✅ Empacado (Shalom y Olva). <b>Cámara 2:</b> escanea los paquetes ya empacados que van a Shalom; se juntan en una lista y al final tocas «🚚 Registrar en Shalom». Si un paquete no pasó por la Cámara 1, no entra. Olva y Lima no se registran.</small>
     ${E.reg ? `<div class="empres">${E.reg}</div>` : ''}
     ${seccion('⛔ Ya habían salido antes: NO los envíes otra vez', yaSal, 'Su guía ya está en camino, en su agencia o ya la recogieron. Si se empacó hoy, revisa: puede ser un paquete repetido.', false)}
     ${seccion('⚠️ No se registró hoy', problemas, 'Estas se empacaron pero Shalom no las aceptó o les falta un dato. Arréglalo aquí y toca «🔄 Registrar».', true)}
@@ -212,6 +213,12 @@ function bind() {
       return pintarSel();
     }
     if (t.hasAttribute('data-eselok')) return marcarElegidas(t);
+    if (t.hasAttribute('data-eregl2')) {
+      const xs = leerLista();
+      if (!confirm(`¿Registrar en Shalom los ${xs.length} paquetes que escaneaste con la Cámara 2?`)) return;
+      guardarLista([]);
+      return registrar(xs, true);
+    }
     if (t.hasAttribute('data-ereg')) return registrar(E.data.filas.filter((x) => x.estado === 'por_registrar'));
     if (t.dataset.echat) {
       const [s, ch] = t.dataset.echat.split(':').map(Number);
@@ -326,9 +333,9 @@ async function guardar(id, btn) {
 }
 
 // Registra en Shalom de 10 en 10 (el servidor solo acepta lo que está ✅ empacado)
-async function registrar(xs) {
+async function registrar(xs, sinPreguntar = false) {
   if (!xs.length) return;
-  if (xs.length > 1 && !confirm(`¿Registrar ${xs.length} guías en Shalom? Solo van los paquetes que ya escaneaste como empacados.`)) return;
+  if (!sinPreguntar && xs.length > 1 && !confirm(`¿Registrar ${xs.length} guías en Shalom? Solo van los paquetes que ya escaneaste como empacados.`)) return;
   const ok = [];
   const mal = [];
   const fila = [];
@@ -386,6 +393,44 @@ async function borrarEmpacados(btn) {
   await cargar(true);
 }
 
+// Cámara 2: lista de paquetes escaneados para registrar al final con un botón (queda guardada en este equipo)
+function listaKey() {
+  return `scrm:emp-lista:${E.dia || ''}`;
+}
+function leerLista() {
+  try {
+    return JSON.parse(localStorage.getItem(listaKey()) || '[]');
+  } catch {
+    return [];
+  }
+}
+function guardarLista(xs) {
+  try {
+    localStorage.setItem(listaKey(), JSON.stringify(xs));
+  } catch {}
+}
+function pintarLista() {
+  const s = E.scan;
+  if (!s || s.modo !== 'reg') return;
+  const xs = leerLista();
+  s.ov.querySelector('.empcont').innerHTML = `🧺 Escaneados para registrar: <b>${xs.length}</b>`;
+  const box = s.ov.querySelector('.emplista');
+  box.innerHTML = xs.length
+    ? xs.map((p) => `<div class="empok ya"><b>#${p.number} ${e(p.nombre)}</b> <span>${e(p.sede)} · ${e(p.tienda)}</span> <button class="iconbtn sm" data-equita="${p.order_id}:${p.store_id}">✕</button></div>`).join('')
+    : '<small class="muted">Escanea los paquetes empacados. Al final toca el botón de abajo.</small>';
+  const b = s.ov.querySelector('[data-eregl]');
+  b.disabled = !xs.length;
+  b.textContent = `🚚 Registrar en Shalom los ${xs.length} escaneados`;
+}
+async function registrarLista() {
+  const xs = leerLista();
+  if (!xs.length) return;
+  if (!confirm(`¿Registrar en Shalom los ${xs.length} paquetes que escaneaste?`)) return;
+  guardarLista([]);
+  cerrarEscaner();
+  await registrar(xs, true);
+}
+
 async function abrirEscaner(modo = 'emp') {
   cerrarEscaner();
   const reg = modo === 'reg';
@@ -393,19 +438,27 @@ async function abrirEscaner(modo = 'emp') {
   ov.className = 'despscanov';
   ov.innerHTML = `<div class="despscanbox empscan">
       <div class="desphead"><b>${reg ? '🚚 Cámara 2 · Registrar en Shalom' : '📦 Cámara 1 · Solo empacar'}</b><button class="iconbtn sm" data-sx>Listo, cerrar</button></div>
-      <div class="empcont">${reg ? `🚚 Registrados en Shalom: <b>${E.cnt?.empGuia || 0}</b>` : `📦 Empacados Shalom: <b>${E.cnt?.empShalom || 0}</b> · de ${E.data?.cuenta?.impresas || 0} impresas`}</div>
+      <div class="empcont">${reg ? '' : `📦 Empacados Shalom: <b>${E.cnt?.empShalom || 0}</b> · de ${E.data?.cuenta?.impresas || 0} impresas`}</div>
       <video playsinline muted></video>
       <div class="despmanual"><input placeholder="O escribe el código (ej. M9EPXB)" maxlength="12"><button class="iconbtn sm" data-sman>Marcar</button></div>
       <div class="empult"></div>
+      ${reg ? `<div class="emplista"></div><button class="btn-solid iconbtn" data-eregl disabled>🚚 Registrar en Shalom</button>` : ''}
     </div>`;
   document.body.appendChild(ov);
   const video = ov.querySelector('video');
   E.scan = { ov, video, stream: null, vistos: new Map(), ocupado: false, modo };
+  pintarLista();
   ov.onclick = (ev) => {
     const t = ev.target.closest('button');
     if (!t) return;
     if (t.hasAttribute('data-sx')) return cerrarEscaner();
     if (t.dataset.edes) return deshacerEmpaque(t);
+    if (t.hasAttribute('data-eregl')) return registrarLista();
+    if (t.dataset.equita) {
+      guardarLista(leerLista().filter((p) => `${p.order_id}:${p.store_id}` !== t.dataset.equita));
+      E.scan.vistos.clear();
+      return pintarLista();
+    }
     if (t.hasAttribute('data-sman')) {
       const i = ov.querySelector('.despmanual input');
       leido(i.value);
@@ -466,40 +519,30 @@ async function leido(code) {
   s.ocupado = true;
   const ult = s.ov.querySelector('.empult');
   if (s.modo === 'reg') {
-    ult.insertAdjacentHTML('afterbegin', `<div class="empok ya" data-tmp><span class="spin"></span> Registrando ${e(k)} en Shalom…</div>`);
     try {
       const r = await H.api('POST', '/despacho/registrar-qr', { code: k });
       const p = r.pedido || {};
-      const x = r.resultado;
-      ult.querySelector('[data-tmp]')?.remove();
       const quien = `<b>#${p.number} ${e(p.nombre)}</b> <span>${e(p.sede)} · ${e(p.tienda)}</span>`;
       let html;
       if (r.aviso) {
         pito(false);
         html = `<div class="empok mal">⚠️ ${e(r.aviso)} · ${quien}</div>`;
       } else if (r.ya) {
-        pito(true);
-        html = `<div class="empok ya">↺ Ya tenía su guía ${e(r.guia)} · ${quien}</div>`;
-      } else if (x?.ok) {
-        pito(true);
-        E.cnt = E.cnt || {};
-        E.cnt.empGuia = (E.cnt.empGuia || 0) + 1;
-        html = `<div class="empok">✅ Registrado en Shalom · ${quien} · ${e(x.text || '')}</div>`;
-      } else if (x?.fila) {
-        pito(true);
-        html = `<div class="empok ya">⏳ En fila: el sistema la crea solo en unos minutos · ${quien}</div>`;
-      } else {
         pito(false);
-        html = `<div class="empok mal">⚠️ No se registró: ${e(x?.error || 'error')} · ${quien} (arréglalo en «No se registró hoy»)</div>`;
+        html = `<div class="empok ya">↺ Ya tiene su guía ${e(r.guia)}: no va en la lista · ${quien}</div>`;
+      } else {
+        const xs = leerLista();
+        const ya = xs.some((x) => x.order_id === p.order_id && x.store_id === p.store_id);
+        if (!ya) guardarLista([p, ...xs]);
+        pito(true);
+        html = `<div class="empok ${ya ? 'ya' : ''}">${ya ? '↺ Ya estaba en la lista' : '🧺 A la lista'} · ${quien}</div>`;
       }
-      ult.insertAdjacentHTML('afterbegin', html);
-      s.ov.querySelector('.empcont').innerHTML = `🚚 Registrados en Shalom: <b>${E.cnt?.empGuia || 0}</b>`;
+      ult.innerHTML = html;
+      pintarLista();
     } catch (er) {
-      ult.querySelector('[data-tmp]')?.remove();
       pito(false);
-      ult.insertAdjacentHTML('afterbegin', `<div class="empok mal">⚠️ ${e(er.message)}</div>`);
+      ult.innerHTML = `<div class="empok mal">⚠️ ${e(er.message)}</div>`;
     }
-    while (ult.children.length > 8) ult.lastElementChild.remove();
     s.ocupado = false;
     return;
   }
