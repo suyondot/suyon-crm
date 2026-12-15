@@ -1899,3 +1899,12 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 #iaAlert.ia-recargo { background: #e8f4fd; border: 2px solid #2b78c5; }
 #iaAlert .iab { border: 1px solid rgba(0,0,0,.2); background: #fff; color: #2b2220; border-radius: 9px; padding: 7px 12px; font-weight: 700; font-size: 13px; text-decoration: none; cursor: pointer; }
 #iaAlert .iab1 { background: #7A1F35; color: #fff; border-color: #7A1F35; }
+
+/* Despacho: imprimir por tandas */
+.despprint{position:sticky;top:0;z-index:5;background:var(--bg)}
+.desphora{font-weight:700;font-size:13px;margin:10px 0 2px;display:flex;gap:8px;align-items:baseline}
+.desphora span{font-weight:400;color:var(--muted);font-size:12px}
+.despt{font-family:var(--f-mono);font-size:12px;background:var(--surface-2,#f1ece6);border-radius:8px;padding:1px 6px;margin-right:4px}
+.despnew{font-size:11px;font-weight:700;color:#fff;background:#2f6fd0;border-radius:8px;padding:1px 6px;margin-right:4px}
+.desprow.nuevo{box-shadow:0 0 0 2px #2f6fd0 inset}
+.despnb{font-size:11px;background:#c0392b;color:#fff;border-radius:9px;padding:0 6px;margin-left:4px}

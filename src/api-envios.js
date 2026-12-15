@@ -16,7 +16,7 @@ import { porCrear, crearGuias, cfgEfectivo, claveDelDia, filaCrear, nombreDeDni,
 import { shpInstanceFor, shpKeyFor } from './shalompro.js';
 import { leerBoleta, cruzarOlva } from './olva-boleta.js';
 import { guardarPend, resolverPend, marcarPend, listaPend } from './guias-pend.js';
-import { listarDespacho, prepararEtiquetas, pedidoPorQR, marcarDespacho, diasDespacho, listaFotos, guardarFoto } from './despacho.js';
+import { listarDespacho, porImprimir, prepararEtiquetas, pedidoPorQR, marcarDespacho, diasDespacho, listaFotos, guardarFoto } from './despacho.js';
 import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, linkGuide, candidatosGuia, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
 
 const r = new Hono();
@@ -422,8 +422,8 @@ r.get('/despacho', async (c) => {
   const { stores, dueno } = await tiendasDespacho(c);
   const q = c.req.query();
   const modo = q.modo === 'lima' ? 'lima' : 'prov';
-  const [d, dias] = await Promise.all([listarDespacho(c.env, stores, { modo, desde: q.desde, hasta: q.hasta }), diasDespacho(c.env, stores, modo, 7)]);
-  return c.json({ ...d, dias, modo, dueno });
+  const [d, dias, pend] = await Promise.all([listarDespacho(c.env, stores, { modo, desde: q.desde, hasta: q.hasta }), diasDespacho(c.env, stores, modo, 7), porImprimir(c.env, stores)]);
+  return c.json({ ...d, dias, modo, dueno, por_imprimir: pend });
 });
 r.post('/despacho/etiquetas', async (c) => {
   await requireUser(c);

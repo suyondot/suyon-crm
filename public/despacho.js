@@ -6,7 +6,7 @@ let H;
 export function initDespacho(ctx) {
   H = ctx;
 }
-const D = { modo: 'prov', desde: '', hasta: '', data: null, sel: new Set(), f: 'todo', cargando: false, atras: true, scan: null };
+const D = { modo: 'prov', desde: '', hasta: '', data: null, sel: new Set(), f: 'todo', cargando: false, atras: true, scan: null, nuevos: new Set(), timer: null, imprimiendo: false };
 const e = (s) => H.esc(s ?? '');
 const DAY = 864e5;
 const hoyK = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
@@ -27,17 +27,57 @@ export async function renderDespacho(content) {
   if (!D.desde) D.desde = D.hasta = hoyK();
   content.innerHTML = '<div class="desp"><div id="despbody"><div class="cobup"><span class="spin"></span> Cargando pedidos…</div></div></div>';
   await cargar(content);
+  // (14 dic) Se actualiza sola cada 30 s: los pedidos que se van agendando aparecen marcados para imprimir (🆕)
+  clearInterval(D.timer);
+  D.timer = setInterval(() => {
+    if (!document.body.contains(content.querySelector('#despbody'))) return clearInterval(D.timer);
+    if (!document.hidden && !D.imprimiendo && !document.querySelector('.despscanov')) refrescar(content);
+  }, 30e3);
 }
 
+const sinEtiqueta = (x) => !x.etiqueta_at && !x.desp;
 async function cargar(content) {
   try {
     D.data = await H.api('GET', `/despacho?modo=${D.modo}&desde=${D.desde}&hasta=${D.hasta}`);
     // Por defecto quedan marcadas las que aún no tienen etiqueta impresa
-    D.sel = new Set(todos().filter((x) => !x.etiqueta_at && !x.desp).map((x) => x.order_id));
+    D.sel = new Set(todos().filter(sinEtiqueta).map((x) => x.order_id));
+    D.nuevos = new Set();
   } catch (er) {
     D.data = { error: er.message };
   }
   draw(content);
+}
+
+// Trae lo nuevo sin perder lo que la chica marcó ni dónde estaba
+async function refrescar(content) {
+  if (!D.data || D.data.error) return cargar(content);
+  let d;
+  try {
+    d = await H.api('GET', `/despacho?modo=${D.modo}&desde=${D.desde}&hasta=${D.hasta}`);
+  } catch {
+    return;
+  }
+  const antes = new Set(todos().map((x) => x.order_id));
+  D.data = d;
+  const llegaron = todos().filter((x) => !antes.has(x.order_id) && sinEtiqueta(x));
+  for (const x of llegaron) {
+    D.sel.add(x.order_id);
+    D.nuevos.add(x.order_id);
+  }
+  const vivos = new Set(todos().map((x) => x.order_id));
+  for (const id of [...D.sel]) if (!vivos.has(id)) D.sel.delete(id);
+  const y = window.scrollY;
+  const sc = content.closest('.main, main') || content;
+  const y2 = sc.scrollTop;
+  draw(content);
+  window.scrollTo(0, y);
+  sc.scrollTop = y2;
+  if (llegaron.length) H.toast(`🆕 ${llegaron.length === 1 ? `Llegó 1 pedido nuevo: ${llegaron[0].nombre || `#${llegaron[0].number}`}` : `Llegaron ${llegaron.length} pedidos nuevos`} · ya está marcado para imprimir`);
+}
+
+// Marca las que no tienen etiqueta hasta una hora (las de días anteriores también) y desmarca las de después
+function marcarHasta(t) {
+  D.sel = new Set(todos().filter((x) => sinEtiqueta(x) && x.agendado_at <= t).map((x) => x.order_id));
 }
 
 const todos = () => [...(D.data?.lista || []), ...(D.atras ? D.data?.atras || [] : [])];
@@ -71,13 +111,37 @@ function draw(content) {
     ['no', '❌ No salieron', null],
     ['noimp', '🏷️ Sin etiqueta', null],
   ].map(([k, l, c]) => `<button class="chip" data-df="${k}" aria-pressed="${D.f === k}">${l}${c != null ? ` <span class="n">${c}</span>` : ''}</button>`).join('');
-  const rows = (xs, titulo) => (xs.length ? `${titulo ? `<div class="despsep">${titulo}</div>` : ''}${xs.map((x) => fila(x, lima && d.dueno)).join('')}` : '');
+  // Separador por hora en que se agendó («🕘 9 a. m. · 4 pedidos»), para guiarse al imprimir por tandas
+  const horaK = (t) => new Date(t - 5 * 3600e3).toISOString().slice(0, 13);
+  const horaTxt = (t) => {
+    const h = new Date(t - 5 * 3600e3).getUTCHours();
+    return `${h % 12 || 12} ${h < 12 ? 'a. m.' : 'p. m.'}`;
+  };
+  const rows = (xs, titulo) => {
+    if (!xs.length) return '';
+    let out = titulo ? `<div class="despsep">${titulo}</div>` : '';
+    let k0 = '';
+    for (const x of xs) {
+      const k = horaK(x.agendado_at);
+      if (!titulo && k !== k0) {
+        const n2 = xs.filter((y) => horaK(y.agendado_at) === k);
+        const fal = n2.filter((y) => !y.etiqueta_at).length;
+        out += `<div class="desphora">🕘 ${diaK(x.agendado_at) === D.desde ? '' : `${nomDia(diaK(x.agendado_at))} · `}${horaTxt(x.agendado_at)} <span>${n2.length} pedido${n2.length === 1 ? '' : 's'}${fal ? ` · ${fal} sin etiqueta` : ' · ✅ todas impresas'}</span></div>`;
+        k0 = k;
+      }
+      out += fila(x, lima && d.dueno);
+    }
+    return out;
+  };
+  const horas = [];
+  for (let h = 7; h <= 22; h++) horas.push(h);
+  const esHoy = D.desde === D.hasta;
   const vis = filtrar(lista);
   const visA = D.atras ? filtrar(d.atras) : [];
   const nsel = D.sel.size;
   box.innerHTML = `
     <div class="desphead">
-      <div class="seg"><button data-dm="prov" aria-pressed="${!lima}">🚚 Provincia</button><button data-dm="lima" aria-pressed="${lima}">🛵 Lima</button></div>
+      <div class="seg"><button data-dm="prov" aria-pressed="${!lima}">🚚 Provincia${d.por_imprimir?.prov ? ` <span class="despnb">${d.por_imprimir.prov} por imprimir</span>` : ''}</button><button data-dm="lima" aria-pressed="${lima}">🛵 Lima${d.por_imprimir?.lima ? ` <span class="despnb">${d.por_imprimir.lima} por imprimir</span>` : ''}</button></div>
       <span class="desphbtns"><button class="iconbtn" data-dfotos>🖼️ Fotos de productos</button><button class="iconbtn btn-solid despscan" data-dscan>📷 Escanear QR</button></span>
     </div>
     <div class="despdays">${dias}</div>
@@ -92,8 +156,9 @@ function draw(content) {
       <button class="iconbtn btn-solid" data-dprint ${nsel ? '' : 'disabled'}>🖨️ Imprimir ${nsel} etiqueta${nsel === 1 ? '' : 's'}</button>
       <button class="iconbtn sm" data-dselall>${nsel ? 'Quitar todas' : 'Marcar todas'}</button>
       <button class="iconbtn sm" data-dselnew>Solo las sin etiqueta</button>
+      ${esHoy ? `<label class="despchk">Marcar las sin etiqueta hasta las <select data-dhasta><option value="">—</option>${horas.map((h) => `<option value="${h}">${h % 12 || 12}:00 ${h < 12 ? 'a. m.' : 'p. m.'}</option>`).join('')}</select></label>` : ''}
       <label class="despchk"><input type="checkbox" data-datras ${D.atras ? 'checked' : ''}> Incluir los de días anteriores que no salieron (${d.atras.length})</label>
-      <small>Sale un PDF de 76 × 100 mm. Ábrelo y mándalo a la etiquetera (4BARCODE) con «Tamaño real»: salen todas seguidas, en este orden.</small>
+      <small>Sale un PDF de 76 × 100 mm. Ábrelo y mándalo a la etiquetera (4BARCODE) con «Tamaño real»: salen todas seguidas, en este orden. Esta pantalla se actualiza sola: los pedidos que se van agendando aparecen 🆕 y ya marcados.</small>
     </div>
     <div class="chips">${chips}</div>
     <div class="desplist">${rows(vis, '') || (visA.length ? '' : '<p class="muted">No hay pedidos en este día con este filtro.</p>')}${rows(visA, `⏰ De días anteriores sin salir (${visA.length})`)}</div>`;
@@ -103,23 +168,48 @@ function draw(content) {
 function fila(x, entregas) {
   const ds = DESP[x.desp];
   const en = ENTREGA[x.status];
-  return `<div class="desprow ${x.desp === 'salio' ? 'ok' : x.desp ? 'bad' : ''}">
+  const nuevo = D.nuevos.has(x.order_id) && !x.etiqueta_at;
+  return `<div class="desprow ${x.desp === 'salio' ? 'ok' : x.desp ? 'bad' : ''}${nuevo ? ' nuevo' : ''}">
     <label class="despsel"><input type="checkbox" data-dsel="${x.order_id}" ${D.sel.has(x.order_id) ? 'checked' : ''}></label>
     <div class="despinfo">
-      <div class="desptop"><b>#${x.number} ${e(x.nombre)}</b> <span class="muted">· ${e(x.tienda)} · ${diaK(x.agendado_at) === hoyK() ? '' : `${nomDia(diaK(x.agendado_at))} `}${hora(x.agendado_at)}</span></div>
+      <div class="desptop"><span class="despt">🕘 ${diaK(x.agendado_at) === hoyK() ? 'Hoy' : nomDia(diaK(x.agendado_at))} ${hora(x.agendado_at)}</span>${nuevo ? '<span class="despnew">🆕 Nuevo</span>' : ''} <b>#${x.number} ${e(x.nombre)}</b> <span class="muted">· ${e(x.tienda)}</span></div>
       <div>${e(destino(x))}${x.modo === 'lima' && x.direccion ? ` · <span class="muted">${e(x.direccion)}</span>` : ''}</div>
       <div class="despprend">📦 ${e(x.empaque || prendasTxt(x))} <span class="muted">(${x.prendas} prenda${x.prendas === 1 ? '' : 's'})</span></div>
       <div class="desptags">${x.etiqueta_at ? '<span class="dtag">🏷️ Impresa</span>' : '<span class="dtag off">🏷️ Sin etiqueta</span>'}${ds ? `<span class="dtag" style="background:${ds[1]};color:#fff">${ds[0]}${x.desp_nota ? ` · ${e(x.desp_nota)}` : ''}</span>` : ''}${en ? `<span class="dtag" style="border-color:${en[1]};color:${en[1]}">${en[0]}</span>` : ''}${x.guia ? `<span class="dtag">🧾 ${e(x.guia)}</span>` : ''}</div>
     </div>
     <div class="despacts">
+      ${!x.etiqueta_at && !x.desp ? `<button class="iconbtn sm" data-dhastaaqui="${x.agendado_at}" title="Marca este y todos los de antes que no tienen etiqueta">⬆️ Hasta aquí</button>` : ''}
       ${Object.entries(DESP).map(([k, v]) => `<button class="iconbtn sm ${x.desp === k ? 'btn-solid' : ''}" data-dmark="${x.order_id}:${x.store_id}:${k}" title="${v[0]}">${v[0].split(' ')[0]}</button>`).join('')}
       ${entregas ? `<span class="despent">${[['entregado', '✔'], ['no_entregado', '✖'], ['reprogramado', '↻']].map(([k, ic]) => `<button class="iconbtn sm" data-dent="${x.order_id}:${x.store_id}:${k}" title="${k === 'entregado' ? 'Entregado' : k === 'no_entregado' ? 'No entregado' : 'Reprogramado'}">${ic}</button>`).join('')}</span>` : ''}
     </div>
   </div>`;
 }
 
+// Solo cambia los checks y el botón de imprimir (no redibuja la lista: no salta arriba)
+function pintarSel(content) {
+  const box = content.querySelector('#despbody');
+  if (!box) return;
+  for (const i of box.querySelectorAll('[data-dsel]')) i.checked = D.sel.has(Number(i.dataset.dsel));
+  const n = D.sel.size;
+  const b = box.querySelector('[data-dprint]');
+  if (b) {
+    b.disabled = !n;
+    b.textContent = `🖨️ Imprimir ${n} etiqueta${n === 1 ? '' : 's'}`;
+  }
+  const a = box.querySelector('[data-dselall]');
+  if (a) a.textContent = n ? 'Quitar todas' : 'Marcar todas';
+}
+
 function bind(content) {
   const box = content.querySelector('#despbody');
+  box.onchange = (ev) => {
+    const s2 = ev.target.closest('[data-dhasta]');
+    if (!s2 || !s2.value) return;
+    marcarHasta(Date.parse(`${D.desde}T${String(s2.value).padStart(2, '0')}:59:59-05:00`));
+    pintarSel(content);
+    const n = D.sel.size;
+    H.toast(n ? `Marcadas ${n}: las sin etiqueta agendadas hasta las ${s2.selectedOptions[0].textContent}` : 'No hay pedidos sin etiqueta hasta esa hora');
+  };
   box.onclick = async (ev) => {
     const t = ev.target.closest('button,input');
     if (!t) return;
@@ -139,7 +229,11 @@ function bind(content) {
     if (t.dataset.dsel) {
       const id = Number(t.dataset.dsel);
       t.checked ? D.sel.add(id) : D.sel.delete(id);
-      return draw(content);
+      return pintarSel(content);
+    }
+    if (t.dataset.dhastaaqui) {
+      marcarHasta(Number(t.dataset.dhastaaqui));
+      return pintarSel(content);
     }
     if (t.hasAttribute('data-datras')) {
       D.atras = t.checked;
@@ -147,11 +241,11 @@ function bind(content) {
     }
     if (t.hasAttribute('data-dselall')) {
       D.sel = D.sel.size ? new Set() : new Set(todos().map((x) => x.order_id));
-      return draw(content);
+      return pintarSel(content);
     }
     if (t.hasAttribute('data-dselnew')) {
-      D.sel = new Set(todos().filter((x) => !x.etiqueta_at && !x.desp).map((x) => x.order_id));
-      return draw(content);
+      D.sel = new Set(todos().filter(sinEtiqueta).map((x) => x.order_id));
+      return pintarSel(content);
     }
     if (t.hasAttribute('data-dprint')) return imprimir(content);
     if (t.hasAttribute('data-dscan')) return abrirScanner(content);
@@ -228,6 +322,7 @@ async function imprimir(content) {
     btn.disabled = true;
     btn.textContent = '⏳ Armando el PDF…';
   }
+  D.imprimiendo = true;
   try {
     await Promise.all([cargarJS('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js', 'jspdf'), cargarJS('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js', 'qrcode')]);
     const r = await H.api('POST', '/despacho/etiquetas', { pedidos: pedidos.map((x) => ({ order_id: x.order_id, store_id: x.store_id })) });
@@ -240,6 +335,7 @@ async function imprimir(content) {
   } catch (er) {
     H.toast(er.message);
   }
+  D.imprimiendo = false;
   await cargar(content);
 }
 

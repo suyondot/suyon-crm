@@ -100,6 +100,18 @@ export async function listarDespacho(env, stores, { modo = 'prov', desde, hasta 
   return { lista: lista.sort(orden), atras: atras.sort(orden), desde: d0, hasta: d1 };
 }
 
+// Cuántos pedidos siguen en el almacén sin etiqueta impresa (para los botones Provincia / Lima)
+export async function porImprimir(env, stores) {
+  if (!stores.length) return { prov: 0, lima: 0 };
+  const ids = stores.map((s) => s.id);
+  const { results } = await env.DB.prepare(
+    `SELECT modo, COUNT(*) AS n FROM orders WHERE store_id IN (${ids.map(() => '?').join(',')}) AND etiqueta_at IS NULL AND desp IS NULL
+       AND ((modo = 'agencia' AND status = 'validado') OR (modo = 'lima' AND status IN ('confirmado', 'reprogramado'))) AND created_at >= ? GROUP BY modo`
+  ).bind(...ids, now() - 8 * DAY).all();
+  const n = Object.fromEntries(results.map((r) => [r.modo, r.n]));
+  return { prov: n.agencia || 0, lima: n.lima || 0 };
+}
+
 // Da un código QR a cada pedido que no lo tenga y marca que se imprimió su etiqueta
 export async function prepararEtiquetas(env, stores, pedidos) {
   const ok = new Set(stores.map((s) => s.id));
