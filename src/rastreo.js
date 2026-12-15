@@ -198,7 +198,11 @@ function variantesNumero(nro) {
   const out = new Set([n]);
   if (n.length === 8) for (let i = 1; i <= 8; i++) for (let d = 0; d <= 9; d++) out.add(n.slice(0, i) + d + n.slice(i));
   if (n.length === 10) for (let i = 1; i < 10; i++) out.add(n.slice(0, i) + n.slice(i + 1));
-  if (n.length === 9) for (let i = 1; i < 9; i++) for (const r of { 0: ['8', '6'], 1: ['7'], 7: ['1'], 8: ['0', '3', '6'], 3: ['8'], 6: ['8', '0'], 5: ['6'], 9: ['4'], 4: ['9'] }[n[i]] || []) out.add(n.slice(0, i) + r + n.slice(i + 1));
+  // 9 dígitos: lo más común es el último mal leído (8→6, 0→6, 8→3…); se prueba cualquier dígito en las últimas posiciones
+  if (n.length === 9) {
+    for (let d = 0; d <= 9; d++) out.add(n.slice(0, 8) + d);
+    for (let i = 3; i < 8; i++) for (let d = 0; d <= 9; d++) out.add(n.slice(0, i) + d + n.slice(i + 1));
+  }
   return [...out].filter((x) => /^\d{8,12}$/.test(x));
 }
 export async function repararGuia(env, store, order, userId = null) {
@@ -217,7 +221,7 @@ export async function repararGuia(env, store, order, userId = null) {
   };
   for (const c of cods) add(nums[0], c);
   for (const n of nums) add(n, cods[0]);
-  for (const n of nums.slice(1)) for (const c of cods.slice(1)) if (pares.length < 300) add(n, c);
+  for (const n of nums.slice(1)) for (const c of cods.slice(1)) if (pares.length < 400) add(n, c);
   for (let i = 0; i < pares.length; i += 50) {
     const lote = pares.slice(i, i + 50);
     const r = await shpCall(env, k.key, 'POST', '/track/batch', { orders: lote });
