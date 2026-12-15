@@ -628,7 +628,7 @@ async function buscar(code) {
         <div class="despitems">${p.items.map((it, i) => `<label><input type="checkbox" data-sitem="${i}">${fo.items?.[i] ? `<img class="despmini" src="${e(fo.items[i])}" alt="">` : `<span class="despsw" style="background:${colorHex(it.color)}"></span>`}<span><b>${it.cantidad}×</b> ${e(it.producto)} · talla <b>${e(it.talla || '—')}</b> · <b>${e(it.color || '—')}</b></span></label>`).join('')}</div>
         ${p.formulario ? `<details class="despform" ${p.incompleto ? 'open' : ''}><summary>📋 Ver el formulario completo</summary><pre>${e(p.formulario)}</pre></details>` : ''}
         <div class="despbtns">
-          <button class="iconbtn btn-solid" data-smark="${p.order_id}:${p.store_id}:salio">${p.desp === 'salio' ? '✅ Ya está marcado: Salió' : '✅ Marcar: Salió'}</button>
+          <button class="iconbtn${p.desp === 'salio' ? ' btn-solid' : ''}" data-smark="${p.order_id}:${p.store_id}:salio">✅ Salió${p.desp === 'salio' ? ' (marcado)' : ''}</button>
           <button class="iconbtn${p.desp === 'stock' ? ' btn-solid' : ''}" data-smark="${p.order_id}:${p.store_id}:stock">❌ Falta stock</button>
           <button class="iconbtn${p.desp === 'cancelo' ? ' btn-solid' : ''}" data-smark="${p.order_id}:${p.store_id}:cancelo">🚫 Canceló</button>
           <button class="iconbtn${p.desp === 'reprog' ? ' btn-solid' : ''}" data-smark="${p.order_id}:${p.store_id}:reprog">📅 Reprogramado</button>

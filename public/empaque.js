@@ -7,7 +7,7 @@ let H;
 export function initEmpaque(ctx) {
   H = ctx;
 }
-const E = { data: null, dia: '', box: null, fix: {}, abiertos: new Set(), reg: null, scan: null, firma: '' };
+const E = { data: null, dia: '', box: null, fix: {}, abiertos: new Set(), reg: null, scan: null, firma: '', sel: new Set() };
 const e = (s) => H.esc(s ?? '');
 const dig = (s) => String(s || '').replace(/\D/g, '');
 
@@ -21,7 +21,7 @@ export async function renderEmpaque(box, dia) {
 }
 // Se llama cada 30 s: redibuja solo si cambió algo y nadie está escribiendo en una casilla
 export async function refrescarEmpaque() {
-  if (!E.box?.isConnected || E.reg || E.scan) return;
+  if (!E.box?.isConnected || E.reg || E.scan || E.sel.size) return;
   const a = document.activeElement;
   if (a && E.box.contains(a) && a.matches('input,select,textarea')) return;
   await cargar(false);
@@ -88,7 +88,7 @@ function draw() {
     ${seccion('⛔ Ya habían salido antes: NO los envíes otra vez', yaSal, 'Su guía ya está en camino, en su agencia o ya la recogieron. Si se empacó hoy, revisa: puede ser un paquete repetido.', false)}
     ${seccion('⚠️ No se registró hoy', problemas, 'Estas se empacaron pero Shalom no las aceptó o les falta un dato. Arréglalo aquí y toca «🔄 Registrar».', true)}
     ${seccion('❌ No salen hoy', noSale, 'Se imprimió la etiqueta pero se marcó que no sale (falta stock, canceló o se reprogramó).')}
-    ${seccion('⏳ Impresas que faltan empacar', noEmp, 'Tienen etiqueta pero todavía no se escanearon. Si no van a salir, marca el motivo.')}
+    ${seccion('⏳ Impresas que faltan empacar', noEmp, 'Tienen etiqueta pero todavía no se escanearon. Si ya están empacadas, márcalas aquí sin escanear (una por una o varias juntas). Si no van a salir, marca el motivo.', false, false, true)}
     ${seccion('⏳ En fila', f('fila'), 'Shalom pidió esperar: el sistema las crea solo en unos minutos.')}
     ${seccion('📦 Por registrar', porReg, '')}
     ${seccion('📦 Olva', f('olva'), 'Olva no se registra desde aquí: sube su boleta en Provincia → 🧾 Boleta de Olva.')}
@@ -96,20 +96,26 @@ function draw() {
   bind();
 }
 
-function seccion(titulo, xs, ayuda, arreglar = false, cerrada = false) {
+function seccion(titulo, xs, ayuda, arreglar = false, cerrada = false, elegir = false) {
   if (!xs.length) return '';
+  E.sel = new Set([...E.sel].filter((k) => !elegir || xs.some((x) => `${x.order_id}:${x.store_id}` === k)));
+  const barra = elegir
+    ? `<div class="empselbar"><button class="iconbtn sm" data-eselall>☑️ Elegir todas (${xs.length})</button><button class="iconbtn sm btn-solid" data-eselok ${E.sel.size ? '' : 'disabled'}>✅ Marcar ${E.sel.size} elegida${E.sel.size === 1 ? '' : 's'} como empacada${E.sel.size === 1 ? '' : 's'}</button></div>`
+    : '';
   const k = titulo;
   const abierta = cerrada ? E.abiertos.has(k) : !E.abiertos.has(`-${k}`);
   return `<details class="empsec" ${abierta ? 'open' : ''} data-esec="${e(k)}" data-ecerrada="${cerrada ? 1 : 0}"><summary><b>${titulo}</b> <span class="n">${xs.length}</span></summary>
-    ${ayuda ? `<small class="muted">${ayuda}</small>` : ''}
-    ${xs.map((x) => filaHtml(x, arreglar)).join('')}</details>`;
+    ${ayuda ? `<small class="muted">${ayuda}</small>` : ''}${barra}
+    ${xs.map((x) => filaHtml(x, arreglar, elegir)).join('')}</details>`;
 }
 
-function filaHtml(x, arreglar) {
+function filaHtml(x, arreglar, elegir = false) {
+  const k = `${x.order_id}:${x.store_id}`;
   const es = ESTADO[x.estado] || ['', '#999'];
   const fx = E.fix[x.order_id] || {};
   const fixbox = arreglar && x.estado === 'problema' ? cajaArreglo(x, fx) : '';
   return `<div class="emprow" data-eid="${x.order_id}">
+    ${elegir ? `<input type="checkbox" class="empsel" data-esel="${k}" ${E.sel.has(k) ? 'checked' : ''}>` : ''}
     <div class="empinfo">
       <div><b>#${x.number} ${e(x.nombre || '—')}</b> <span class="muted">· ${e(x.tienda)}</span></div>
       <div class="muted">${x.courier === 'olva' ? 'Olva' : 'Shalom'}: ${e(x.sede || '—')} · DNI ${e(x.dni || '—')} · ${e(x.celular || '—')}</div>
@@ -166,6 +172,12 @@ function bind() {
       else dt.open ? E.abiertos.delete(`-${k}`) : E.abiertos.add(`-${k}`);
     });
   }
+  box.onchange = (ev) => {
+    const t = ev.target;
+    if (!t.dataset.esel) return;
+    t.checked ? E.sel.add(t.dataset.esel) : E.sel.delete(t.dataset.esel);
+    pintarSel();
+  };
   box.oninput = (ev) => {
     const t = ev.target;
     if (t.dataset.ef || t.dataset.eagq) leerFix(Number((t.dataset.ef || t.dataset.eagq).split(':')[0]));
@@ -179,6 +191,16 @@ function bind() {
     const t = ev.target.closest('button');
     if (!t) return;
     if (t.hasAttribute('data-escan')) return abrirEscaner();
+    if (t.hasAttribute('data-eselall')) {
+      const cs = [...box.querySelectorAll('[data-esel]')];
+      const todas = cs.every((c) => c.checked);
+      for (const c of cs) {
+        c.checked = !todas;
+        todas ? E.sel.delete(c.dataset.esel) : E.sel.add(c.dataset.esel);
+      }
+      return pintarSel();
+    }
+    if (t.hasAttribute('data-eselok')) return marcarElegidas(t);
     if (t.hasAttribute('data-ereg')) return registrar(E.data.filas.filter((x) => x.estado === 'por_registrar'));
     if (t.dataset.echat) {
       const [s, ch] = t.dataset.echat.split(':').map(Number);
@@ -461,6 +483,33 @@ async function deshacerEmpaque(btn) {
     btn.disabled = false;
     H.toast(er.message);
   }
+}
+
+function pintarSel() {
+  const b = E.box?.querySelector('[data-eselok]');
+  if (!b) return;
+  const n = E.sel.size;
+  b.disabled = !n;
+  b.textContent = `✅ Marcar ${n} elegida${n === 1 ? '' : 's'} como empacada${n === 1 ? '' : 's'}`;
+}
+// Ya están empacadas pero no se escanearon: se marcan juntas sin volver a escanear
+async function marcarElegidas(btn) {
+  const ks = [...E.sel];
+  if (!ks.length) return;
+  if (!confirm(`¿Marcar ${ks.length} pedido${ks.length === 1 ? '' : 's'} como empacado${ks.length === 1 ? '' : 's'}? Solo hazlo si de verdad ya están empacados.`)) return;
+  btn.disabled = true;
+  let ok = 0;
+  for (const k of ks) {
+    const [order_id, store_id] = k.split(':');
+    btn.textContent = `⏳ Marcando ${ok + 1} de ${ks.length}…`;
+    try {
+      await H.api('POST', '/despacho/marcar', { order_id, store_id, estado: 'salio' });
+      ok++;
+      E.sel.delete(k);
+    } catch {}
+  }
+  H.toast(`✅ ${ok} marcado${ok === 1 ? '' : 's'} como empacado${ok === 1 ? '' : 's'}${ok < ks.length ? ` · ${ks.length - ok} no se pudo` : ''}`);
+  await cargar(true);
 }
 
 export function cerrarEscaner() {
