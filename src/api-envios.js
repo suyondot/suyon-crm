@@ -15,6 +15,7 @@ import { porCrear, crearGuias, cfgEfectivo, claveDelDia, filaCrear, nombreDeDni,
 import { shpInstanceFor, shpKeyFor } from './shalompro.js';
 import { leerBoleta, cruzarOlva } from './olva-boleta.js';
 import { guardarPend, resolverPend, marcarPend, listaPend } from './guias-pend.js';
+import { listarDespacho, prepararEtiquetas, pedidoPorQR, marcarDespacho, diasDespacho } from './despacho.js';
 import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, linkGuide, candidatosGuia, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
 
 const r = new Hono();
@@ -377,6 +378,65 @@ async function cuentasDe(env, stores) {
     return { id, nombre: r.dueno || r.name || `Cuenta ${id}`, empresa: r.name || '', tiendas: stores.filter((s) => s.company_id === id).map((s) => s.name) };
   });
 }
+/* ---------- 📦 Despacho: etiquetas con QR, escanear y control de qué salió (Lima y provincia) ---------- */
+// Mismas tiendas que «Crear guías» (las suyas + su grupo de guías), y también la empaquetadora (rol despacho)
+async function tiendasDespacho(c) {
+  const { stores } = await loadAccess(c);
+  const st = stores.find((x) => !x.company_blocked && ['dueno', 'tienda', 'asesora', 'despacho', 'despacho_prov'].includes(x.role));
+  if (!st) fail(404, 'No tienes tiendas.');
+  const todas = await guiaStores(c, st);
+  const lista = st.ia_ajena ? todas : todas.filter((x) => !x.ia_ajena);
+  // Entregas de Lima: solo los dueños (Jordan y Angelo), nunca asesoras ni empaque
+  const dueno = stores.some((x) => x.role === 'dueno' && !x.ia_ajena);
+  return { stores: lista, dueno };
+}
+r.get('/despacho', async (c) => {
+  await requireUser(c);
+  const { stores, dueno } = await tiendasDespacho(c);
+  const q = c.req.query();
+  const modo = q.modo === 'lima' ? 'lima' : 'prov';
+  const [d, dias] = await Promise.all([listarDespacho(c.env, stores, { modo, desde: q.desde, hasta: q.hasta }), diasDespacho(c.env, stores, modo, 7)]);
+  return c.json({ ...d, dias, modo, dueno });
+});
+r.post('/despacho/etiquetas', async (c) => {
+  await requireUser(c);
+  const { stores } = await tiendasDespacho(c);
+  const b = await body(c);
+  const pedidos = await prepararEtiquetas(c.env, stores, Array.isArray(b.pedidos) ? b.pedidos : []);
+  if (!pedidos.length) fail(400, 'Elige al menos un pedido.');
+  return c.json({ pedidos });
+});
+r.get('/despacho/qr/:code', async (c) => {
+  await requireUser(c);
+  const { stores } = await tiendasDespacho(c);
+  const p = await pedidoPorQR(c.env, stores, c.req.param('code'));
+  if (!p) fail(404, 'Ese código no es de un pedido de tus tiendas.');
+  return c.json({ pedido: p });
+});
+r.post('/despacho/marcar', async (c) => {
+  const u = await requireUser(c);
+  const { stores } = await tiendasDespacho(c);
+  const res = await marcarDespacho(c.env, stores, await body(c), u.id);
+  if (res.error) fail(400, res.error);
+  return c.json(res);
+});
+// Entregas de Lima (solo dueños): Entregado / No entregado / Reprogramado = estado del pedido
+r.post('/despacho/entrega', async (c) => {
+  const u = await requireUser(c);
+  const { stores, dueno } = await tiendasDespacho(c);
+  if (!dueno) fail(403, 'Solo los dueños pueden marcar las entregas de Lima.');
+  const b = await body(c);
+  const st = stores.find((s) => s.id === Number(b.store_id));
+  if (!st) fail(404, 'No encontré esa tienda.');
+  const o = await getOrder(c.env, Number(b.order_id));
+  if (!o || o.store_id !== st.id || o.modo !== 'lima') fail(404, 'No encontré ese pedido de Lima.');
+  const destino = { entregado: 'entregado', no_entregado: 'rechazado', reprogramado: 'reprogramado' }[b.estado];
+  if (!destino) fail(400, 'Elige Entregado, No entregado o Reprogramado.');
+  const nota = String(b.nota || '').trim().slice(0, 200);
+  if (o.status !== destino) await setOrderStatus(c.env, st, o, destino, u.id, nota || 'Desde Despacho');
+  else if (nota) await addEvent(c.env, o.id, 'edicion', nota, u.id);
+  return c.json({ ok: true, status: destino });
+});
 r.get('/guias-pro', async (c) => {
   const todas = await tiendasGuias(c);
   const lista = await porCrear(c.env, todas);

@@ -1037,6 +1037,21 @@ export const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS order_jobs_store_kind ON order_jobs (store_id, kind, run_at)`,
     ],
   },
+  {
+    id: 62,
+    name: 'despacho_qr',
+    // 14 dic 2026: 📦 Despacho. Cada pedido agendado tiene un código QR propio (solo letras, sin enlace) para su
+    // etiqueta, la hora en que se imprimió y qué pasó en el empaque (salió, falta stock, canceló, reprogramado).
+    sql: [
+      `ALTER TABLE orders ADD COLUMN qr TEXT`,
+      `ALTER TABLE orders ADD COLUMN etiqueta_at INTEGER`,
+      `ALTER TABLE orders ADD COLUMN desp TEXT`,
+      `ALTER TABLE orders ADD COLUMN desp_at INTEGER`,
+      `ALTER TABLE orders ADD COLUMN desp_by INTEGER`,
+      `ALTER TABLE orders ADD COLUMN desp_nota TEXT`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS orders_qr ON orders (qr) WHERE qr IS NOT NULL`,
+    ],
+  },
 ];
 
 let ready = null;

@@ -3074,6 +3074,26 @@ try {
         const j = await call('POST', '/__test/jobs?shift=' + 4 * 60e3);
         assert.ok(j.fila.some((x) => x.order_id === cid && x.ok), JSON.stringify(j.fila));
       }
+      // 📦 Despacho: etiquetas con QR propio (solo letras), buscar por QR y marcar «Salió»
+      {
+        const fm = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Dora Despacho Prueba\nDNI: 43330111\nCel: 912 000 051' });
+        const oid = fm.resultados[0].id;
+        const d = await call('GET', '/api/despacho?modo=prov');
+        const x = [...d.lista, ...d.atras].find((y) => y.order_id === oid);
+        assert.ok(x && Array.isArray(d.dias), JSON.stringify(d).slice(0, 400));
+        const et = await call('POST', '/api/despacho/etiquetas', { pedidos: [{ order_id: oid, store_id: sid }] });
+        const qr = et.pedidos[0].qr;
+        assert.match(qr, /^[A-Z0-9]{6}$/);
+        const otra = await call('POST', '/api/despacho/etiquetas', { pedidos: [{ order_id: oid, store_id: sid }] });
+        assert.equal(otra.pedidos[0].qr, qr, 'el QR no cambia al reimprimir');
+        assert.ok(otra.pedidos[0].reimpresa);
+        const p = (await call('GET', `/api/despacho/qr/${qr.toLowerCase()}`)).pedido;
+        assert.equal(p.order_id, oid);
+        const mk = await call('POST', '/api/despacho/marcar', { order_id: oid, store_id: sid, estado: 'salio' });
+        assert.equal(mk.pedido.desp, 'salio');
+        const d2 = await call('GET', '/api/despacho?modo=prov');
+        assert.equal([...d2.lista, ...d2.atras].find((y) => y.order_id === oid)?.desp, 'salio');
+      }
       // Agencia que no existe («Belén 102»): se busca la agencia real y se elige desde «Crear guías»
       {
         const fm = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Belén 102\nNombre: Maria Luz Monroy\nDNI: 43330011\nCel: 912 000 031' });

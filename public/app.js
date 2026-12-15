@@ -10,6 +10,7 @@ import { kpiBar } from './kpi.js';
 import { initPedidos, renderPedidos, resetPedidos, fichaPedidos, renderPedidosConfig } from './pedidos.js';
 import { initEnvios, renderEnvios, resetEnvios } from './envios.js';
 import { initCobranzas, renderCobranzas, cobranzasCount, cobranzasLista } from './cobranzas.js';
+import { initDespacho, renderDespacho, cerrarScanner } from './despacho.js';
 import { initAsistente, renderAsistente, resetAsistente, rubroPicker } from './asistente.js';
 import { initCarritos, renderCarritos, resetCarritos } from './carritos.js';
 import { initPagos, renderPagos, resetPagos } from './pagos.js';
@@ -622,6 +623,7 @@ function navItems() {
   if (store()?.canal === 'shopify' && canChats()) items.push(['carritos', 'Carritos', ICON.cart, 0]);
   if (store()) items.push(['envios', 'Envíos', ICON.truck, 0]);
   if (S.me.stores.some((s) => ['dueno', 'asesora', 'tienda'].includes(s.role))) items.push(['cobranzas', 'Provincia', ICON.wallet, S.cobN || 0]);
+  if (S.me.stores.some((s) => ['dueno', 'asesora', 'tienda', 'despacho', 'despacho_prov'].includes(s.role))) items.push(['despacho', 'Despacho', ICON.box, 0]);
   if (store() && canChats()) items.push(['avisos', 'Avisos', ICON.bell, S.avisos[S.storeId] || 0]);
   if (owner() || (!S.me.stores.length && S.me.companies.some((c) => c.role === 'dueno'))) items.push(['config', 'Configuración', ICON.gear, 0]);
   else items.push(['config', 'Mi cuenta', ICON.user, 0]);
@@ -687,7 +689,7 @@ function render() {
     S.view = 'config';
     S.cfgTab = co.role === 'dueno' ? 'miplan' : 'cuenta';
   }
-  const titles = { chats: 'Chats', clientes: 'Clientes', reportes: 'Reportes', avisos: 'Avisos', pedidos: 'Pedidos', envios: 'Envíos provincia', cobranzas: 'Provincia · todas tus tiendas', carritos: 'Carritos abandonados', pagos: 'Validación de pagos', panel: 'Panel Suyon', config: owner() || !st ? 'Configuración' : 'Mi cuenta' };
+  const titles = { chats: 'Chats', clientes: 'Clientes', reportes: 'Reportes', avisos: 'Avisos', pedidos: 'Pedidos', envios: 'Envíos provincia', cobranzas: 'Provincia · todas tus tiendas', despacho: 'Despacho · etiquetas y empaque', carritos: 'Carritos abandonados', pagos: 'Validación de pagos', panel: 'Panel Suyon', config: owner() || !st ? 'Configuración' : 'Mi cuenta' };
   const roleName = st ? S.me.roles[st.role] : '';
   root().innerHTML = `
   <nav class="side" aria-label="Principal">
@@ -716,6 +718,7 @@ function render() {
   else if (S.view === 'pedidos') renderPedidos(content);
   else if (S.view === 'envios') renderEnvios(content);
   else if (S.view === 'cobranzas') renderCobranzas(content);
+  else if (S.view === 'despacho') renderDespacho(content);
   else if (S.view === 'carritos') renderCarritos(content);
   else if (S.view === 'pagos') renderPagos(content);
   else if (S.view === 'panel' && S.me.user.is_admin) renderPanel(content);
@@ -3291,6 +3294,7 @@ const openProv = async (storeId, chatId, estado) => {
   goChat(chatId);
 };
 initCobranzas({ api, esc, toast, S, sinTildes, setCount: setCobCount, openIn: openProv });
+initDespacho({ api, esc, toast, S });
 
 /* ---------- 🔑 Aviso flotante: clienta pide su clave (todas tus tiendas) ---------- */
 // (9 dic, Jordan) Queda abajo a la derecha en cualquier pantalla hasta que alguien le escriba o se abra su chat;
