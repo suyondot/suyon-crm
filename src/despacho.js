@@ -256,6 +256,45 @@ export async function marcarDespacho(env, stores, b, userId) {
   return { ok: true, pedido: fila({ ...o, desp: estado || null, desp_at: estado ? now() : null, desp_nota: estado ? nota : null }, st) };
 }
 
+// 🔎 Buscar un pedido para reimprimir su etiqueta con QR (15 dic, pedido de Jordan): por nombre, número de pedido, DNI
+// o celular, de los últimos 30 días (también los de días anteriores que no salen en la lista del día)
+export async function buscarDespacho(env, stores, q, modo = 'prov') {
+  const t = String(q || '').trim();
+  if (t.length < 2 || !stores.length) return [];
+  const ids = stores.map((s) => s.id);
+  const modos = modo === 'lima' ? ['lima'] : ['agencia'];
+  const num = t.replace(/^#/, '');
+  const dig = t.replace(/\D/g, '');
+  const conds = [];
+  const args = [];
+  if (/^\d{1,6}$/.test(num)) {
+    conds.push('o.number = ?');
+    args.push(Number(num));
+  }
+  if (dig.length >= 6) {
+    conds.push("REPLACE(COALESCE(o.dni,''),' ','') LIKE ? OR REPLACE(COALESCE(o.celular,''),' ','') LIKE ?");
+    args.push(`%${dig}%`, `%${dig}%`);
+  }
+  const palabras = t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/\s+/).filter((w) => w.length >= 2 && !/^\d+$/.test(w)).slice(0, 4);
+  const norm = "LOWER(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(o.nombre,''),'á','a'),'é','e'),'í','i'),'ó','o'),'ú','u'),'ñ','n'))";
+  if (palabras.length) {
+    conds.push(palabras.map(() => `${norm} LIKE ?`).join(' AND '));
+    args.push(...palabras.map((w) => `%${w}%`));
+  }
+  if (!conds.length) return [];
+  const { results } = await env.DB.prepare(
+    `SELECT o.*, (SELECT MIN(e.created_at) FROM order_events e WHERE e.order_id = o.id AND (
+        (e.kind = 'estado' AND (e.detail LIKE '%→ Confirmado%' OR e.detail LIKE '%→ Validado%'))
+        OR (e.kind = 'creado' AND (e.detail LIKE '%Confirmado%' OR e.detail LIKE '%Validado%')))) AS ag_at
+     FROM orders o
+     WHERE o.store_id IN (${ids.map(() => '?').join(',')}) AND o.modo IN (${modos.map(() => '?').join(',')})
+       AND o.status NOT IN ('cancelado', 'por_pagar', 'nuevo') AND o.created_at >= ? AND (${conds.map((c) => `(${c})`).join(' OR ')})
+     ORDER BY o.created_at DESC LIMIT 30`
+  ).bind(...ids, ...modos, now() - 30 * DAY, ...args).all();
+  const byId = Object.fromEntries(stores.map((s) => [s.id, s]));
+  return results.map((o) => fila(o, byId[o.store_id], o.ag_at || o.created_at));
+}
+
 // Resumen por día de los últimos N días (para la tira de días)
 export async function diasDespacho(env, stores, modo = 'prov', n = 7) {
   const hoy = localDay(now(), 'America/Lima');

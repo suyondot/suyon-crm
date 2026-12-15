@@ -8,7 +8,7 @@ export function initDespacho(ctx) {
   H = ctx;
   initEmpaque(ctx);
 }
-const D = { modo: 'prov', desde: '', hasta: '', data: null, sel: new Set(), f: 'todo', cargando: false, atras: true, scan: null, nuevos: new Set(), timer: null, imprimiendo: false, vista: 'etiquetas' };
+const D = { modo: 'prov', desde: '', hasta: '', data: null, sel: new Set(), f: 'todo', cargando: false, atras: true, scan: null, nuevos: new Set(), timer: null, imprimiendo: false, vista: 'etiquetas', q: '', busca: null, cesta: new Map(), buscando: false };
 const e = (s) => H.esc(s ?? '');
 const DAY = 864e5;
 const hoyK = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
@@ -33,7 +33,7 @@ export async function renderDespacho(content) {
   clearInterval(D.timer);
   D.timer = setInterval(() => {
     if (!document.body.contains(content.querySelector('#despbody'))) return clearInterval(D.timer);
-    if (document.hidden || D.imprimiendo || document.querySelector('.despscanov')) return;
+    if (document.hidden || D.imprimiendo || document.querySelector('.despscanov') || document.activeElement?.matches?.('[data-dq]')) return;
     if (D.modo === 'prov' && D.vista === 'empaque') refrescarEmpaque();
     else refrescar(content);
   }, 30e3);
@@ -187,9 +187,40 @@ function draw(content) {
       <label class="despchk"><input type="checkbox" data-datras ${D.atras ? 'checked' : ''}> Incluir los de los 3 días anteriores que no salieron (${d.atras.length})</label>
       <small>Sale un PDF de 76 × 100 mm. Ábrelo y mándalo a la etiquetera (4BARCODE) con «Tamaño real»: salen todas seguidas, en este orden. Lo más reciente va arriba. Esta pantalla se actualiza sola: los pedidos que se van agendando aparecen 🆕 arriba y ya marcados. «⬆️ Desde aquí» marca ese pedido y todos los de arriba (hasta ahora).</small>
     </div>
+    ${buscadorHtml()}
     <div class="chips">${chips}</div>
     <div class="desplist">${rows(vis, '') || (visA.length ? '' : '<p class="muted">No hay pedidos en este día con este filtro.</p>')}${rows(visA, `⏰ De los 3 días anteriores sin salir (${visA.length})`)}</div>`;
   bind(content);
+}
+
+// 🔎 Buscar un pedido (también de días anteriores) para reimprimir su etiqueta con QR
+function buscadorHtml() {
+  const res = D.busca;
+  const cesta = [...D.cesta.values()];
+  const item = (x) => `<div class="despbres"><div><b>#${x.number} ${e(x.nombre)}</b> <span class="muted">· ${e(x.tienda)} · ${nomDia(diaK(x.agendado_at))} ${hora(x.agendado_at)}</span><br><span class="muted">${e(destino(x))} · ${e(x.empaque || prendasTxt(x))}</span>${x.qr ? ' <span class="dtag">QR ya impreso</span>' : ''}${x.guia ? ` <span class="dtag">🧾 ${e(x.guia)}</span>` : ''}</div>
+    <span><button class="iconbtn sm btn-solid" data-bprint="${x.order_id}">🖨️ Imprimir</button> <button class="iconbtn sm" data-badd="${x.order_id}" ${D.cesta.has(x.order_id) ? 'disabled' : ''}>${D.cesta.has(x.order_id) ? '✓ En la lista' : '➕ A la lista'}</button></span></div>`;
+  return `<div class="despbusca">
+    <div class="despbq"><input data-dq placeholder="🔎 Buscar por nombre, n.º de pedido, DNI o celular" value="${e(D.q)}"><button class="iconbtn sm" data-dqgo>Buscar</button>${D.q ? '<button class="iconbtn sm" data-dqx>✕</button>' : ''}</div>
+    ${D.buscando ? '<div class="muted"><span class="spin"></span> Buscando…</div>' : ''}
+    ${res ? (res.length ? res.map(item).join('') : '<div class="muted">No encontré pedidos agendados con eso en los últimos 30 días.</div>') : ''}
+    ${cesta.length ? `<div class="despcesta"><b>🧺 Para imprimir (${cesta.length}):</b> ${cesta.map((x) => `<span class="dtag">#${x.number} ${e(x.nombre.split(' ')[0])} <a href="#" data-bdel="${x.order_id}">✕</a></span>`).join(' ')}
+      <div><button class="iconbtn sm btn-solid" data-bcesta>🖨️ Imprimir ${cesta.length} etiqueta${cesta.length === 1 ? '' : 's'}</button> <button class="iconbtn sm" data-bvaciar>Vaciar</button></div></div>` : ''}
+  </div>`;
+}
+async function buscarPedido(content) {
+  const q = String(D.q || '').trim();
+  if (q.length < 2) return H.toast('Escribe al menos 2 letras o el número del pedido.');
+  D.buscando = true;
+  draw(content);
+  try {
+    D.busca = (await H.api('GET', `/despacho/buscar?modo=${D.modo}&q=${encodeURIComponent(q)}`)).lista;
+  } catch (er) {
+    D.busca = [];
+    H.toast(er.message);
+  }
+  D.buscando = false;
+  draw(content);
+  content.querySelector('[data-dq]')?.focus();
 }
 
 function fila(x, entregas) {
@@ -229,6 +260,12 @@ function pintarSel(content) {
 
 function bind(content) {
   const box = content.querySelector('#despbody');
+  box.onkeydown = (ev) => {
+    if (ev.key === 'Enter' && ev.target.matches('[data-dq]')) {
+      D.q = ev.target.value;
+      buscarPedido(content);
+    }
+  };
   box.onchange = (ev) => {
     const s2 = ev.target.closest('[data-dhasta]');
     if (!s2 || !s2.value) return;
@@ -238,8 +275,37 @@ function bind(content) {
     H.toast(n ? `Marcadas ${n}: las sin etiqueta agendadas hasta las ${s2.selectedOptions[0].textContent}` : 'No hay pedidos sin etiqueta hasta esa hora');
   };
   box.onclick = async (ev) => {
+    const ab = ev.target.closest('a[data-bdel]');
+    if (ab) {
+      ev.preventDefault();
+      D.cesta.delete(Number(ab.dataset.bdel));
+      return draw(content);
+    }
     const t = ev.target.closest('button,input');
     if (!t) return;
+    if (t.hasAttribute('data-dqgo')) {
+      D.q = content.querySelector('[data-dq]')?.value || '';
+      return buscarPedido(content);
+    }
+    if (t.hasAttribute('data-dqx')) {
+      D.q = '';
+      D.busca = null;
+      return draw(content);
+    }
+    if (t.dataset.bprint) {
+      const x = (D.busca || []).find((y) => y.order_id === Number(t.dataset.bprint));
+      if (x) return imprimir(content, [x]);
+    }
+    if (t.dataset.badd) {
+      const x = (D.busca || []).find((y) => y.order_id === Number(t.dataset.badd));
+      if (x) D.cesta.set(x.order_id, x);
+      return draw(content);
+    }
+    if (t.hasAttribute('data-bcesta')) return imprimir(content, [...D.cesta.values()], true);
+    if (t.hasAttribute('data-bvaciar')) {
+      D.cesta.clear();
+      return draw(content);
+    }
     if (t.dataset.dm) {
       D.modo = t.dataset.dm;
       D.f = 'todo';
@@ -345,8 +411,8 @@ function cargarJS(url, global) {
 }
 const PT = 0.3528; // 1 punto en mm
 
-async function imprimir(content) {
-  const pedidos = todos().filter((x) => D.sel.has(x.order_id));
+async function imprimir(content, lista = null, vaciarCesta = false) {
+  const pedidos = lista || todos().filter((x) => D.sel.has(x.order_id));
   if (!pedidos.length) return;
   const ya = pedidos.filter((x) => x.etiqueta_at).length;
   if (ya && !confirm(`${ya} de estas ${pedidos.length} ya tenían su etiqueta impresa. ¿Imprimirlas otra vez?`)) return;
@@ -364,7 +430,9 @@ async function imprimir(content) {
     const ps = r.pedidos.sort((a, b) => pos[a.order_id] - pos[b.order_id]);
     const doc = pdfEtiquetas(ps);
     doc.save(`etiquetas-${D.modo === 'lima' ? 'lima' : 'provincia'}-${D.desde}${D.hasta !== D.desde ? `-al-${D.hasta}` : ''}.pdf`);
-    H.toast(`🖨️ ${ps.length} etiquetas listas. Abre el PDF y mándalo a la etiquetera.`);
+    H.toast(`🖨️ ${ps.length} etiqueta${ps.length === 1 ? '' : 's'} lista${ps.length === 1 ? '' : 's'}. Abre el PDF y mándalo a la etiquetera.`);
+    if (vaciarCesta) D.cesta.clear();
+    if (lista && D.busca) for (const p of ps) { const b = D.busca.find((y) => y.order_id === p.order_id); if (b) b.qr = p.qr; }
   } catch (er) {
     H.toast(er.message);
   }

@@ -1952,3 +1952,11 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .empok{padding:6px 8px;border-radius:8px;background:#e7f6ec;font-size:.9rem}
 .empok span{opacity:.75;font-size:.8rem}
 .empok.ya{background:#f1f1f1}.empok.lima{background:#fff1d6}.empok.mal{background:#fdecea;color:#c0392b}
+.empexpl{background:var(--card,#fff);border:1px solid var(--line,#e6ddd3);border-radius:12px;padding:10px 12px;margin:0 0 10px;font-size:.95rem;line-height:1.5}
+.empexpl .okt{color:#2E9E5E}.empexpl .warnt{color:#2f6fd0}.empexpl .badt{color:#c0392b}
+.despbusca{margin:10px 0;padding:10px;border:1px solid var(--line,#e6ddd3);border-radius:12px;background:var(--card,#fff)}
+.despbq{display:flex;gap:6px}
+.despbq input{flex:1;padding:8px 10px;border:1px solid var(--line,#ddd);border-radius:8px;font-size:1rem}
+.despbres{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line,#eee);padding:8px 0;margin-top:6px}
+.despcesta{margin-top:8px;padding:8px;border-radius:8px;background:#fff8ef;display:flex;flex-direction:column;gap:6px}
+.despcesta a{color:#c0392b;text-decoration:none;margin-left:4px}

@@ -62,17 +62,20 @@ function draw() {
   const f = (k) => d.filas.filter((x) => x.estado === k);
   const pct = c.impresas ? Math.min(100, Math.round((c.empacadas / c.impresas) * 100)) : 0;
   const problemas = f('problema');
-  const noEmp = f('no_empacada');
+  // Faltan empacar = impresas sin escanear, tengan o no su guía ya creada (hay que escanearlas igual)
+  const noEmp = d.filas.filter((x) => x.estado === 'no_empacada' || (x.estado === 'registrada' && !x.desp));
   const noSale = f('no_sale');
   const porReg = f('por_registrar');
+  const empGuia = d.filas.filter((x) => x.desp === 'salio' && x.estado === 'registrada').length;
+  const regSinEmp = d.filas.filter((x) => x.desp !== 'salio' && x.estado === 'registrada').length;
   box.innerHTML = `
     <div class="empcards">
-      <div><b>${c.impresas}</b><span>🏷️ Impresas</span></div>
-      <div class="ok"><b>${c.empacadas}</b><span>📦 Empacadas</span></div>
+      <div><b>${c.impresas}</b><span>🏷️ Etiquetas impresas</span></div>
+      <div class="ok"><b>${c.empacadas}</b><span>📦 Empacadas (escaneadas)</span></div>
       <div class="${noEmp.length ? 'warn' : ''}"><b>${noEmp.length}</b><span>⏳ Faltan empacar</span></div>
-      <div class="ok"><b>${c.registradas}</b><span>🚚 En Shalom</span></div>
       <div class="${problemas.length + noSale.length ? 'bad' : ''}"><b>${problemas.length + noSale.length}</b><span>⚠️ No salen / no se registraron</span></div>
     </div>
+    <div class="empexpl">De tus <b>${c.empacadas}</b> empacadas: <b class="okt">✅ ${empGuia} ya tienen guía en Shalom</b> · <b class="${porReg.length ? 'warnt' : ''}">🚚 ${porReg.length} falta registrar</b>${problemas.length ? ` · <b class="badt">⚠️ ${problemas.length} con problema</b>` : ''}${regSinEmp ? `<br><span class="muted">Además hay ${regSinEmp} con guía ya creada que todavía no se escanean (están en «Impresas que faltan empacar»).</span>` : ''}</div>
     <div class="empbar"><div style="width:${pct}%"></div><span>${c.empacadas} de ${c.impresas} empacadas${c.impresas ? ` (${pct} %)` : ''}</span></div>
     <div class="empacts">
       <button class="iconbtn btn-solid empbig" data-escan>📷 Escanear paquetes empacados</button>
@@ -86,7 +89,7 @@ function draw() {
     ${seccion('⏳ En fila', f('fila'), 'Shalom pidió esperar: el sistema las crea solo en unos minutos.')}
     ${seccion('📦 Por registrar', porReg, '')}
     ${seccion('📦 Olva', f('olva'), 'Olva no se registra desde aquí: sube su boleta en Provincia → 🧾 Boleta de Olva.')}
-    ${seccion('✅ Registradas en Shalom', f('registrada'), '', false, true)}`;
+    ${seccion('✅ Empacadas y registradas en Shalom', d.filas.filter((x) => x.estado === 'registrada' && x.desp === 'salio'), '', false, true)}`;
   bind();
 }
 
@@ -112,7 +115,7 @@ function filaHtml(x, arreglar) {
     </div>
     <div class="empbtns">
       ${x.chat_id && H.puedeChat?.() !== false ? `<button class="iconbtn sm" data-echat="${x.store_id}:${x.chat_id}">💬 Abrir chat</button>` : ''}
-      ${x.estado === 'no_empacada' ? ['stock', 'cancelo', 'reprog'].map((k) => `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:${k}">${{ stock: '❌ Falta stock', cancelo: '🚫 Canceló', reprog: '📅 Reprogramado' }[k]}</button>`).join('') + `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:salio">✅ Ya se empacó</button>` : ''}
+      ${x.estado === 'no_empacada' || (x.estado === 'registrada' && !x.desp) ? ['stock', 'cancelo', 'reprog'].map((k) => `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:${k}">${{ stock: '❌ Falta stock', cancelo: '🚫 Canceló', reprog: '📅 Reprogramado' }[k]}</button>`).join('') + `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:salio">✅ Ya se empacó</button>` : ''}
       ${x.estado === 'no_sale' ? `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:salio">✅ Sí se empacó</button>` : ''}
     </div>
     ${fixbox}

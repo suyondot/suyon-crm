@@ -3152,6 +3152,12 @@ try {
         const otra = await call('POST', '/api/despacho/etiquetas', { pedidos: [{ order_id: oid, store_id: sid }] });
         assert.equal(otra.pedidos[0].qr, qr, 'el QR no cambia al reimprimir');
         assert.ok(otra.pedidos[0].reimpresa);
+        // 🔎 Buscar para reimprimir: por nombre (sin tildes) y por número de pedido
+        const bn = await call('GET', '/api/despacho/buscar?q=dora%20despacho');
+        assert.ok(bn.lista.some((y) => y.order_id === oid), JSON.stringify(bn).slice(0, 300));
+        const nro = bn.lista.find((y) => y.order_id === oid).number;
+        assert.ok((await call('GET', `/api/despacho/buscar?q=%23${nro}`)).lista.some((y) => y.order_id === oid));
+        assert.ok((await call('GET', '/api/despacho/buscar?q=43330111')).lista.some((y) => y.order_id === oid), 'por DNI');
         const p = (await call('GET', `/api/despacho/qr/${qr.toLowerCase()}`)).pedido;
         assert.equal(p.order_id, oid);
         // Foto del producto: se sube una vez y sale arriba al escanear
