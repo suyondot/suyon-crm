@@ -120,6 +120,7 @@ function filaHtml(x, arreglar) {
       ${x.chat_id && H.puedeChat?.() !== false ? `<button class="iconbtn sm" data-echat="${x.store_id}:${x.chat_id}">💬 Abrir chat</button>` : ''}
       ${x.estado === 'no_empacada' || (x.estado === 'registrada' && !x.desp) ? ['stock', 'cancelo', 'reprog'].map((k) => `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:${k}">${{ stock: '❌ Falta stock', cancelo: '🚫 Canceló', reprog: '📅 Reprogramado' }[k]}</button>`).join('') + `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:salio">✅ Ya se empacó</button>` : ''}
       ${x.estado === 'no_sale' ? `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:salio">✅ Sí se empacó</button>` : ''}
+      ${x.desp === 'salio' ? `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:">↺ Quitar empacado</button>` : ''}
     </div>
     ${fixbox}
   </div>`;
@@ -186,7 +187,9 @@ function bind() {
     if (t.dataset.emark) {
       const [order_id, store_id, estado] = t.dataset.emark.split(':');
       let nota = '';
-      if (estado !== 'salio') {
+      if (!estado) {
+        if (!confirm('¿Quitar la marca de empacado? Este pedido no se registrará en Shalom hasta que lo vuelvas a escanear.')) return;
+      } else if (estado !== 'salio') {
         nota = prompt(estado === 'stock' ? '¿Qué falta? (ej. «M Negro»)' : estado === 'reprog' ? '¿Para cuándo? (opcional)' : '¿Algún detalle? (opcional)');
         if (nota === null) return;
       }
@@ -356,6 +359,7 @@ async function abrirEscaner() {
     const t = ev.target.closest('button');
     if (!t) return;
     if (t.hasAttribute('data-sx')) return cerrarEscaner();
+    if (t.dataset.edes) return deshacerEmpaque(t);
     if (t.hasAttribute('data-sman')) {
       const i = ov.querySelector('.despmanual input');
       leido(i.value);
@@ -429,7 +433,7 @@ async function leido(code) {
     pito(!p.lima);
     ult.insertAdjacentHTML(
       'afterbegin',
-      `<div class="empok ${r.ya ? 'ya' : ''} ${p.lima ? 'lima' : ''}">${p.lima ? '⚠️ Es de LIMA' : r.ya ? '↺ Ya estaba empacado' : '✅ Empacado'} · <b>#${p.number} ${e(p.nombre)}</b> <span>${e(p.sede)} · ${e(p.tienda)}</span></div>`
+      `<div class="empok ${r.ya ? 'ya' : ''} ${p.lima ? 'lima' : ''}">${p.lima ? '⚠️ Es de LIMA' : r.ya ? '↺ Ya estaba empacado (no cuenta dos veces)' : '✅ Empacado'} · <b>#${p.number} ${e(p.nombre)}</b> <span>${e(p.sede)} · ${e(p.tienda)}</span>${p.lima ? '' : ` <button class="iconbtn sm" data-edes="${p.order_id}:${p.store_id}">↺ Deshacer</button>`}</div>`
     );
     s.ov.querySelector('.empcont').innerHTML = `<b>${r.cuenta.empacadas}</b> de ${r.cuenta.impresas} empacadas`;
   } catch (er) {
@@ -438,6 +442,25 @@ async function leido(code) {
   }
   while (ult.children.length > 8) ult.lastElementChild.remove();
   s.ocupado = false;
+}
+
+// Se escaneó por error: quita la marca de empacado (no se registrará en Shalom hasta escanearlo otra vez)
+async function deshacerEmpaque(btn) {
+  const [order_id, store_id] = btn.dataset.edes.split(':');
+  btn.disabled = true;
+  try {
+    await H.api('POST', '/despacho/marcar', { order_id, store_id, estado: '' });
+    const row = btn.closest('.empok');
+    row.classList.add('mal');
+    row.firstChild.textContent = '↩️ Se quitó el empacado · ';
+    btn.remove();
+    E.scan?.vistos.clear();
+    const c = E.scan?.ov.querySelector('.empcont b');
+    if (c) c.textContent = Math.max(0, Number(c.textContent) - 1);
+  } catch (er) {
+    btn.disabled = false;
+    H.toast(er.message);
+  }
 }
 
 export function cerrarEscaner() {
