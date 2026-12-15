@@ -193,12 +193,32 @@ function draw(content) {
   bind(content);
 }
 
+// En qué va el pedido, en palabras (para no mandar dos veces el mismo)
+const dia2 = (t) => (t ? new Date(t).toLocaleDateString('es-PE', { timeZone: 'America/Lima', weekday: 'short', day: 'numeric', month: 'short' }) : '');
+function estadoEnvio(x) {
+  const ge = x.guia_estado || '';
+  if (x.modo === 'lima') {
+    const L = { confirmado: ['📝 Agendado · falta salir', '#2f6fd0'], en_ruta: ['🛵 En ruta', '#c78a0a'], reprogramado: ['📅 Reprogramado', '#c78a0a'], entregado: ['✅ Entregado', '#2E9E5E'], rechazado: ['✖ No entregado', '#c0392b'] };
+    return { txt: (L[x.status] || [x.status])[0], color: (L[x.status] || [0, '#7a6a58'])[1], salio: ['en_ruta', 'entregado'].includes(x.status) };
+  }
+  const c = x.courier === 'olva' ? 'Olva' : 'Shalom';
+  if (['recogido', 'entregado'].includes(x.status) || /entregad|recogi/i.test(ge)) return { txt: `✅ Ya lo recogió · salió el ${dia2(x.enviado_at)}`, color: '#2E9E5E', salio: true };
+  if (x.status === 'no_recogido' || /devuelt/i.test(ge)) return { txt: `↩️ No lo recogió / devuelto · salió el ${dia2(x.enviado_at)}`, color: '#c0392b', salio: true };
+  if (['en_agencia', 'falta_abonar'].includes(x.status) || /destino|reparto/i.test(ge)) return { txt: `📦 Ya está en su agencia (${c}) · salió el ${dia2(x.enviado_at)}`, color: '#c0392b', salio: true };
+  if (x.status === 'en_camino' || /tr[aá]nsito/i.test(ge)) return { txt: `🚚 En camino por ${c} · salió el ${dia2(x.enviado_at)}`, color: '#c0392b', salio: true };
+  if (x.guia) return { txt: `🧾 Guía creada el ${dia2(x.enviado_at)} · falta dejar el paquete en ${c}`, color: '#c78a0a', salio: false };
+  return { txt: '📝 Falta enviar · todavía sin guía', color: '#2f6fd0', salio: false };
+}
+
 // 🔎 Buscar un pedido (también de días anteriores) para reimprimir su etiqueta con QR
 function buscadorHtml() {
   const res = D.busca;
   const cesta = [...D.cesta.values()];
-  const item = (x) => `<div class="despbres"><div><b>#${x.number} ${e(x.nombre)}</b> <span class="muted">· ${e(x.tienda)} · ${nomDia(diaK(x.agendado_at))} ${hora(x.agendado_at)}</span><br><span class="muted">${e(destino(x))} · ${e(x.empaque || prendasTxt(x))}</span>${x.qr ? ' <span class="dtag">QR ya impreso</span>' : ''}${x.guia ? ` <span class="dtag">🧾 ${e(x.guia)}</span>` : ''}</div>
+  const item = (x) => {
+    const es = estadoEnvio(x);
+    return `<div class="despbres${es.salio ? ' salio' : ''}"><div><b>#${x.number} ${e(x.nombre)}</b> <span class="muted">· ${e(x.tienda)} · agendado ${nomDia(diaK(x.agendado_at))} ${hora(x.agendado_at)}</span><br><span class="dtag" style="border-color:${es.color};color:${es.color};font-weight:600">${e(es.txt)}</span>${x.guia ? ` <span class="dtag">🧾 ${e(x.guia)}</span>` : ''}${x.qr ? ' <span class="dtag">QR ya impreso</span>' : ''}${x.desp === 'salio' ? ' <span class="dtag">📦 Empacado</span>' : ''}<br><span class="muted">${e(destino(x))} · ${e(x.empaque || prendasTxt(x))}</span>${es.salio ? '<br><b style="color:#c0392b">⛔ Este pedido ya salió: si lo vuelves a mandar sería repetido.</b>' : ''}</div>
     <span><button class="iconbtn sm btn-solid" data-bprint="${x.order_id}">🖨️ Imprimir</button> <button class="iconbtn sm" data-badd="${x.order_id}" ${D.cesta.has(x.order_id) ? 'disabled' : ''}>${D.cesta.has(x.order_id) ? '✓ En la lista' : '➕ A la lista'}</button></span></div>`;
+  };
   return `<div class="despbusca">
     <div class="despbq"><input data-dq placeholder="🔎 Buscar por nombre, n.º de pedido, DNI o celular" value="${e(D.q)}"><button class="iconbtn sm" data-dqgo>Buscar</button>${D.q ? '<button class="iconbtn sm" data-dqx>✕</button>' : ''}</div>
     ${D.buscando ? '<div class="muted"><span class="spin"></span> Buscando…</div>' : ''}
@@ -291,6 +311,11 @@ function bind(content) {
       D.q = '';
       D.busca = null;
       return draw(content);
+    }
+    if (t.dataset.bprint || t.dataset.badd) {
+      const x = (D.busca || []).find((y) => y.order_id === Number(t.dataset.bprint || t.dataset.badd));
+      const es = x && estadoEnvio(x);
+      if (es?.salio && !confirm(`#${x.number} ${x.nombre}: ${es.txt}.\n\nEste pedido YA SALIÓ. ¿Seguro que quieres su etiqueta otra vez?`)) return;
     }
     if (t.dataset.bprint) {
       const x = (D.busca || []).find((y) => y.order_id === Number(t.dataset.bprint));
