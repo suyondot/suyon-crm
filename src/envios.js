@@ -291,8 +291,10 @@ export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, co
   const rems = ecfg.remitentes.map((r) => r.dni).filter(Boolean);
   const d = dig(dni).slice(0, 12);
   if (ord) {
-    const ya = await env.DB.prepare("SELECT number, nombre FROM orders WHERE store_id = ? AND modo = 'agencia' AND guia = ?").bind(store.id, ord).first();
-    if (ya) return { ok: false, text: `La guía ${code || ord} ya estaba registrada (pedido #${ya.number}, ${ya.nombre || ''}).` };
+    const ya = await env.DB.prepare("SELECT id, number, nombre, aviso_espera FROM orders WHERE store_id = ? AND modo = 'agencia' AND guia = ?").bind(store.id, ord).first();
+    // Guía creada desde Control Total y esta es su foto impresa: Shalom ya tiene el paquete → sale su aviso (lo hace la ruta)
+    if (ya?.aviso_espera) return { ok: true, id: ya.id, ya: true, track: false, text: `📦 Guía ${code || ord} de ${ya.nombre || `pedido #${ya.number}`}: ya estaba creada y el paquete ya está en Shalom → sale su aviso «Guía enviada» (pedido #${ya.number}).` };
+    if (ya) return { ok: false, ya: true, text: `La guía ${code || ord} ya estaba registrada (pedido #${ya.number}, ${ya.nombre || ''}).` };
   }
   const { results: reg } = await env.DB.prepare(
     `SELECT * FROM orders WHERE store_id = ? AND modo = 'agencia' AND status IN ('por_pagar','validado') ORDER BY id LIMIT 2000`
@@ -373,11 +375,33 @@ export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, co
   if (!target) {
     // Sin documento leído igual se busca por celular, nombre o agencia (segunda vuelta); si nada, se escribe a mano
     if (!d && !isOlva) return { ok: false, nf: true, sinDoc: true, text: `Guía ${code || ord}: no se leyó el DNI ni el carnet.` };
-    const g = d ? await env.DB.prepare(`SELECT number, guia, guia_codigo FROM orders WHERE store_id = ? AND modo = 'agencia' AND dni = ? AND ${OPEN_ANY} AND status NOT IN ('por_pagar','validado')`).bind(store.id, d).first() : null;
+    const g = d ? await env.DB.prepare(`SELECT * FROM orders WHERE store_id = ? AND modo = 'agencia' AND dni = ? AND ${OPEN_ANY} AND status NOT IN ('por_pagar','validado') ORDER BY id DESC`).bind(store.id, d).first() : null;
+    // (14 dic) La guía la creó Control Total pero en el mostrador de Shalom hicieron OTRA (la primera no se usó):
+    // la guía impresa manda → se cambia en el pedido y a la clienta se le manda la correcta.
+    if (g && ord && !isOlva && ord !== g.guia && g.guia_ose && ['enviado', 'en_camino'].includes(g.status) && (!g.guia_estado || /origen|registrad/i.test(g.guia_estado))) {
+      return reemplazarGuia(env, store, g, { ord, code, qr, fecha }, userId);
+    }
     if (g) return { ok: false, text: `El DNI ${d} ya tiene guía ${g.guia_codigo || g.guia} (pedido #${g.number}).` };
     return { ok: false, nf: true, text: isOlva ? `Olva ${ord} (${nombre || '?'} · ${destino || '?'}): no encontré a quién corresponde. Crúzala a mano con el DNI.` : `Guía ${code || ord}${d ? ` · DNI ${d}` : ''}: no hay ningún pedido en Registro con ese DNI.` };
   }
   return linkGuide(env, store, target, { ord, code, qr, fecha, isOlva, nombre, d, via }, userId);
+}
+
+// Shalom hizo otra guía en el mostrador para un pedido cuya guía creó Control Total: se cambia por la impresa
+async function reemplazarGuia(env, store, o, { ord, code, qr, fecha }, userId) {
+  const antes = o.guia_codigo || o.guia;
+  const nota = `🔁 Shalom hizo otra guía en el mostrador: antes ${antes}, ahora ${code || ord}. Revisa qué clave le pusieron.`;
+  const t = Date.parse(fecha || '') || now();
+  await env.DB.prepare(
+    `UPDATE orders SET guia = ?, guia_codigo = ?, guia_qr = ?, guia_ose = NULL, guia_estado = NULL, guia_at = NULL, enviado_at = ?, aviso_espera = NULL,
+       guia_foto = NULL, guia_foto_at = NULL, notas = TRIM(COALESCE(notas,'') || CASE WHEN COALESCE(notas,'') = '' THEN '' ELSE char(10) END || ?), updated_at = ? WHERE id = ?`
+  ).bind(ord, code || null, qr ? clip(String(qr), 200) : null, t, nota, now(), o.id).run();
+  await addEvent(env, o.id, 'edicion', nota, userId);
+  if (ord) await resolverPend(env, { orden: ord, orderId: o.id, orderStoreId: store.id, userId, como: 'cambió la guía (la hicieron en el mostrador)' }).catch(() => {});
+  return {
+    ok: true, id: o.id, track: true, reemplazo: { antes, avisado: !o.aviso_espera },
+    text: `🔁 ${o.nombre || `Pedido #${o.number}`} (#${o.number}): Shalom le hizo otra guía en el mostrador (antes ${antes}, ahora ${code || ord}). Ya la cambié${o.aviso_espera ? '' : ' y le mando la correcta'} · ⚠️ pregunta qué clave le pusieron`,
+  };
 }
 
 const COMO_PEND = { dni1: 'DNI con un número distinto', chat: 'el DNI que ella mandó en su chat', nombre: 'el nombre', celular: 'el celular', mano: 'eligieron a la clienta a mano' };
@@ -422,13 +446,15 @@ export function ventanaGuia(fecha, dias = 2) {
 
 // Olva no sale todos los días (11 dic, Jordan): una guía de Olva puede ser de pedidos agendados en los 8 días anteriores.
 // Se muestran también los de ese lugar que YA tienen guía (marcados, no se pueden elegir) para descartar con la vista.
-export async function candidatosGuia(env, stores, { destino, nombre, fecha, courier, tipo, orden }) {
+export async function candidatosGuia(env, stores, g, ancho = false) {
+  const { destino, nombre, fecha, courier, tipo, orden } = g;
   const olva = courier === 'olva' || tipo === 'olva' || /^\d{8}-\d{2}$/.test(String(orden || '').trim());
   const dz = ` ${nrm(destino)} `;
   const toks = [...new Set(nrm(destino).split(' ').filter((p) => p.length >= 4 && !DEST_STOP.has(p)))];
   if (!toks.length || !stores.length) return [];
   const ids = stores.map((s) => s.id);
-  const v = ventanaGuia(fecha, olva ? 8 : 2) || (olva ? { desde: Date.now() - 8 * 86400e3, hasta: Date.now() } : null);
+  // (14 dic) Si no hay nadie de esos 2 días, se mira 10 días atrás: pedidos que esperaban stock y salieron después
+  const v = ventanaGuia(fecha, olva ? 8 : ancho ? 10 : 2) || (olva ? { desde: Date.now() - 8 * 86400e3, hasta: Date.now() } : null);
   // solo pedidos AGENDADOS (pago validado / ✅ PROVINCIA): una guía no sale de un pedido que no se confirmó.
   // En Olva también los que ya salieron con guía (para verlos y descartarlos), marcados con ya_guia.
   const { results } = await env.DB.prepare(
@@ -452,7 +478,7 @@ export async function candidatosGuia(env, stores, { destino, nombre, fecha, cour
     return [s, x];
   }).filter((a) => a[0] > 0).sort((a, b) => b[0] - a[0] || (a[1].guia ? 1 : 0) - (b[1].guia ? 1 : 0) || b[1].id - a[1].id);
   if (!olva && sc.some((a) => a[0] >= 100)) sc = sc.filter((a) => a[0] >= 100);
-  if (!sc.length) return [];
+  if (!sc.length) return !olva && !ancho && v ? candidatosGuia(env, stores, g, true) : [];
   const top = sc.find((a) => !a[1].guia)?.[0] ?? sc[0][0];
   const name = Object.fromEntries(stores.map((s) => [s.id, s.name]));
   const quedan = olva ? sc.filter((a) => a[0] >= Math.min(2, top)).slice(0, 15) : sc.filter((a) => a[0] >= top - 1).slice(0, 6);

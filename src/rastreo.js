@@ -61,7 +61,9 @@ async function aplicar(env, store, order, t, userId = null) {
   if (label !== order.guia_estado) await addEvent(env, order.id, 'rastreo', `Shalom: ${label}${t.summary.fecha ? ` (${t.summary.fecha})` : ''}`, userId);
   let cur = await getOrder(env, order.id);
   // Guía creada desde Control Total: cuando Shalom ya recibió el paquete, recién sale «Guía enviada» con su guía virtual
-  if (cur.aviso_espera && ['origen', 'transito', 'destino', 'reparto', 'entregado'].includes(t.summary.key)) {
+  // (14 dic) OJO: Shalom marca «En agencia de origen» apenas se CREA la guía (con la hora de creación), no cuando se deja el
+  // paquete → el aviso salía al toque. Ahora espera a «En tránsito» (el paquete ya salió) o a que suban la foto de la guía impresa.
+  if (cur.aviso_espera && ['transito', 'destino', 'reparto', 'entregado'].includes(t.summary.key)) {
     await fotoVirtual(env, store, cur).catch((e) => console.error('guia virtual', e));
     cur = await getOrder(env, order.id);
     if (await soltarAvisoGuia(env, store, cur)) await addEvent(env, cur.id, 'mensaje', 'Shalom recibió el paquete: sale el aviso «Guía enviada» con su guía virtual', userId);

@@ -5,12 +5,13 @@ import { anthropicKeyFor } from './billetera.js';
 import { now, fail, localDay } from './util.js';
 import { storeFor, requireUser, loadAccess } from './auth.js';
 import { getOrder, addEvent, shape } from './orders.js';
-import { setOrderStatus, loadAutos } from './automations.js';
+import { setOrderStatus, loadAutos, soltarAvisoGuia, queueAuto } from './automations.js';
 import { trackOrder } from './rastreo.js';
 import { listaCobranzas } from './cobranza.js';
 import { controlGuias } from './control-guias.js';
 import { misTiendas } from './api-reportes.js';
-import { guardarFotoGuia } from './guias.js';
+import { guardarFotoGuia, mandarFotoGuia } from './guias.js';
+import { windowOpen, titulo } from './util.js';
 import { porCrear, crearGuias, cfgEfectivo, claveDelDia, filaCrear, nombreDeDni, cuantasCoinciden, corregirDatos, pedidoParaGuia, agenciaCorta, buscarAgenciasFlex } from './crearguias.js';
 import { shpInstanceFor, shpKeyFor } from './shalompro.js';
 import { leerBoleta, cruzarOlva } from './olva-boleta.js';
@@ -170,6 +171,7 @@ r.post('/stores/:id/envios/cruzar', async (c) => {
   }
   if (res.ok) {
     const fk = await fotoTmpAlPedido(c.env, b.foto_key, res.id);
+    await trasCruce(c.env, res, u.id).catch((e) => console.error('tras cruce', e));
     if (b.pend_id) await resolverPend(c.env, { id: b.pend_id, orderId: res.id, orderStoreId: res.store.id, userId: u.id, como: 'escribieron el DNI o celular a mano', fotoKey: fk });
     if (res.otra) await bump(c.env, res.store.id);
     return c.json({ ...sinStore(res), tienda: res.store.name, store_id: res.store.id, aviso: !!(await loadAutos(c.env, res.store.id)).find((a) => a.key === 'enviado')?.on });
@@ -180,6 +182,31 @@ r.post('/stores/:id/envios/cruzar', async (c) => {
   }
   return c.json(sinStore(res));
 });
+
+// Después de cruzar una foto de guía impresa (ya guardada en el pedido):
+// · la guía la creó Control Total y esperaba → Shalom ya tiene el paquete: sale «Guía enviada» con esta foto
+// · Shalom hizo otra guía en el mostrador → a la clienta se le manda la correcta (si ya le había llegado la otra)
+async function trasCruce(env, res, userId) {
+  if (!res?.ok || !res.id || !(res.ya || res.reemplazo)) return;
+  const st = res.store;
+  const o = await getOrder(env, res.id);
+  if (!o) return;
+  if (res.ya) {
+    if (await soltarAvisoGuia(env, st, o)) await addEvent(env, o.id, 'mensaje', 'Subieron la foto de la guía impresa: Shalom ya tiene el paquete → sale el aviso «Guía enviada»', userId);
+    return;
+  }
+  if (!res.reemplazo.avisado) return queueAuto(env, st, o, 'enviado');
+  const chat = o.chat_id ? await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(o.chat_id).first() : null;
+  if (!chat) return;
+  if (windowOpen(chat) && o.guia_foto) {
+    const n = titulo(String(o.nombre || chat.name || '').trim().split(/\s+/)[0] || '');
+    const cap = `Hola${n ? ` ${n}` : ''} 😊 Te mando tu guía correcta de Shalom 📦\nLa que te llegó antes no se usó: esta es la que vale para tu pedido #${o.number} 🙌 Apenas llegue a tu agencia te aviso por aquí.`;
+    await mandarFotoGuia(env, st, chat, o, cap, { auto: 'guia_corregida' }).catch((e) => console.error('guia corregida', e));
+  } else {
+    // ventana cerrada: sale otra vez «Guía enviada» (plantilla) y la foto nueva apenas responda
+    await queueAuto(env, st, o, 'enviado');
+  }
+}
 
 // La foto de una guía que no cruzó sola (guardada aparte) pasa al pedido cuando se cruza a mano, para mandársela gratis
 async function fotoTmpAlPedido(env, fotoKey, orderId) {
@@ -583,7 +610,10 @@ r.post('/stores/:id/envios/fotos', async (c) => {
       continue;
     }
     const res = await crossAny(c, st, { codigo: g.codigo, dni: g.dni, orden: g.orden, qr: qrs[i] || null, fecha: g.fecha, courier: g.tipo === 'olva' ? 'olva' : 'shalom', nombre: g.nombre, destino: g.destino, celular: g.celular }, u.id);
-    if (res.ok) await guardarFotoGuia(c.env, res.id, files[i]).catch((e) => console.error('foto guia', e));
+    if (res.ok) {
+      await guardarFotoGuia(c.env, res.id, files[i]).catch((e) => console.error('foto guia', e));
+      await trasCruce(c.env, res, u.id).catch((e) => console.error('tras cruce', e));
+    }
     if (!res.ok && (res.candidatos?.length || res.nf) && /^image\/(jpeg|png)$/.test(files[i].type)) {
       const k = `guias/tmp/${now()}-${i}.${files[i].type === 'image/png' ? 'png' : 'jpg'}`;
       await c.env.MEDIA.put(k, await files[i].arrayBuffer(), { httpMetadata: { contentType: files[i].type } }).catch(() => {});

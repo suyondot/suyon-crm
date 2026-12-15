@@ -61,7 +61,11 @@ function proceso(o, x) {
   const rastreo = RASTREO[o.status] || (o.guia_estado ? `🚚 ${o.guia_estado}` : o.status === 'en_camino' ? '🚚 En camino' : '');
   const av = x.aviso;
   let paso;
-  if (!av && o.aviso_espera) return { txt: `📦 Guía creada · falta que Shalom reciba el paquete: apenas lo reciba le sale su guía virtual${o.guia_estado ? ` · Shalom: ${o.guia_estado}` : ''}`, tono: 'espera' };
+  // Guía creada desde Control Total que Shalom no movió en 30 h: quizá no se dejó el paquete o en el mostrador hicieron otra guía
+  if (o.guia_ose && ['enviado', 'en_camino'].includes(o.status) && (!o.guia_estado || /origen|registrad/i.test(o.guia_estado)) && t - (o.enviado_at || t) > 30 * 3600e3) {
+    return { txt: '⚠️ Shalom no movió esta guía en 30 h: ¿se dejó el paquete? Si en el mostrador le hicieron otra guía, sube la foto de la impresa y se cambia sola', tono: 'mal' };
+  }
+  if (!av && o.aviso_espera) return { txt: `📦 Guía creada · falta que el paquete salga de Shalom (o que subas la foto de la guía impresa): recién ahí le sale su guía${o.guia_estado ? ` · Shalom: ${o.guia_estado}` : ''}`, tono: 'espera' };
   if (!av) {
     if (x.fila) paso = { txt: `🕐 En fila para avisarle · sale ${cuando(x.fila)}`, tono: 'espera' };
     else if (x.fallo) paso = { txt: `❌ No se le pudo avisar: ${x.fallo.replace(/^No se mandó «[^»]*»:\s*/, '')}`, tono: 'mal' };
@@ -98,7 +102,7 @@ export async function controlGuias(env, tiendas, q = {}) {
   const [{ results: ords }, { results: evs }, { results: msgs }, { results: jobs }] = await env.DB.batch([
     env.DB.prepare(
       `SELECT o.id, o.number, o.store_id, o.chat_id, o.nombre, o.dni, o.celular, o.sede, o.ciudad, o.courier, o.items, o.status, o.status_at, o.created_at,
-              o.total, o.adelanto, o.guia, o.guia_codigo, o.guia_estado, o.enviado_at, o.guia_foto, o.guia_foto_at, o.guia_creando, o.clave, o.aviso_espera,
+              o.total, o.adelanto, o.guia, o.guia_codigo, o.guia_estado, o.enviado_at, o.guia_foto, o.guia_foto_at, o.guia_creando, o.clave, o.aviso_espera, o.guia_ose,
               c.last_inbound_at, c.referral_at, c.first_reply_at, c.name AS chat_name
          FROM orders o LEFT JOIN chats c ON c.id = o.chat_id
         WHERE o.store_id IN (${ph}) AND o.modo = 'agencia' AND o.created_at > ?
