@@ -15,7 +15,7 @@ export async function reniec(env, doc) {
   const tipo = d.length === 8 ? 'dni' : d.length >= 9 && d.length <= 12 ? 'cee' : null;
   if (!tipo) return { error: 'El DNI tiene 8 números (el carnet de extranjería 9).' };
   const c = await env.DB.prepare('SELECT * FROM dni_cache WHERE doc = ?').bind(d).first().catch(() => null);
-  if (c && (c.nombre || c.at > Date.now() - 7 * DIA)) return c.nombre ? { nombre: c.nombre, nombres: c.nombres, paterno: c.paterno, materno: c.materno, cache: true } : { error: 'RENIEC no encontró ese documento.', noExiste: true };
+  if (c && (c.nombre || c.at > Date.now() - 7 * DIA)) return c.nombre ? { nombre: c.nombres ? [c.nombres, c.paterno, c.materno].filter(Boolean).join(' ') : c.nombre, nombres: c.nombres, paterno: c.paterno, materno: c.materno, cache: true } : { error: 'RENIEC no encontró ese documento.', noExiste: true };
   let r;
   try {
     r = await fetch(`${base(env)}/${tipo}/info/${d}`, { headers: { Authorization: `Bearer ${env.FACTILIZA_TOKEN}`, Accept: 'application/json' } });
@@ -29,7 +29,8 @@ export async function reniec(env, doc) {
   const nombres = String(x.nombres || '').trim();
   const paterno = String(x.apellido_paterno || '').trim();
   const materno = String(x.apellido_materno || '').trim();
-  const nombre = String(x.nombre_completo || [nombres, paterno, materno].filter(Boolean).join(' ')).replace(/\s+/g, ' ').replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+  // Siempre «nombres + apellido paterno + materno» (Factiliza da nombre_completo con los apellidos primero)
+  const nombre = (nombres ? [nombres, paterno, materno].filter(Boolean).join(' ') : String(x.nombre_completo || '').replace(/,/g, ' ')).replace(/\s+/g, ' ').trim();
   const t = Date.now();
   if (!r.ok || !nombre) {
     if (r.status === 404 || j?.success === false) {

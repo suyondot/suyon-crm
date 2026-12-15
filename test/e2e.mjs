@@ -3198,7 +3198,7 @@ try {
         {
           const n0 = globalThis.__factN || 0;
           const fd2 = await call('POST', '/api/guias-pro/datos', { order_id: eid, store_id: sid, dni: '43330201' });
-          assert.equal(fd2.reniec?.nombre, 'FLORES APAZA CARMEN ROSA', JSON.stringify(fd2));
+          assert.equal(fd2.reniec?.nombre, 'CARMEN ROSA FLORES APAZA', JSON.stringify(fd2));
           await call('POST', '/api/guias-pro/datos', { order_id: eid, store_id: sid, dni: '43330201' });
           assert.equal(globalThis.__factN, n0 + 1, 'el mismo DNI no se consulta dos veces');
           const ce = await call('POST', '/api/guias-pro/datos', { order_id: eid, store_id: sid, dni: '001234567' });
