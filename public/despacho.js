@@ -171,11 +171,7 @@ function draw(content) {
     return;
   }
   box.innerHTML = `
-    <div class="desphead">
-      <div class="seg"><button data-dm="prov" aria-pressed="${!lima}">🚚 Provincia${d.por_imprimir?.prov ? ` <span class="despnb">${d.por_imprimir.prov} por imprimir</span>` : ''}</button><button data-dm="lima" aria-pressed="${lima}">🛵 Lima${d.por_imprimir?.lima ? ` <span class="despnb">${d.por_imprimir.lima} por imprimir</span>` : ''}</button></div>
-      <span class="desphbtns"><button class="iconbtn" data-dfotos>🖼️ Fotos de productos</button><button class="iconbtn btn-solid despscan" data-dscan>📷 Escanear QR</button></span>
-    </div>
-    <div class="despdays">${dias}</div>
+    ${head}
     <div class="despcards">
       <div><b>${lista.length}</b><span>Agendados</span></div>
       <div><b>${imp}</b><span>🏷️ Etiqueta impresa</span></div>
