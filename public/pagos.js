@@ -1,3 +1,4 @@
+import { completarProvincia } from './completar.js';
 // Validación de pagos: capturas que mandaron las clientas → ✅ Confirmar pago / ❌ No llegó.
 // Opcional: «Conectar app de pagos» (el celular reenvía las notificaciones de Yape/Plin/banco) para cruzar montos solo.
 let H;
@@ -172,7 +173,17 @@ async function onClick(ev) {
     P.busy = true;
     cardEl.querySelectorAll('button').forEach((b) => (b.disabled = true));
     try {
-      const res = await H.api('POST', `/chats/${cardEl.dataset.chat}/pago`, { accion: ok ? 'ok' : 'no_llego', msg_id: Number(cardEl.dataset.msg) || 0, monto, pago_id: Number(cardEl.dataset.pago) || null });
+      const cuerpo = { accion: ok ? 'ok' : 'no_llego', msg_id: Number(cardEl.dataset.msg) || 0, monto, pago_id: Number(cardEl.dataset.pago) || null };
+      let res;
+      try {
+        res = await H.api('POST', `/chats/${cardEl.dataset.chat}/pago`, cuerpo);
+      } catch (er) {
+        // Provincia sin DNI, apellidos o agencia real: se completa en la ventanita y se vuelve a confirmar
+        if (er.status !== 409 || !er.data?.revisar) throw er;
+        const r = await completarProvincia(H, cardEl.dataset.chat, er.data.revisar);
+        if (!r) throw new Error('Completa los datos de la clienta para agendar.');
+        res = await H.api('POST', `/chats/${cardEl.dataset.chat}/pago`, { ...cuerpo, pedir: r === 'pedir' });
+      }
       const p = res.pedido;
       H.toast(ok ? `✅ Pago confirmado${p ? ` · pedido #${p.num} ${p.creado ? 'creado' : 'agendado'}` : ''}` : 'Marcado como «no llegó». Escríbele a la clienta desde el chat.');
       cardEl.classList.add('pggone');

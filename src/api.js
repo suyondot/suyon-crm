@@ -11,6 +11,7 @@ import { preview, mediaKey, fetchMediaToR2 } from './webhook.js';
 import botApi, { pauseForHuman, pendingCounts } from './api-bot.js';
 import { quitarPendientes, removeLabel } from './bot.js';
 import { pedidoAlAgendar, mensajeAlAgendar, pedidoDesdeFormulario } from './agendar.js';
+import { revisarProvincia, guardarDatosProv, buscarOlva } from './revisar-prov.js';
 import { pedirSedeSiFalta } from './provincia.js';
 import { retryAutoTemplate } from './automations.js';
 import pagosApi from './api-pagos.js';
@@ -1147,6 +1148,16 @@ api.put('/chats/:id/labels/:labelId', async (c) => {
   const u = await requireUser(c);
   const l = await c.env.DB.prepare('SELECT id, name FROM labels WHERE id = ? AND store_id = ?').bind(Number(c.req.param('labelId')), store.id).first();
   if (!l) fail(404, 'Esa etiqueta no es de esta tienda.');
+  // ✅ PROVINCIA solo con los datos completos para la guía (agencia real, DNI, celular, nombre con 2 apellidos)
+  if (/✅\s*PROVINCIA/i.test(l.name) && !chat.sim && c.req.query('pedir') !== '1') {
+    const ya = await c.env.DB.prepare('SELECT 1 FROM chat_labels WHERE chat_id = ? AND label_id = ?').bind(chat.id, l.id).first();
+    if (!ya) {
+      const rv = await revisarProvincia(c.env, store, chat);
+      if (!rv.ok) fail(409, 'Faltan datos para agendar en provincia.', { revisar: rv });
+    }
+  }
+  // Tienda Shopify: puede agendar sin agencia/DNI y que el sistema se los pida a la clienta (solo eso)
+  if (c.req.query('pedir') === '1' && store.canal !== 'shopify') fail(400, 'Completa los datos antes de agendar.');
   const [ins] = await c.env.DB.batch([
     c.env.DB.prepare('INSERT OR IGNORE INTO chat_labels (chat_id, label_id, user_id, created_at) VALUES (?, ?, ?, ?)').bind(chat.id, l.id, u.id, now()),
     c.env.DB.prepare('UPDATE chats SET updated_at = ? WHERE id = ?').bind(now(), chat.id),
@@ -1170,6 +1181,35 @@ api.put('/chats/:id/labels/:labelId', async (c) => {
   return c.json({ ok: true, pedido });
 });
 
+
+// Ventanita de ✅ PROVINCIA: qué falta y guardar lo que completó la asesora
+api.get('/chats/:id/revisar-provincia', async (c) => {
+  const { chat, store } = await chatFor(c, c.req.param('id'));
+  return c.json(await revisarProvincia(c.env, store, chat));
+});
+api.post('/chats/:id/datos-provincia', async (c) => {
+  const { chat, store } = await chatFor(c, c.req.param('id'));
+  const u = await requireUser(c);
+  const r = await guardarDatosProv(c.env, store, chat, await body(c), u.id);
+  await bump(c.env, store.id);
+  return c.json(r);
+});
+api.get('/chats/:id/dni/:dni', async (c) => {
+  const { store } = await chatFor(c, c.req.param('id'));
+  const d = String(c.req.param('dni') || '').replace(/\D/g, '');
+  if (d.length !== 8) fail(400, 'Solo se puede revisar un DNI de 8 números.');
+  const { nombreDeDni } = await import('./crearguias.js');
+  const r = await nombreDeDni(c.env, store.company_id, d);
+  if (r.error) fail(400, r.error);
+  return c.json(r);
+});
+api.get('/agencias-buscar', async (c) => {
+  await requireUser(c);
+  const q = String(c.req.query('q') || '').slice(0, 80);
+  if (c.req.query('courier') === 'olva') return c.json({ agencias: await buscarOlva(c.env, q) });
+  const { buscarAgenciasFlex, agenciaCorta } = await import('./crearguias.js');
+  return c.json({ agencias: (await buscarAgenciasFlex(c.env, q, '', 30)).map(agenciaCorta) });
+});
 
 api.delete('/chats/:id/labels/:labelId', async (c) => {
   const { chat, store } = await chatFor(c, c.req.param('id'));

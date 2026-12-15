@@ -1,0 +1,157 @@
+// ✅ PROVINCIA solo con datos completos (14 dic 2026, pedido de Jordan): si al poner la etiqueta falta la agencia real,
+// el DNI, el celular o los dos apellidos, sale esta ventanita en el medio del chat. Se completa (o se le pide a la clienta
+// por el chat) y recién ahí se agenda. Devuelve 'ok' (ya está completo: volver a agendar), 'pedir' (Shopify: que el bot
+// se lo pida) o null (cerró sin terminar).
+export function completarProvincia(H, chatId, rv, opts = {}) {
+  const e = (s) => H.esc(s ?? '');
+  return new Promise((resolve) => {
+    let r = rv;
+    let elegida = null; // { id, sede, courier }
+    let courier = r.datos?.courier === 'olva' ? 'olva' : 'shalom';
+    let agencias = r.ag_sug || [];
+    const ov = document.createElement('div');
+    ov.className = 'cpov';
+    document.body.appendChild(ov);
+    const cerrar = (v) => {
+      ov.remove();
+      resolve(v);
+    };
+    const NOM = { dni: 'DNI', celular: 'celular', nombre: 'nombre y apellido', apellidos: 'los dos apellidos', agencia: 'la agencia' };
+    const falta = () => r.falta || [];
+    const pedirTexto = () => {
+      const f = falta();
+      const lineas = [];
+      if (f.includes('nombre') || f.includes('apellidos')) lineas.push('👤 Nombre completo (con tus dos apellidos)');
+      if (f.includes('dni')) lineas.push('🪪 DNI');
+      if (f.includes('celular')) lineas.push('📱 Celular');
+      if (f.includes('agencia')) lineas.push(`📍 La agencia ${courier === 'olva' ? 'Olva' : 'Shalom'} donde lo recoges (ciudad y dirección)`);
+      return `Para registrar tu envío me faltan estos datos 😊\n${lineas.join('\n')}`;
+    };
+    const pintar = (msg = '') => {
+      const f = falta();
+      const d = r.datos || {};
+      const sug = r.sugerencias || {};
+      const chips = (arr, campo) => (arr?.length ? `<div class="cpchips">${arr.map((x) => `<button class="chip" data-put="${campo}" data-v="${e(x)}">${e(x)}</button>`).join('')}<small class="muted">← lo escribió en el chat</small></div>` : '');
+      const mal = (k) => (f.includes(k) ? ' cpmal' : '');
+      ov.innerHTML = `<div class="cpbox">
+        <div class="cphead"><b>📦 Faltan datos para agendar en provincia</b><button class="iconbtn sm" data-cx>Cerrar</button></div>
+        <p class="cpnote">Sin esto no se puede crear la guía. Falta: <b>${f.map((k) => NOM[k]).join(', ')}</b>. Pídeselo a la clienta por el chat y complétalo aquí.</p>
+        ${msg ? `<div class="cperr">${e(msg)}</div>` : ''}
+        <label class="cpf${mal('nombre')}${mal('apellidos')}"><span>Nombre y apellidos <small>(los dos apellidos)</small></span>
+          <input data-f="nombre" value="${e(d.nombre)}" placeholder="Ej. María Luz Monroy Fernández"></label>
+        <label class="cpun"><input type="checkbox" data-f="un" ${d.un ? 'checked' : ''}> Tiene un solo apellido (extranjera, por ejemplo)</label>
+        <label class="cpf${mal('dni')}"><span>DNI <small>(8 números; carnet 9 a 12)</small></span>
+          <span class="cprow"><input data-f="dni" inputmode="numeric" value="${e(d.dni)}"><button class="iconbtn sm" data-dni>🔎 ¿De quién es?</button></span></label>
+        ${chips(sug.dni, 'dni')}
+        <div class="cpdni"></div>
+        <label class="cpf${mal('celular')}"><span>Celular <small>(9 números, empieza con 9)</small></span>
+          <input data-f="celular" inputmode="numeric" value="${e(d.celular)}"></label>
+        ${chips(sug.celular, 'celular')}
+        <div class="cpf${mal('agencia')}"><span>Agencia</span>
+          <div class="seg cpseg"><button data-cour="shalom" aria-pressed="${courier === 'shalom'}">Shalom</button><button data-cour="olva" aria-pressed="${courier === 'olva'}">Olva</button></div>
+          ${d.sede || d.ciudad ? `<small class="muted">Escribió: ${e([d.sede, d.ciudad].filter(Boolean).join(' · '))}</small>` : ''}
+          ${elegida ? `<div class="cpok">📍 ${e(elegida.sede)}</div>` : f.includes('agencia') ? '' : `<div class="cpok">✅ ${e(d.sede)}</div>`}
+          <span class="cprow"><input data-q placeholder="Busca por ciudad, distrito o dirección" value="${e(d.ciudad || '')}"><button class="iconbtn sm" data-buscar>🔎 Buscar</button></span>
+          <div class="cpags">${agencias.map((a) => `<button class="cpag ${elegida?.id === a.id ? 'on' : ''}" data-ag="${a.id}"><b>${e(a.sede)}</b><small>${e([a.address, a.lugar].filter(Boolean).join(' · '))}</small></button>`).join('')}</div>
+        </div>
+        <div class="cpbtns">
+          <button class="iconbtn btn-solid" data-guardar>✅ Guardar y agendar</button>
+          ${opts.ponerTexto ? '<button class="iconbtn" data-pedir>✉️ Pedírselo por el chat</button>' : ''}
+          ${r.shopify ? '<button class="linkbtn" data-bot>Que el sistema se lo pida (Shopify)</button>' : ''}
+        </div>
+      </div>`;
+    };
+    const val = (k) => ov.querySelector(`[data-f="${k}"]`)?.value?.trim() || '';
+    const buscar = async () => {
+      const q = ov.querySelector('[data-q]')?.value.trim();
+      if (!q) return;
+      const box = ov.querySelector('.cpags');
+      box.innerHTML = '<span class="spin"></span>';
+      try {
+        agencias = (await H.api('GET', `/agencias-buscar?courier=${courier}&q=${encodeURIComponent(q)}`)).agencias;
+        if (!agencias.length) box.innerHTML = '<small class="muted">No encontré agencias con eso. Prueba solo con la ciudad o el distrito.</small>';
+        else {
+          const keep = { nombre: val('nombre'), dni: val('dni'), celular: val('celular') };
+          r.datos = { ...r.datos, ...keep };
+          pintar();
+          ov.querySelector('[data-q]').value = q;
+        }
+      } catch (er) {
+        box.innerHTML = `<small class="muted">${e(er.message)}</small>`;
+      }
+    };
+    ov.onclick = async (ev) => {
+      const t = ev.target.closest('button');
+      if (!t) return;
+      ev.preventDefault();
+      if (t.hasAttribute('data-cx')) return cerrar(null);
+      if (t.dataset.put) {
+        ov.querySelector(`[data-f="${t.dataset.put}"]`).value = t.dataset.v;
+        return;
+      }
+      if (t.dataset.cour) {
+        courier = t.dataset.cour;
+        agencias = [];
+        elegida = null;
+        r.datos = { ...r.datos, nombre: val('nombre'), dni: val('dni'), celular: val('celular') };
+        return pintar();
+      }
+      if (t.hasAttribute('data-buscar')) return buscar();
+      if (t.dataset.ag) {
+        const a = agencias.find((x) => String(x.id) === t.dataset.ag);
+        elegida = a ? { id: a.id, sede: a.sede, courier } : null;
+        const q = ov.querySelector('[data-q]')?.value || '';
+        r.datos = { ...r.datos, nombre: val('nombre'), dni: val('dni'), celular: val('celular') };
+        pintar();
+        ov.querySelector('[data-q]').value = q;
+        return;
+      }
+      if (t.hasAttribute('data-dni')) {
+        const box = ov.querySelector('.cpdni');
+        box.innerHTML = '<span class="spin"></span>';
+        try {
+          const { nombre } = await H.api('GET', `/chats/${chatId}/dni/${encodeURIComponent(val('dni'))}`);
+          box.innerHTML = `🪪 Ese DNI es de <b>${e(nombre)}</b> <button class="linkbtn" data-usar="${e(nombre)}">Usar este nombre</button>`;
+        } catch (er) {
+          box.innerHTML = `<small class="muted">${e(er.message)}</small>`;
+        }
+        return;
+      }
+      if (t.dataset.usar) {
+        ov.querySelector('[data-f="nombre"]').value = t.dataset.usar;
+        return;
+      }
+      if (t.hasAttribute('data-pedir')) {
+        opts.ponerTexto(pedirTexto());
+        return cerrar(null);
+      }
+      if (t.hasAttribute('data-bot')) return cerrar('pedir');
+      if (t.hasAttribute('data-guardar')) {
+        const b = { nombre: val('nombre'), dni: val('dni'), celular: val('celular'), un_apellido: ov.querySelector('[data-f="un"]')?.checked || false };
+        if (elegida) b[elegida.courier === 'olva' ? 'olva' : 'agencia'] = elegida.id;
+        t.disabled = true;
+        t.textContent = '⏳ Guardando…';
+        try {
+          r = await H.api('POST', `/chats/${chatId}/datos-provincia`, b);
+          if (r.ok) return cerrar('ok');
+          elegida = null;
+          agencias = r.ag_sug || agencias;
+          pintar(`Todavía falta: ${(r.falta || []).map((k) => NOM[k]).join(', ')}.`);
+        } catch (er) {
+          r.datos = { ...r.datos, nombre: b.nombre, dni: b.dni, celular: b.celular };
+          pintar(er.message);
+        }
+      }
+    };
+    ov.onchange = (ev) => {
+      if (ev.target.matches('[data-f="un"]')) r.datos = { ...r.datos, un: ev.target.checked };
+    };
+    ov.onkeydown = (ev) => {
+      if (ev.key === 'Enter' && ev.target.matches('[data-q]')) {
+        ev.preventDefault();
+        buscar();
+      }
+    };
+    pintar();
+  });
+}

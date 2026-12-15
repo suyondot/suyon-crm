@@ -6,6 +6,14 @@ import { entregaDia, loadSettings, sedeValida } from './bot.js';
 import { onOrderCreated, setOrderStatus, aLaHora } from './automations.js';
 import { diaTexto } from './fecha.js';
 
+// Lo que completó la asesora en la ventanita de ✅ PROVINCIA (DNI, nombre, agencia…) manda sobre el formulario
+export function aplicarFix(v) {
+  const x = v.__fix;
+  if (!x || typeof x !== 'object') return v;
+  for (const k of ['nombre', 'dni', 'celular', 'sede_shalom', 'courier']) if (x[k]) v[k] = x[k];
+  return v;
+}
+
 export async function pedidoAlAgendar(env, store, chatId, zona, userId) {
   const open = await env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND status NOT IN ('cancelado') AND created_at > ? ORDER BY id DESC LIMIT 1").bind(chatId, now() - 7 * 864e5).first();
   if (open) {
@@ -29,6 +37,7 @@ export async function pedidoAlAgendar(env, store, chatId, zona, userId) {
   // El último formulario que se le mandó (de la IA o de la asesora) es lo que se acordó: manda sobre lo guardado
   const f = await env.DB.prepare("SELECT body FROM messages WHERE chat_id = ? AND direction = 'out' AND body LIKE '%Pedido:%' AND (body LIKE '%Cantidad%' OR body LIKE '%Monto total%') ORDER BY id DESC LIMIT 1").bind(chatId).first();
   if (f?.body) Object.assign(vars, varsFromForm(f.body));
+  aplicarFix(vars);
   const draft = draftFromChat({ ...chat, bot_vars: JSON.stringify(vars) }, store);
   if (zona === 'lima') draft.modo = 'lima';
   else if (draft.modo === 'lima') draft.modo = 'agencia';

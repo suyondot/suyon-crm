@@ -2079,7 +2079,16 @@ try {
     const ch = await until(async () => chatOf('51916666666'));
     const labs = (await call('GET', `/api/stores/${store.id}/labels`)).labels;
     const prov = labs.find((l) => l.name === '✅ PROVINCIA');
-    const r = await call('PUT', `/api/chats/${ch.id}/labels/${prov.id}`);
+    // Sin agencia ni segundo apellido no se agenda: sale la ventanita (409) con lo que falta
+    const r0 = await call('PUT', `/api/chats/${ch.id}/labels/${prov.id}`);
+    assert.equal(r0.status, 409, JSON.stringify(r0));
+    assert.deepEqual(r0.revisar.falta, ['apellidos', 'agencia']);
+    assert.ok(r0.revisar.shopify);
+    // Completa el segundo apellido en la ventanita; la agencia se la pide el sistema (Shopify)
+    const g = await call('POST', `/api/chats/${ch.id}/datos-provincia`, { nombre: 'Lucia Mamani Quispe' });
+    assert.deepEqual(g.falta, ['agencia'], JSON.stringify(g));
+    assert.equal((await call('GET', `/api/pedidos/${o.id}`)).pedido.nombre, 'Lucia Mamani Quispe');
+    const r = await call('PUT', `/api/chats/${ch.id}/labels/${prov.id}?pedir=1`);
     assert.equal(r.pedido?.sede, 'pedida', JSON.stringify(r));
     const toLu = () => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body?.to === '51916666666');
     const pide = () => toLu().filter((x) => x.body?.type === 'interactive' || /agencia Shalom/i.test(x.body?.text?.body || ''));
@@ -3288,9 +3297,14 @@ try {
     await call('POST', `/api/chats/${ch.id}/messages`, { text: form });
     const labels = (await call('GET', `/api/stores/${st.id}/labels`)).labels;
     const prov = labels.find((l) => /✅\s*PROVINCIA/i.test(l.name));
+    // Falta el segundo apellido: se completa en la ventanita y recién ahí se agenda (manda sobre el formulario)
+    const r0 = await call('PUT', `/api/chats/${ch.id}/labels/${prov.id}`);
+    assert.deepEqual(r0.revisar?.falta, ['apellidos'], JSON.stringify(r0));
+    assert.equal((await call('POST', `/api/chats/${ch.id}/datos-provincia`, { nombre: 'Adelmith García Ríos' })).ok, true);
     const r = await call('PUT', `/api/chats/${ch.id}/labels/${prov.id}`);
     assert.ok(r.pedido?.id, JSON.stringify(r));
     const o = (await call('GET', `/api/pedidos/${r.pedido.id}`)).pedido;
+    assert.equal(o.nombre, 'Adelmith García Ríos');
     assert.equal(o.modo, 'agencia');
     assert.equal(o.status, 'validado');
     assert.equal(o.adelanto, 100);
@@ -3312,6 +3326,14 @@ try {
     const np = await call('POST', `/api/stores/${st.id}/pedidos`, { chat_id: ch2.id, modo: 'agencia', nombre: 'Rosa Q', dni: '41085894', celular: '949617857', ciudad: 'Piura', sede: 'Piura Centro', items: [{ talla: 'M', color: 'Negro', cantidad: 1 }] });
     assert.equal(np.pedido.status, 'por_pagar');
     assert.equal((await call('GET', `/api/stores/${st.id}/chats?q=911111131`)).chats[0].por_confirmar, 1);
+    // La agencia «Piura Centro» no existe y falta el apellido: se elige una agencia real en la ventanita
+    const r30 = await call('PUT', `/api/chats/${ch2.id}/labels/${prov.id}`);
+    assert.deepEqual(r30.revisar?.falta, ['apellidos', 'agencia'], JSON.stringify(r30));
+    const ags = (await call('GET', '/api/agencias-buscar?q=puno')).agencias;
+    assert.ok(ags.length, 'busca agencias');
+    const fx = await call('POST', `/api/chats/${ch2.id}/datos-provincia`, { nombre: 'Rosa Quispe Mamani', agencia: ags[0].id });
+    assert.equal(fx.ok, true, JSON.stringify(fx));
+    assert.equal((await call('GET', `/api/pedidos/${np.pedido.id}`)).pedido.sede, ags[0].sede);
     const r3 = await call('PUT', `/api/chats/${ch2.id}/labels/${prov.id}`);
     assert.equal(r3.pedido?.estado, 'validado', JSON.stringify(r3));
     assert.equal((await call('GET', `/api/pedidos/${np.pedido.id}`)).pedido.status, 'validado');
@@ -3322,7 +3344,7 @@ try {
     const st = me.stores[0];
     await inbound('51911111132', 'wamid.PG1', 'Soy de Piura');
     const ch = await until(async () => (await call('GET', `/api/stores/${st.id}/chats?q=911111132`)).chats?.[0]);
-    const form = 'Shalom: 🚚📦\n\n➡️ Nombre: Ana Ruiz\n➡️ DNI: 41085895\n➡️ CEL: 949617858\n➡️ Sede: Piura Centro\n\nPedido: Leggins Cargo ✨\n\n✅ Cantidad: 3\n✅ Talla: M\n✅ Color: Negro, Beige, Azul noche\n\nMonto total: S/209\nAdelanto: S/30\nMonto restante: S/179';
+    const form = 'Shalom: 🚚📦\n\n➡️ Nombre: Ana Ruiz Soto\n➡️ DNI: 41085895\n➡️ CEL: 949617858\n➡️ Sede: Puno Centro\n\nPedido: Leggins Cargo ✨\n\n✅ Cantidad: 3\n✅ Talla: M\n✅ Color: Negro, Beige, Azul noche\n\nMonto total: S/209\nAdelanto: S/30\nMonto restante: S/179';
     await call('POST', `/api/chats/${ch.id}/messages`, { text: form });
     let r = await call('GET', `/api/stores/${st.id}/pagos`);
     assert.ok(!r.pendientes.some((p) => p.chat_id === ch.id), 'sin captura no hay nada que validar');

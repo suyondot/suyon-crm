@@ -8,6 +8,7 @@ import { addEvent, getOrder } from './orders.js';
 import { setOrderStatus } from './automations.js';
 import { addLabel } from './bot.js';
 import { mensajeAlAgendar, pedidoAlAgendar } from './agendar.js';
+import { revisarProvincia } from './revisar-prov.js';
 import { pedirSedeSiFalta } from './provincia.js';
 
 const r = new Hono();
@@ -221,6 +222,13 @@ r.post('/chats/:id/pago', async (c) => {
   const nota = clip(String(b.nota || '').trim(), 200) || null;
   let pedido = null;
   if (accion === 'ok') {
+    // Provincia: sin agencia real, DNI, celular y nombre con apellidos no se agenda (sale la ventanita para completarlo)
+    const fz = order ? null : await c.env.DB.prepare("SELECT body FROM messages WHERE chat_id = ? AND direction = 'out' AND body LIKE '%Pedido:%' AND (body LIKE '%Cantidad%' OR body LIKE '%Monto total%') ORDER BY id DESC LIMIT 1").bind(chat.id).first();
+    const prov = order ? order.modo === 'agencia' : zonaDeForm(fz?.body) !== 'lima';
+    if (prov && !chat.sim && !(order && store.canal === 'shopify' && b.pedir)) {
+      const rv = await revisarProvincia(c.env, store, chat);
+      if (!rv.ok) fail(409, 'Faltan datos para agendar en provincia.', { revisar: rv });
+    }
     if (!order) {
       // Sin pedido todavía: se agenda con su último formulario (provincia → Validado, Lima → Confirmado)
       const f = await c.env.DB.prepare("SELECT body FROM messages WHERE chat_id = ? AND direction = 'out' AND body LIKE '%Pedido:%' AND (body LIKE '%Cantidad%' OR body LIKE '%Monto total%') ORDER BY id DESC LIMIT 1").bind(chat.id).first();

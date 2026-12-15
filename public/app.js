@@ -10,6 +10,7 @@ import { kpiBar } from './kpi.js';
 import { initPedidos, renderPedidos, resetPedidos, fichaPedidos, renderPedidosConfig } from './pedidos.js';
 import { initEnvios, renderEnvios, resetEnvios } from './envios.js';
 import { initCobranzas, renderCobranzas, cobranzasCount, cobranzasLista } from './cobranzas.js';
+import { completarProvincia } from './completar.js';
 import { initDespacho, renderDespacho, cerrarScanner } from './despacho.js';
 import { initAsistente, renderAsistente, resetAsistente, rubroPicker } from './asistente.js';
 import { initCarritos, renderCarritos, resetCarritos } from './carritos.js';
@@ -1748,7 +1749,7 @@ function renderFicha({ ifChanged = false } = {}) {
   }
 }
 
-async function toggleTag(labelId) {
+async function toggleTag(labelId, extra = '') {
   const c = S.chats.get(S.openId);
   if (!c) return;
   const on = c.labels.includes(labelId);
@@ -1757,7 +1758,7 @@ async function toggleTag(labelId) {
   renderTagbar();
   renderItems();
   try {
-    const r = await api(on ? 'DELETE' : 'PUT', `/chats/${c.id}/labels/${labelId}`);
+    const r = await api(on ? 'DELETE' : 'PUT', `/chats/${c.id}/labels/${labelId}${extra}`);
     // ✅ LIMA / ✅ PROVINCIA: el sistema crea el pedido con su formulario y avisa la compra a Meta
     const p = r?.pedido;
     if (p?.error) toast('Agendado, pero no pude crear el pedido: ' + p.error + '. Créalo con «+ Crear pedido» en la ficha.');
@@ -1771,6 +1772,22 @@ async function toggleTag(labelId) {
     renderFicha();
     renderTagbar();
     renderItems();
+    // ✅ PROVINCIA sin datos completos: ventanita para completar DNI, apellidos, celular y agencia
+    if (e.status === 409 && e.data?.revisar) {
+      const res = await completarProvincia({ api, esc }, c.id, e.data.revisar, {
+        ponerTexto: (t) => {
+          const ta = $('#draft');
+          if (!ta) return;
+          ta.value = t;
+          S.drafts.set(c.id, t);
+          autosize(ta);
+          ta.focus();
+        },
+      });
+      if (res === 'ok') return toggleTag(labelId);
+      if (res === 'pedir') return toggleTag(labelId, '?pedir=1');
+      return;
+    }
     toast(e.message);
   }
 }

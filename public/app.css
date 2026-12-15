@@ -1867,3 +1867,24 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .despfc img{width:40px;height:40px;object-fit:cover;border-radius:8px}
 .despfc span:not(.despsw){flex:1}
 .despup{cursor:pointer;margin-top:4px}
+/* ✅ PROVINCIA: ventanita para completar DNI, apellidos, celular y agencia */
+.cpov{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:310;display:flex;align-items:center;justify-content:center;padding:10px}
+.cpbox{background:var(--bg);border-radius:16px;padding:14px;width:min(560px,100%);max-height:94vh;overflow:auto;display:flex;flex-direction:column;gap:9px}
+.cphead{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.cpnote{margin:0;font-size:13.5px;color:var(--muted)}
+.cperr{background:#fdecea;color:#a12b1f;border-radius:10px;padding:8px 10px;font-size:13.5px}
+.cpf{display:flex;flex-direction:column;gap:4px;font-size:13.5px;border-left:3px solid transparent;padding-left:8px}
+.cpf.cpmal{border-left-color:#c0392b}
+.cpf.cpmal>span:first-child{color:#c0392b;font-weight:600}
+.cpf input{border:1px solid var(--line);border-radius:9px;padding:8px 10px;font-size:15px;background:var(--surface);color:var(--fg);min-width:0;flex:1}
+.cprow{display:flex;gap:6px;align-items:center}
+.cpun{display:flex;gap:6px;align-items:center;font-size:12.5px;color:var(--muted);padding-left:11px}
+.cpchips{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding-left:11px}
+.cpdni{font-size:13.5px;padding-left:11px}
+.cpseg{align-self:flex-start}
+.cpok{font-weight:600;color:#2E9E5E}
+.cpags{display:flex;flex-direction:column;gap:6px;max-height:34vh;overflow:auto}
+.cpag{text-align:left;border:1px solid var(--line);border-radius:10px;padding:7px 10px;background:var(--surface);display:flex;flex-direction:column;gap:2px;cursor:pointer;color:var(--fg)}
+.cpag small{color:var(--muted);font-size:12px}
+.cpag.on{border-color:#2E9E5E;box-shadow:0 0 0 2px rgba(46,158,94,.25)}
+.cpbtns{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px}

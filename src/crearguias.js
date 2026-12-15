@@ -126,7 +126,7 @@ export function partirNombre(n) {
 let CAT = null;
 async function catalogo(env) {
   // Antes contaba la tabla en CADA pedido de la lista (cientos de lecturas): ahora se revisa cada 5 minutos
-  if (CAT && Date.now() - CAT.visto < 5 * 60e3) return CAT.rows;
+  if (CAT && CAT.rows.length && !env.TEST_MODE && Date.now() - CAT.visto < 5 * 60e3) return CAT.rows;
   const st = await env.DB.prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS at FROM shalom_agencies').first();
   if (CAT && CAT.n === st?.n && CAT.at === st?.at) {
     CAT.visto = Date.now();
