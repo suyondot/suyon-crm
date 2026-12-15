@@ -36,11 +36,21 @@ export async function renderDespacho(content) {
 }
 
 const sinEtiqueta = (x) => !x.etiqueta_at && !x.desp;
+// Más reciente arriba (como Crear guías): «⬆️ Desde aquí» marca ese y los de arriba
+function ordenar(d) {
+  if (!d || d.error) return d;
+  const desc = (a, b) => b.agendado_at - a.agendado_at;
+  (d.lista || []).sort(desc);
+  (d.atras || []).sort(desc);
+  return d;
+}
+// Por defecto solo las del día elegido: las de días anteriores no se marcan solas
+const delDia = () => (D.data?.lista || []).filter(sinEtiqueta).map((x) => x.order_id);
 async function cargar(content) {
   try {
-    D.data = await H.api('GET', `/despacho?modo=${D.modo}&desde=${D.desde}&hasta=${D.hasta}`);
-    // Por defecto quedan marcadas las que aún no tienen etiqueta impresa
-    D.sel = new Set(todos().filter(sinEtiqueta).map((x) => x.order_id));
+    D.data = ordenar(await H.api('GET', `/despacho?modo=${D.modo}&desde=${D.desde}&hasta=${D.hasta}`));
+    // Por defecto quedan marcadas las del día que aún no tienen etiqueta impresa
+    D.sel = new Set(delDia());
     D.nuevos = new Set();
   } catch (er) {
     D.data = { error: er.message };
@@ -58,8 +68,8 @@ async function refrescar(content) {
     return;
   }
   const antes = new Set(todos().map((x) => x.order_id));
-  D.data = d;
-  const llegaron = todos().filter((x) => !antes.has(x.order_id) && sinEtiqueta(x));
+  D.data = ordenar(d);
+  const llegaron = (d.lista || []).filter((x) => !antes.has(x.order_id) && sinEtiqueta(x));
   for (const x of llegaron) {
     D.sel.add(x.order_id);
     D.nuevos.add(x.order_id);
@@ -75,9 +85,13 @@ async function refrescar(content) {
   if (llegaron.length) H.toast(`🆕 ${llegaron.length === 1 ? `Llegó 1 pedido nuevo: ${llegaron[0].nombre || `#${llegaron[0].number}`}` : `Llegaron ${llegaron.length} pedidos nuevos`} · ya está marcado para imprimir`);
 }
 
-// Marca las que no tienen etiqueta hasta una hora (las de días anteriores también) y desmarca las de después
+// Marca las del día sin etiqueta agendadas hasta una hora y desmarca las demás (días anteriores no)
 function marcarHasta(t) {
-  D.sel = new Set(todos().filter((x) => sinEtiqueta(x) && x.agendado_at <= t).map((x) => x.order_id));
+  D.sel = new Set((D.data?.lista || []).filter((x) => sinEtiqueta(x) && x.agendado_at <= t).map((x) => x.order_id));
+}
+// «⬆️ Desde aquí»: ese pedido y todos los de arriba (agendados después, hasta ahora) sin etiqueta; desmarca los de abajo
+function marcarDesde(t) {
+  D.sel = new Set(todos().filter((x) => sinEtiqueta(x) && x.agendado_at >= t).map((x) => x.order_id));
 }
 
 const todos = () => [...(D.data?.lista || []), ...(D.atras ? D.data?.atras || [] : [])];
@@ -155,10 +169,10 @@ function draw(content) {
     <div class="despprint">
       <button class="iconbtn btn-solid" data-dprint ${nsel ? '' : 'disabled'}>🖨️ Imprimir ${nsel} etiqueta${nsel === 1 ? '' : 's'}</button>
       <button class="iconbtn sm" data-dselall>${nsel ? 'Quitar todas' : 'Marcar todas'}</button>
-      <button class="iconbtn sm" data-dselnew>Solo las sin etiqueta</button>
+      <button class="iconbtn sm" data-dselnew>Las de este día sin etiqueta</button>
       ${esHoy ? `<label class="despchk">Marcar las sin etiqueta hasta las <select data-dhasta><option value="">—</option>${horas.map((h) => `<option value="${h}">${h % 12 || 12}:00 ${h < 12 ? 'a. m.' : 'p. m.'}</option>`).join('')}</select></label>` : ''}
       <label class="despchk"><input type="checkbox" data-datras ${D.atras ? 'checked' : ''}> Incluir los de días anteriores que no salieron (${d.atras.length})</label>
-      <small>Sale un PDF de 76 × 100 mm. Ábrelo y mándalo a la etiquetera (4BARCODE) con «Tamaño real»: salen todas seguidas, en este orden. Esta pantalla se actualiza sola: los pedidos que se van agendando aparecen 🆕 y ya marcados.</small>
+      <small>Sale un PDF de 76 × 100 mm. Ábrelo y mándalo a la etiquetera (4BARCODE) con «Tamaño real»: salen todas seguidas, en este orden. Lo más reciente va arriba. Esta pantalla se actualiza sola: los pedidos que se van agendando aparecen 🆕 arriba y ya marcados. «⬆️ Desde aquí» marca ese pedido y todos los de arriba (hasta ahora).</small>
     </div>
     <div class="chips">${chips}</div>
     <div class="desplist">${rows(vis, '') || (visA.length ? '' : '<p class="muted">No hay pedidos en este día con este filtro.</p>')}${rows(visA, `⏰ De días anteriores sin salir (${visA.length})`)}</div>`;
@@ -178,7 +192,7 @@ function fila(x, entregas) {
       <div class="desptags">${x.etiqueta_at ? '<span class="dtag">🏷️ Impresa</span>' : '<span class="dtag off">🏷️ Sin etiqueta</span>'}${ds ? `<span class="dtag" style="background:${ds[1]};color:#fff">${ds[0]}${x.desp_nota ? ` · ${e(x.desp_nota)}` : ''}</span>` : ''}${en ? `<span class="dtag" style="border-color:${en[1]};color:${en[1]}">${en[0]}</span>` : ''}${x.guia ? `<span class="dtag">🧾 ${e(x.guia)}</span>` : ''}</div>
     </div>
     <div class="despacts">
-      ${!x.etiqueta_at && !x.desp ? `<button class="iconbtn sm" data-dhastaaqui="${x.agendado_at}" title="Marca este y todos los de antes que no tienen etiqueta">⬆️ Hasta aquí</button>` : ''}
+      ${!x.etiqueta_at && !x.desp ? `<button class="iconbtn sm" data-ddesde="${x.agendado_at}" title="Marca este y todos los de arriba (agendados después, hasta ahora) que no tienen etiqueta. Los de abajo se desmarcan.">⬆️ Desde aquí</button>` : ''}
       ${Object.entries(DESP).map(([k, v]) => `<button class="iconbtn sm ${x.desp === k ? 'btn-solid' : ''}" data-dmark="${x.order_id}:${x.store_id}:${k}" title="${v[0]}">${v[0].split(' ')[0]}</button>`).join('')}
       ${entregas ? `<span class="despent">${[['entregado', '✔'], ['no_entregado', '✖'], ['reprogramado', '↻']].map(([k, ic]) => `<button class="iconbtn sm" data-dent="${x.order_id}:${x.store_id}:${k}" title="${k === 'entregado' ? 'Entregado' : k === 'no_entregado' ? 'No entregado' : 'Reprogramado'}">${ic}</button>`).join('')}</span>` : ''}
     </div>
@@ -231,9 +245,11 @@ function bind(content) {
       t.checked ? D.sel.add(id) : D.sel.delete(id);
       return pintarSel(content);
     }
-    if (t.dataset.dhastaaqui) {
-      marcarHasta(Number(t.dataset.dhastaaqui));
-      return pintarSel(content);
+    if (t.dataset.ddesde) {
+      marcarDesde(Number(t.dataset.ddesde));
+      pintarSel(content);
+      const n = D.sel.size;
+      return H.toast(n ? `Marcadas ${n}: desde este pedido hasta ahora. Los de abajo quedaron sin marcar.` : 'No hay pedidos sin etiqueta desde aquí');
     }
     if (t.hasAttribute('data-datras')) {
       D.atras = t.checked;
@@ -244,7 +260,7 @@ function bind(content) {
       return pintarSel(content);
     }
     if (t.hasAttribute('data-dselnew')) {
-      D.sel = new Set(todos().filter(sinEtiqueta).map((x) => x.order_id));
+      D.sel = new Set(delDia());
       return pintarSel(content);
     }
     if (t.hasAttribute('data-dprint')) return imprimir(content);
