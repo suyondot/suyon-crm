@@ -74,7 +74,7 @@ export async function listarDespacho(env, stores, { modo = 'prov', desde, hasta 
   const d1 = /^\d{4}-\d{2}-\d{2}$/.test(hasta || '') ? hasta : d0;
   const ini = Date.parse(`${d0}T00:00:00-05:00`);
   const fin = Date.parse(`${d1}T00:00:00-05:00`) + DAY;
-  const atrasDesde = ini - 7 * DAY;
+  const atrasDesde = ini - 3 * DAY; // solo los 3 días anteriores: lo de hace una semana ya no se muestra
   const ids = stores.map((s) => s.id);
   const sts = AGENDADO[modo] || AGENDADO.prov;
   const modos = modo === 'lima' ? ['lima'] : ['agencia'];
@@ -96,7 +96,7 @@ export async function listarDespacho(env, stores, { modo = 'prov', desde, hasta 
     // De días anteriores: siguen en el almacén y no salieron (falta stock, reprogramado o nunca se escaneó)
     else if (ag >= atrasDesde && ag < ini && EN_ALMACEN[modo]?.includes(o.status) && !['salio', 'cancelo'].includes(o.desp || '')) atras.push(f);
   }
-  const orden = (a, b) => a.agendado_at - b.agendado_at;
+  const orden = (a, b) => b.agendado_at - a.agendado_at; // lo más reciente arriba
   return { lista: lista.sort(orden), atras: atras.sort(orden), desde: d0, hasta: d1 };
 }
 
@@ -107,7 +107,7 @@ export async function porImprimir(env, stores) {
   const { results } = await env.DB.prepare(
     `SELECT modo, COUNT(*) AS n FROM orders WHERE store_id IN (${ids.map(() => '?').join(',')}) AND etiqueta_at IS NULL AND desp IS NULL
        AND ((modo = 'agencia' AND status = 'validado') OR (modo = 'lima' AND status IN ('confirmado', 'reprogramado'))) AND created_at >= ? GROUP BY modo`
-  ).bind(...ids, now() - 8 * DAY).all();
+  ).bind(...ids, now() - 4 * DAY).all();
   const n = Object.fromEntries(results.map((r) => [r.modo, r.n]));
   return { prov: n.agencia || 0, lima: n.lima || 0 };
 }

@@ -137,7 +137,7 @@ function draw(content) {
     let k0 = '';
     for (const x of xs) {
       const k = horaK(x.agendado_at);
-      if (!titulo && k !== k0) {
+      if (k !== k0) {
         const n2 = xs.filter((y) => horaK(y.agendado_at) === k);
         const fal = n2.filter((y) => !y.etiqueta_at).length;
         out += `<div class="desphora">🕘 ${diaK(x.agendado_at) === D.desde ? '' : `${nomDia(diaK(x.agendado_at))} · `}${horaTxt(x.agendado_at)} <span>${n2.length} pedido${n2.length === 1 ? '' : 's'}${fal ? ` · ${fal} sin etiqueta` : ' · ✅ todas impresas'}</span></div>`;
@@ -171,11 +171,11 @@ function draw(content) {
       <button class="iconbtn sm" data-dselall>${nsel ? 'Quitar todas' : 'Marcar todas'}</button>
       <button class="iconbtn sm" data-dselnew>Las de este día sin etiqueta</button>
       ${esHoy ? `<label class="despchk">Marcar las sin etiqueta hasta las <select data-dhasta><option value="">—</option>${horas.map((h) => `<option value="${h}">${h % 12 || 12}:00 ${h < 12 ? 'a. m.' : 'p. m.'}</option>`).join('')}</select></label>` : ''}
-      <label class="despchk"><input type="checkbox" data-datras ${D.atras ? 'checked' : ''}> Incluir los de días anteriores que no salieron (${d.atras.length})</label>
+      <label class="despchk"><input type="checkbox" data-datras ${D.atras ? 'checked' : ''}> Incluir los de los 3 días anteriores que no salieron (${d.atras.length})</label>
       <small>Sale un PDF de 76 × 100 mm. Ábrelo y mándalo a la etiquetera (4BARCODE) con «Tamaño real»: salen todas seguidas, en este orden. Lo más reciente va arriba. Esta pantalla se actualiza sola: los pedidos que se van agendando aparecen 🆕 arriba y ya marcados. «⬆️ Desde aquí» marca ese pedido y todos los de arriba (hasta ahora).</small>
     </div>
     <div class="chips">${chips}</div>
-    <div class="desplist">${rows(vis, '') || (visA.length ? '' : '<p class="muted">No hay pedidos en este día con este filtro.</p>')}${rows(visA, `⏰ De días anteriores sin salir (${visA.length})`)}</div>`;
+    <div class="desplist">${rows(vis, '') || (visA.length ? '' : '<p class="muted">No hay pedidos en este día con este filtro.</p>')}${rows(visA, `⏰ De los 3 días anteriores sin salir (${visA.length})`)}</div>`;
   bind(content);
 }
 
