@@ -348,9 +348,11 @@ function panelCrear() {
   if (g.creando) return `<div class="cobup"><span class="spin"></span> Creando guías en Shalom Pro… ${g.hechas} de ${g.total}. No cierres esta pantalla.</div>`;
   if (g.res) {
     const ok = g.res.filter((x) => x.ok);
-    const mal = g.res.filter((x) => !x.ok);
+    const mal = g.res.filter((x) => !x.ok && !x.fila);
+    const fila = g.res.filter((x) => x.fila);
     return `<div class="cobup"><div class="cobuph"><b>🚚 ${ok.length} de ${g.res.length} guías creadas</b>${cerrar}</div>
       ${ok.length ? '<p>Ya están creadas en tu Shalom Pro. 📦 <b>Lleva los paquetes a la agencia</b>: apenas Shalom los reciba, a cada clienta le llega «Tu pedido fue enviado» con su <b>guía virtual</b> desde el WhatsApp de su tienda (una cada 2 minutos). La 🔒 clave sale arriba de su chat.</p>' : ''}
+      ${fila.length ? `<p><b>⏳ ${fila.length} en fila:</b> Shalom pidió esperar un momento. <b>El sistema las crea solas</b> en unos minutos (no tienes que hacer nada; puedes cerrar esta pantalla).</p><ul>${fila.map((x) => `<li>${e(x.error)}</li>`).join('')}</ul>` : ''}
       ${mal.length ? `<p><b>No se crearon ${mal.length}:</b></p><ul>${mal.map((x) => `<li>${e(x.error)}</li>`).join('')}</ul>` : ''}
       ${ok.length ? `<details><summary>Ver las creadas</summary><ul>${ok.map((x) => `<li>${e(x.text)}${x.tienda ? ` · ${e(x.tienda)}` : ''}</li>`).join('')}</ul></details>` : ''}</div>`;
   }

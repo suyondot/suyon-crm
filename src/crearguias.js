@@ -396,7 +396,10 @@ export async function crearGuias(env, items, userId) {
     if (!s) { no('Falta conectar Shalom Pro (Configuración → Shalom Pro).'); continue; }
     const cfg = await cfgEfectivo(env, s.de);
     if (!cfg.origen?.ter_id) { no('Falta elegir la agencia de origen (Configuración → Shalom Pro).'); continue; }
-    const lock = await env.DB.prepare('UPDATE orders SET guia_creando = ? WHERE id = ? AND guia IS NULL AND (guia_creando IS NULL OR guia_creando < ?)').bind(now(), o.id, now() - 3 * 60e3).run();
+    // La que viene de la fila (reintento del sistema) ya tenía el candado puesto hasta su hora
+    const lock = it.fila
+      ? await env.DB.prepare('UPDATE orders SET guia_creando = ? WHERE id = ? AND guia IS NULL').bind(now(), o.id).run()
+      : await env.DB.prepare('UPDATE orders SET guia_creando = ? WHERE id = ? AND guia IS NULL AND (guia_creando IS NULL OR guia_creando < ?)').bind(now(), o.id, now() - 3 * 60e3).run();
     if (!lock.meta?.changes) { no(`La guía del pedido #${o.number} ya se está creando. Espera 3 minutos y revísala en Shalom Pro antes de volver a intentar.`); continue; }
     listos.push({ o, store: it.store, ...dat, ag, s, cfg });
   }
@@ -407,6 +410,21 @@ export async function crearGuias(env, items, userId) {
     out.push({ order_id: x.o.id, store_id: x.store.id, ok: false, error: `Pedido #${x.o.number}: ${limpiarError(msg)}` });
   };
   const TEST = !!env.TEST_MODE;
+  // Shalom pidió esperar (429): la guía no se creó y el SISTEMA la vuelve a intentar solo (cron, cada pocos minutos)
+  let enCola = 0;
+  const aFila = async (x, msg) => {
+    const prev = await env.DB.prepare("SELECT COUNT(*) AS n FROM order_jobs WHERE order_id = ? AND kind = 'crear_guia' AND created_at > ?").bind(x.o.id, now() - 864e5).first();
+    if ((prev?.n || 0) >= FILA_MAX) return fallo(x, `Shalom siguió pidiendo esperar después de ${FILA_MAX} intentos. Vuelve a crearla más tarde. (${String(msg || '').slice(0, 100)})`);
+    const at = now() + FILA_MIN * 60e3 + enCola++ * 20e3;
+    await env.DB.batch([
+      env.DB.prepare("UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND kind = 'crear_guia' AND done_at IS NULL AND canceled_at IS NULL").bind(now(), x.o.id),
+      env.DB.prepare("INSERT INTO order_jobs (store_id, order_id, kind, run_at, created_at) VALUES (?, ?, 'crear_guia', ?, ?)").bind(x.store.id, x.o.id, at, now()),
+      env.DB.prepare('UPDATE orders SET guia_creando = ? WHERE id = ?').bind(at, x.o.id),
+    ]);
+    const hora = new Date(at).toLocaleTimeString('es-PE', { timeZone: 'America/Lima', hour: 'numeric', minute: '2-digit' });
+    await addEvent(env, x.o.id, 'edicion', `⏳ Shalom pidió esperar: el sistema vuelve a crear la guía solo a las ${hora}`, userId).catch(() => {});
+    out.push({ order_id: x.o.id, store_id: x.store.id, ok: false, fila: true, error: `Pedido #${x.o.number} ${x.o.nombre || ''}: en fila, el sistema la crea solo a las ${hora}` });
+  };
   // 2) con clave del día: en lote por cuenta de Shalom Pro (1 operación por lote); sin clave del día: una por una
   const grupos = new Map();
   for (const x of listos) {
@@ -453,12 +471,13 @@ export async function crearGuias(env, items, userId) {
         }
         pend = reintentar;
       }
-      for (const x of pend) await fallo(x, `Shalom está recibiendo demasiadas guías seguidas. Espera unos minutos y vuelve a crear esta guía. (${String(x.ultimo || '').slice(0, 120)})`);
+      for (const x of pend) await aFila(x, x.ultimo);
       continue;
     }
     const x = xs[0];
     const u = await crearUna(env, x, s, cfg, claveNueva(), userId);
     if (u.ok) out.push(u);
+    else if (esLimite(u.error)) await aFila(x, u.error);
     else await fallo(x, u.error);
   }
   return out;
@@ -466,22 +485,67 @@ export async function crearGuias(env, items, userId) {
 
 const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
 const esLimite = (m) => /\b429\b|demasiadas solicitudes|too many requests/i.test(String(m || ''));
-const sinPersona = (m) => /saveperson|nombre es obligatorio|first_name/i.test(String(m || ''));
+const sinPersona = (m) => /saveperson|nombre es obligatorio|first_?name|no existe en shalom|faltan datos/i.test(String(m || ''));
+const FILA_MIN = 3; // minutos entre reintentos del sistema
+const FILA_MAX = 10; // intentos en 24 h
 // El error de Shalom viene en inglés técnico + JSON: se deja solo la frase que se entiende
 function limpiarError(m) {
   const t = String(m || '');
   if (esLimite(t)) return 'Shalom recibió demasiadas guías seguidas. Espera unos minutos y vuelve a crearla.';
-  if (sinPersona(t)) return 'Shalom no tiene registrada a esta clienta y falta su nombre y apellido. Corrígelo en ✏️ y vuelve a crearla.';
+  if (sinPersona(t)) return 'Shalom no tiene registrada a esta clienta y no encontré su nombre completo (con sus 2 apellidos) ni por su DNI. Escríbelo en ✏️ y vuelve a crearla.';
   const msg = t.match(/"message"\s*:\s*"([^"]+)"/);
   return (msg ? msg[1] : t).slice(0, 200);
 }
 // Una guía sola (manda nombre y apellido: sirve cuando Shalom no tiene registrada a la clienta)
 async function crearUna(env, x, s, cfg, clave, userId) {
-  const r = await shpCall(env, s.key, 'POST', '/account/register', {
+  const enviar = (nm) => shpCall(env, s.key, 'POST', '/account/register', {
     instanceId: s.instanceId, origen: cfg.origen.ter_id, destino: x.ag.ter_id, content: cfg.contenido, cantidad: 1,
-    documento: x.doc, ...x.nm, phone: Number(x.cel), clave, declaracion_jurada: cfg.declaracion,
+    documento: x.doc, ...nm, phone: Number(x.cel), clave, declaracion_jurada: cfg.declaracion,
   });
+  // Shalom pide nombres + apellido paterno + materno. Si el pedido trae solo un apellido, el nombre completo sale del DNI (RENIEC vía Shalom).
+  const porDni = async () => {
+    if (!/^\d{8}$/.test(x.doc)) return null;
+    const d = await nombreDeDni(env, x.store.company_id, x.doc).catch(() => null);
+    const nm = d?.nombre ? partirNombre(d.nombre) : null;
+    return nm?.lastname ? { nm, nombre: d.nombre } : null;
+  };
+  let nm = x.nm;
+  let dni = null;
+  if (!nm.lastname) dni = await porDni();
+  if (dni) nm = dni.nm;
+  let r = await enviar(nm);
+  if (!(r.ok && r.data?.data?.guia) && !dni && sinPersona(shpError(r))) {
+    dni = await porDni();
+    if (dni) r = await enviar((nm = dni.nm));
+  }
   const d = r.data?.data || {};
-  if (r.ok && d.guia) return guardarCreada(env, x.store, x.o, d, clave, x.doc, userId);
+  if (r.ok && d.guia) {
+    if (dni) await addEvent(env, x.o.id, 'edicion', `Nombre para Shalom tomado de su DNI: ${dni.nombre}`, userId).catch(() => {});
+    return guardarCreada(env, x.store, x.o, d, clave, x.doc, userId);
+  }
   return { ok: false, error: shpError(r) };
+}
+
+// Cron (cada minuto): guías que Shalom hizo esperar (429). Se crean de nuevo solas, de a pocas.
+export async function guiasEnFila(env) {
+  const { results } = await env.DB.prepare("SELECT * FROM order_jobs WHERE kind = 'crear_guia' AND done_at IS NULL AND canceled_at IS NULL AND run_at <= ? ORDER BY run_at LIMIT 10").bind(now()).all();
+  if (!results.length) return [];
+  const items = [];
+  const tiendas = new Map();
+  for (const j of results) {
+    const claim = await env.DB.prepare('UPDATE order_jobs SET done_at = ? WHERE id = ? AND done_at IS NULL').bind(now(), j.id).run();
+    if (!claim.meta?.changes) continue;
+    if (!tiendas.has(j.store_id)) tiendas.set(j.store_id, await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(j.store_id).first());
+    const store = tiendas.get(j.store_id);
+    if (store) items.push({ order_id: j.order_id, store, fila: true });
+  }
+  if (!items.length) return [];
+  const res = await crearGuias(env, items, null);
+  const { notify } = await import('./bot.js');
+  for (const x of res) {
+    if (x.ok || x.fila) continue;
+    const st = tiendas.get(x.store_id);
+    if (st) await notify(env, st.id, { kind: 'error', title: 'No se pudo crear una guía en Shalom', body: x.error }).catch(() => {});
+  }
+  return res;
 }

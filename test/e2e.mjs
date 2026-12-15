@@ -139,6 +139,7 @@ const meta = http.createServer(async (req, res) => {
     if (p === 'shpro/account/register-bulk') return json(200, { success: true, results: (body.shipments || []).map((x, i) => {
       // 43330077: la 1.ª vez Shalom responde 429 · 43330088: Shalom no tiene a la persona (falta nombre)
       if (x.recipientDoc === '43330077' && !globalThis.__vez429) { globalThis.__vez429 = 1; return { index: i, success: false, error: 'SearchRecipient failed (429): {"success":false,"message":"Demasiadas solicitudes. Intentelo de nuevo más tarde."}' }; }
+      if (x.recipientDoc === '43330099' && (globalThis.__vez429b = (globalThis.__vez429b || 0) + 1) <= 3) return { index: i, success: false, error: 'SearchRecipient failed (429): Demasiadas solicitudes' };
       if (x.recipientDoc === '43330088') return { index: i, success: false, error: 'SavePerson failed (422): {"success":false,"message":"El nombre es obligatorio."}' };
       return { index: i, success: true, recipientDoc: x.recipientDoc, data: { guia: 50000000 + i, codigo: 'BKX' + i, ose_id: 900 + i, clave: body.securityCode } };
     }) });
@@ -3065,6 +3066,13 @@ try {
         const cr = await call('POST', '/api/guias-pro/crear', { items: ids.map((order_id) => ({ order_id, store_id: sid })) });
         assert.ok(cr.resultados.every((x) => x.ok), JSON.stringify(cr));
         assert.ok(calls.some((x) => x.path === 'shpro/account/register' && x.body.documento === '43330088' && x.body.name), 'la nueva va sola con su nombre');
+        // Shalom sigue pidiendo esperar: queda en fila y el SISTEMA la crea solo después
+        const f2 = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Cata Espera Prueba\nDNI: 43330099\nCel: 912 000 043' });
+        const cid = f2.resultados[0].id;
+        const c2 = await call('POST', '/api/guias-pro/crear', { items: [{ order_id: cid, store_id: sid }] });
+        assert.ok(c2.resultados[0].fila, JSON.stringify(c2));
+        const j = await call('POST', '/__test/jobs?shift=' + 4 * 60e3);
+        assert.ok(j.fila.some((x) => x.order_id === cid && x.ok), JSON.stringify(j.fila));
       }
       // Agencia que no existe («Belén 102»): se busca la agencia real y se elige desde «Crear guías»
       {

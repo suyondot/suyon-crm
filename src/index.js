@@ -18,6 +18,7 @@ import { handlePagoIn } from './api-pagos.js';
 import { tokenReminders } from './signup.js';
 import { autoCapiAll } from './capi.js';
 import { notify } from './bot.js';
+import { guiasEnFila } from './crearguias.js';
 import { instalarEnvoltura, olvidarMemo } from './dbwrap.js';
 
 const app = new Hono();
@@ -101,9 +102,10 @@ app.post('/__test/jobs', async (c) => {
   if (c.req.query('track')) await c.env.DB.prepare('UPDATE orders SET guia_at = NULL WHERE guia IS NOT NULL').run();
   await runJobs(c.env);
   await runOrderJobs(c.env);
+  const fila = await guiasEnFila(c.env);
   await trackDue(c.env);
   const ventanas = await pedirVentanas(c.env);
-  return c.json({ ok: true, ventanas });
+  return c.json({ ok: true, ventanas, fila });
 });
 
 /* ---------- Shopify (pedidos y carritos) ---------- */
@@ -190,6 +192,8 @@ export default {
     if (event.cron !== '0 8 * * *') {
       await runJobs(env);
       await runOrderJobs(env);
+      // Guías que Shalom hizo esperar (429): el sistema las crea solas
+      await guiasEnFila(env).catch((e) => console.error('guias en fila', e));
       // Rastreo de guías: cada 10 minutos (cada minuto leía la tabla de pedidos entera)
       const min = new Date(event.scheduledTime || Date.now()).getUTCMinutes();
       if (min % 10 === 0) await trackDue(env).catch((e) => console.error('rastreo', e));

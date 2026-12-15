@@ -427,7 +427,7 @@ export async function syncTemplates(env, store) {
 
 // Cron: recompra y carritos abandonados
 export async function runOrderJobs(env) {
-  const { results } = await env.DB.prepare('SELECT * FROM order_jobs WHERE done_at IS NULL AND canceled_at IS NULL AND run_at <= ? ORDER BY run_at LIMIT 40').bind(now()).all();
+  const { results } = await env.DB.prepare("SELECT * FROM order_jobs WHERE done_at IS NULL AND canceled_at IS NULL AND run_at <= ? AND kind != 'crear_guia' ORDER BY run_at LIMIT 40").bind(now()).all();
   for (const j of results) {
     const claim = await env.DB.prepare('UPDATE order_jobs SET done_at = ? WHERE id = ? AND done_at IS NULL').bind(now(), j.id).run();
     if (!claim.meta.changes) continue;
