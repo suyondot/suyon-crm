@@ -2067,7 +2067,7 @@ function promptProvincia(o, ag, settings, { pagoAntes: pagado, claveDada }) {
   } else if (['enviado', 'en_camino'].includes(o.status)) {
     estado = o.aviso_espera
       ? `Su guía ya está hecha y el paquete se entrega a ${courier} en el despacho de estos días. Apenas ${courier} lo reciba le mandamos su guía por aquí. Normalmente llega a la agencia en 1 a 2 días después de salir.`
-      : `Su pedido YA SALIÓ${o.enviado_at ? ` el ${fechaCorta(o.enviado_at, tz)}` : ''} por ${courier}${o.guia ? ` (guía N.º ${o.guia})` : ''}. ${o.guia_estado ? `Rastreo de ${courier} ahora: «${o.guia_estado}». ` : ''}Normalmente llega a la agencia en 1 a 2 días. Apenas llegue le avisamos por aquí.`;
+      : `Su pedido YA SALIÓ${o.enviado_at ? ` el ${fechaCorta(o.enviado_at, tz)}` : ''} por ${courier}${o.guia ? ` (guía N.º ${o.guia})` : ''}. ${o.guia_estado && !/no encuentra/i.test(o.guia_estado) ? `Rastreo de ${courier} ahora: «${o.guia_estado}». ` : ''}Normalmente llega a la agencia en 1 a 2 días. Apenas llegue le avisamos por aquí.`;
   } else if (o.status === 'en_agencia') {
     estado = `Su pedido YA LLEGÓ a la agencia${o.status_at ? ` (el ${fechaCorta(o.status_at, tz)})` : ''}. Puede ir a recogerlo con su DNI.`;
   } else {

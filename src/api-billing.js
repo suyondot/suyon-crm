@@ -9,6 +9,7 @@ import { loadShalom, saveShalom, shalomGet, syncAgencies, findAgencies, agencySt
 import { loadSaldo, setSaldo, estadoIA, marcarSinSaldo, marcarRespondio } from './saldo.js';
 import { reactivarTrabados } from './bot.js';
 import { trackOlva } from './olva.js';
+import { repararGuia } from './rastreo.js';
 import { graphCall } from './whatsapp.js';
 import { loadWallet, saveWallet, addRecarga, iaInfoOf, saveCompanyKey, removeCompanyKey, testAnthropicKey } from './billetera.js';
 import { mailReady, sendCode } from './correo.js';
@@ -605,6 +606,27 @@ r.post('/admin/olva/rastrear', async (c) => {
   const b = await body(c);
   const t = await trackOlva(c.env, b.guia);
   return c.json({ ok: t.ok, error: t.error || null, estado: t.summary?.estado || null, paso: t.summary?.key || null, fecha: t.summary?.fecha || null });
+});
+// Guías que Shalom no encuentra: prueba números/códigos parecidos (mal leídos de la foto). Sin run: solo las lista.
+r.post('/admin/guias/reparar', async (c) => {
+  await requireAdmin(c);
+  const b = await body(c);
+  const { results } = await c.env.DB.prepare(
+    `SELECT * FROM orders WHERE modo = 'agencia' AND status IN ('enviado', 'en_camino') AND guia IS NOT NULL AND COALESCE(courier, 'shalom') != 'olva'
+      AND (guia_estado IS NULL OR guia_estado LIKE '%no encuentra%') AND COALESCE(enviado_at, status_at) > ?${b.ids?.length ? ` AND id IN (${b.ids.map(() => '?').join(', ')})` : ''} ORDER BY id LIMIT ?`
+  ).bind(now() - 20 * 864e5, ...(b.ids || []).map(Number), Math.min(Number(b.limit) || 10, 30)).all();
+  if (!b.run) return c.json({ guias: results.map((o) => ({ id: o.id, store: o.store_id, n: o.number, guia: o.guia, codigo: o.guia_codigo, estado: o.guia_estado })) });
+  const out = [];
+  for (const o of results) {
+    const st = await c.env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(o.store_id).first();
+    try {
+      const r2 = await repararGuia(c.env, st, o);
+      out.push({ id: o.id, n: o.number, ok: r2.ok, estado: r2.summary?.estado || null, corregida: r2.corregida || null, error: r2.error || null });
+    } catch (e) {
+      out.push({ id: o.id, n: o.number, ok: false, error: String(e.message || e).slice(0, 200) });
+    }
+  }
+  return c.json({ resultados: out });
 });
 r.post('/admin/shalom/rastrear', async (c) => {
   await requireAdmin(c);

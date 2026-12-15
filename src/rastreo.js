@@ -53,7 +53,12 @@ export async function trackOrder(env, store, order, userId = null) {
 async function aplicar(env, store, order, t, userId = null) {
   const t0 = now();
   if (!t.ok || !t.summary) {
-    await env.DB.prepare('UPDATE orders SET guia_at = ? WHERE id = ?').bind(t0, order.id).run();
+    // Shalom no encuentra la guía (número o código mal leídos de la foto): queda marcada para que se vea y se arregle
+    const noExiste = /no encuentra/i.test(t.error || '');
+    await env.DB.prepare(`UPDATE orders SET guia_at = ?${noExiste ? ", guia_estado = '⚠️ Shalom no encuentra la guía'" : ''} WHERE id = ?`).bind(t0, order.id).run();
+    if (noExiste && order.guia_estado !== '⚠️ Shalom no encuentra la guía') {
+      await addEvent(env, order.id, 'rastreo', `⚠️ Shalom no encuentra la guía ${order.guia} · código ${order.guia_codigo || '—'}: revisa el número y el código (puede estar mal leído de la foto).`, userId);
+    }
     return { ok: false, error: t.error || 'Shalom no devolvió el estado de esa guía.', summary: null, order };
   }
   const label = t.summary.demora ? `${t.summary.estado} · ${t.summary.demora}` : t.summary.estado;
@@ -106,8 +111,8 @@ export async function trackDue(env) {
   const { results } = await env.DB.prepare(
     `SELECT o.*, s.company_id AS _co FROM orders o JOIN stores s ON s.id = o.store_id
      WHERE o.guia IS NOT NULL AND o.guia_codigo IS NOT NULL AND COALESCE(o.courier, 'shalom') != 'olva' AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia') AND ${provVigente('o')}
-     AND (o.guia_at IS NULL OR o.guia_at < ? OR (o.aviso_espera = 1 AND o.guia_at < ?)) ORDER BY COALESCE(o.guia_at, 0) LIMIT 100`
-  ).bind(now() - 2 * 3600e3, now() - 20 * 60e3).all().catch(() => ({ results: [] }));
+     AND (o.guia_at IS NULL OR o.guia_at < ? OR (o.status IN ('enviado', 'en_camino') AND o.guia_at < ?) OR (o.aviso_espera = 1 AND o.guia_at < ?)) ORDER BY COALESCE(o.guia_at, 0) LIMIT 100`
+  ).bind(now() - 2 * 3600e3, now() - 3600e3, now() - 20 * 60e3).all().catch(() => ({ results: [] }));
   const stores = new Map();
   const storeDe = async (id) => {
     if (!stores.has(id)) stores.set(id, await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(id).first());
@@ -175,4 +180,60 @@ export async function trackDue(env) {
       }
     }
   }
+}
+
+/* ---------- Guías que Shalom no encuentra (15 dic 2026) ----------
+   Casi siempre el número o el código se leyeron mal de la foto. Se prueban variantes parecidas en lotes de 50
+   (1 operación cada lote): letras que se confunden (O/0, I/1, S/5, B/8, Z/2, G/6, D/0, Q/0) y, si el número tiene
+   un dígito de menos o de más, cada dígito puesto o quitado. La primera que Shalom reconoce se guarda. */
+const PARECIDAS = { O: ['0', 'Q', 'D'], 0: ['O', 'D', 'Q'], Q: ['O', '0'], D: ['0', 'O'], I: ['1', 'L'], 1: ['I', 'L', '7'], L: ['1', 'I'], 7: ['1', 'T'], T: ['7'], S: ['5'], 5: ['S'], B: ['8'], 8: ['B', '3'], 3: ['8'], Z: ['2'], 2: ['Z'], G: ['6'], 6: ['G'], U: ['V'], V: ['U'], M: ['N'], N: ['M'], W: ['V'] };
+function variantesCodigo(cod) {
+  const c = String(cod || '').trim().toUpperCase();
+  const out = new Set([c]);
+  for (let i = 0; i < c.length; i++) for (const r of PARECIDAS[c[i]] || []) out.add(c.slice(0, i) + r + c.slice(i + 1));
+  return [...out].filter((x) => /^[A-Z0-9]{4}$/.test(x));
+}
+function variantesNumero(nro) {
+  const n = String(nro || '').replace(/\D/g, '');
+  const out = new Set([n]);
+  if (n.length === 8) for (let i = 1; i <= 8; i++) for (let d = 0; d <= 9; d++) out.add(n.slice(0, i) + d + n.slice(i));
+  if (n.length === 10) for (let i = 1; i < 10; i++) out.add(n.slice(0, i) + n.slice(i + 1));
+  if (n.length === 9) for (let i = 1; i < 9; i++) for (const r of { 0: ['8', '6'], 1: ['7'], 7: ['1'], 8: ['0', '3', '6'], 3: ['8'], 6: ['8', '0'], 5: ['6'], 9: ['4'], 4: ['9'] }[n[i]] || []) out.add(n.slice(0, i) + r + n.slice(i + 1));
+  return [...out].filter((x) => /^\d{8,12}$/.test(x));
+}
+export async function repararGuia(env, store, order, userId = null) {
+  if ((order.courier || 'shalom') === 'olva' || !order.guia) return { ok: false, error: 'Solo guías de Shalom.' };
+  const k = store?.company_id ? await keyDe(env, store.company_id) : null;
+  if (!k) return { ok: false, error: 'Falta la clave de Shalom API.' };
+  const nums = variantesNumero(order.guia);
+  const cods = order.guia_codigo ? variantesCodigo(order.guia_codigo) : [];
+  if (!cods.length) return { ok: false, error: 'La guía no tiene código.' };
+  // Primero el número tal cual con los códigos parecidos, luego los números parecidos con el código tal cual, luego los dos
+  const pares = [];
+  const seen = new Set();
+  const add = (n, c) => {
+    const key = n + '|' + c;
+    if (!seen.has(key)) seen.add(key) && pares.push({ orderNumber: n, orderCode: c });
+  };
+  for (const c of cods) add(nums[0], c);
+  for (const n of nums) add(n, cods[0]);
+  for (const n of nums.slice(1)) for (const c of cods.slice(1)) if (pares.length < 300) add(n, c);
+  for (let i = 0; i < pares.length; i += 50) {
+    const lote = pares.slice(i, i + 50);
+    const r = await shpCall(env, k.key, 'POST', '/track/batch', { orders: lote });
+    const arr = Array.isArray(r.data) ? r.data : Array.isArray(r.data?.results) ? r.data.results : null;
+    if (!r.ok || !arr) continue;
+    for (let j = 0; j < lote.length; j++) {
+      const x = arr.find((y) => String(y?.orderNumber) === lote[j].orderNumber && String(y?.orderCode || lote[j].orderCode).toUpperCase() === lote[j].orderCode) || arr[j];
+      const t = deNueva(x);
+      if (!t.ok) continue;
+      const p = lote[j];
+      if (p.orderNumber === String(order.guia).trim() && p.orderCode === String(order.guia_codigo).trim().toUpperCase()) return aplicar(env, store, order, t, userId);
+      await env.DB.prepare('UPDATE orders SET guia = ?, guia_codigo = ?, guia_estado = NULL, updated_at = ? WHERE id = ?').bind(p.orderNumber, p.orderCode, now(), order.id).run();
+      await addEvent(env, order.id, 'rastreo', `🔧 Guía corregida: ${order.guia} · ${order.guia_codigo} → ${p.orderNumber} · ${p.orderCode} (Shalom ya la encuentra)`, userId);
+      const res = await aplicar(env, store, { ...order, guia: p.orderNumber, guia_codigo: p.orderCode, guia_estado: null }, t, userId);
+      return { ...res, corregida: { antes: [order.guia, order.guia_codigo], ahora: [p.orderNumber, p.orderCode] } };
+    }
+  }
+  return { ok: false, error: `Probé ${pares.length} combinaciones parecidas y Shalom no encuentra ninguna. Revisa la foto de la guía.`, probadas: pares.length };
 }

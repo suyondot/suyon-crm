@@ -140,16 +140,16 @@ export async function pedirVentanas(env) {
          OR (o.status IN ('enviado', 'en_camino') AND o.guia IS NOT NULL AND o.nudges < 5 AND COALESCE(o.enviado_at, o.status_at) >= ${PROV_DESDE.guias}))
        AND ((c.last_inbound_at BETWEEN ? AND ?) OR c.referral_at > ?)
        AND (c.nudge_at IS NULL OR c.nudge_at < COALESCE(c.last_inbound_at, 0))
-     ORDER BY o.id LIMIT 60`
+     ORDER BY COALESCE(c.last_inbound_at, 0) LIMIT 400`
   ).bind(t - 12 * 864e5, t - 24 * H, t - 12 * H, t - 72 * H).all();
   const stores = new Map();
   const autos = new Map();
-  const yaSalio = new Set(); // un mensaje por número en cada vuelta
+  const yaSalio = new Map(); // hasta 3 mensajes por número en cada vuelta (la más próxima a cerrarse primero)
   let n = 0;
   for (const r of results) {
     if (!stores.has(r.store_id)) stores.set(r.store_id, await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(r.store_id).first());
     const store = stores.get(r.store_id);
-    if (!store || store.status !== 'activo' || yaSalio.has(store.id)) continue;
+    if (!store || store.status !== 'activo' || (yaSalio.get(store.id) || 0) >= 3) continue;
     // Solo donde el aviso que sigue sale solo: «Guía enviada» (esperando guía) o «Llegó a la agencia» (guía en camino)
     if (!autos.has(store.id)) {
       const { loadAutos } = await import('./automations.js');
@@ -184,7 +184,7 @@ export async function pedirVentanas(env) {
         env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id),
       ]);
       n++;
-      yaSalio.add(store.id);
+      yaSalio.set(store.id, (yaSalio.get(store.id) || 0) + 1);
     } catch (e) {
       console.error('pide ventana', e);
     }
