@@ -12,6 +12,7 @@ import botApi, { pauseForHuman, pendingCounts } from './api-bot.js';
 import { quitarPendientes, removeLabel } from './bot.js';
 import { pedidoAlAgendar, mensajeAlAgendar, pedidoDesdeFormulario } from './agendar.js';
 import { revisarProvincia, guardarDatosProv, buscarOlva } from './revisar-prov.js';
+import { revisarAgendar, guardarPrendas } from './revisar-agendar.js';
 import { pedirSedeSiFalta } from './provincia.js';
 import { retryAutoTemplate } from './automations.js';
 import pagosApi from './api-pagos.js';
@@ -1173,12 +1174,18 @@ api.put('/chats/:id/labels/:labelId', async (c) => {
   const u = await requireUser(c);
   const l = await c.env.DB.prepare('SELECT id, name FROM labels WHERE id = ? AND store_id = ?').bind(Number(c.req.param('labelId')), store.id).first();
   if (!l) fail(404, 'Esa etiqueta no es de esta tienda.');
-  // ✅ PROVINCIA solo con los datos completos para la guía (agencia real, DNI, celular, nombre con 2 apellidos)
-  if (/✅\s*PROVINCIA/i.test(l.name) && !chat.sim && c.req.query('pedir') !== '1') {
+  // ✅ LIMA / ✅ PROVINCIA: la etiqueta tiene que ser la del formulario y cada prenda con su talla y color (15 dic)
+  const agenda = /✅\s*(LIMA|PROVINCIA)/i.exec(l.name);
+  if (agenda && !chat.sim) {
     const ya = await c.env.DB.prepare('SELECT 1 FROM chat_labels WHERE chat_id = ? AND label_id = ?').bind(chat.id, l.id).first();
     if (!ya) {
-      const rv = await revisarProvincia(c.env, store, chat);
-      if (!rv.ok) fail(409, 'Faltan datos para agendar en provincia.', { revisar: rv });
+      const ra = await revisarAgendar(c.env, store, chat, /PROVINCIA/i.test(agenda[1]) ? 'provincia' : 'lima');
+      if (!ra.ok) fail(409, ra.tipo === 'zona' ? ra.motivo : 'Falta confirmar tallas o colores.', { agendar: ra });
+      // ✅ PROVINCIA solo con los datos completos para la guía (agencia real, DNI, celular, nombre con 2 apellidos)
+      if (/PROVINCIA/i.test(agenda[1]) && c.req.query('pedir') !== '1') {
+        const rv = await revisarProvincia(c.env, store, chat);
+        if (!rv.ok) fail(409, 'Faltan datos para agendar en provincia.', { revisar: rv });
+      }
     }
   }
   // Tienda Shopify: puede agendar sin agencia/DNI y que el sistema se los pida a la clienta (solo eso)
@@ -1206,6 +1213,15 @@ api.put('/chats/:id/labels/:labelId', async (c) => {
   return c.json({ ok: true, pedido });
 });
 
+
+// Ventanita de prendas: talla y color de cada prenda antes de agendar
+api.post('/chats/:id/prendas', async (c) => {
+  const { chat, store } = await chatFor(c, c.req.param('id'));
+  const u = await requireUser(c);
+  const r = await guardarPrendas(c.env, store, chat, await body(c), u.id);
+  await bump(c.env, store.id);
+  return c.json(r);
+});
 
 // Ventanita de ✅ PROVINCIA: qué falta y guardar lo que completó la asesora
 api.get('/chats/:id/revisar-provincia', async (c) => {

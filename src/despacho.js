@@ -3,7 +3,7 @@
 // El QR solo lleva un código suelto (p. ej. «M9EPXB»): sin enlace ni nombre de la marca. Solo Control Total
 // (con sesión del equipo) lo convierte en el pedido.
 import { now, sedeCorta, titulo, localDay } from './util.js';
-import { addEvent, cfgOf } from './orders.js';
+import { addEvent, cfgOf, formText, shape } from './orders.js';
 import { codigoEmpaque } from './empaque.js';
 
 const DAY = 864e5;
@@ -148,6 +148,10 @@ export async function pedidoPorQR(env, stores, code) {
   const st = stores.find((s) => s.id === o.store_id);
   const f = fila(o, st);
   f.fotos = await fotosPedido(env, o.store_id, f.items);
+  // El formulario escrito (el último que se le mandó en el chat; si no hay, el del pedido): para ver el pedido completo
+  const fm = o.chat_id ? await env.DB.prepare("SELECT body FROM messages WHERE chat_id = ? AND direction = 'out' AND body LIKE '%Pedido:%' AND (body LIKE '%Cantidad%' OR body LIKE '%Monto total%') AND created_at <= ? ORDER BY id DESC LIMIT 1").bind(o.chat_id, (o.status_at || o.created_at) + 6 * 3600e3).first() : null;
+  f.formulario = fm?.body || formText(shape(o), st ? cfgOf(st) : {});
+  f.incompleto = !f.items.length || f.items.some((it) => (st?.rubro !== 'simple' && !it.talla) || !it.color);
   return f;
 }
 

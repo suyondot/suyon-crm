@@ -3384,6 +3384,53 @@ try {
     assert.equal((await call('GET', `/api/pedidos/${np.pedido.id}`)).pedido.status, 'validado');
     await call('DELETE', `/api/pedidos/${np.pedido.id}`);
   });
+  await step('✅ LIMA / ✅ PROVINCIA: la etiqueta tiene que ser la del formulario y cada prenda con talla y color', async () => {
+    const me = await call('GET', '/api/me');
+    const st = me.stores[0];
+    const labels = (await call('GET', `/api/stores/${st.id}/labels`)).labels;
+    const lima = labels.find((l) => /✅\s*LIMA/i.test(l.name));
+    const prov = labels.find((l) => /✅\s*PROVINCIA/i.test(l.name));
+    // Formulario de provincia (Shalom + DNI) → ✅ LIMA no se puede
+    await inbound('51911111140', 'wamid.ZN1', 'Soy de Piura');
+    const ch = await until(async () => (await call('GET', `/api/stores/${st.id}/chats?q=911111140`)).chats?.[0]);
+    await call('POST', `/api/chats/${ch.id}/messages`, { text: 'Shalom: Piura Centro 🚚📦\n\n➡️ Nombre: Ana Ruiz Soto\n➡️ DNI: 41085811\n➡️ CEL: 949617811\n\nPedido: Pantalón formal ✨\n\n✅ Cantidad: 2\n✅ Talla: M\n✅ Color: Negro, Perla\n\nMonto total: S/139\nAdelanto: S/30\nMonto restante: S/109' });
+    const z = await call('PUT', `/api/chats/${ch.id}/labels/${lima.id}`);
+    assert.equal(z.status, 409, JSON.stringify(z));
+    assert.equal(z.agendar?.tipo, 'zona');
+    assert.equal(z.agendar?.es, 'provincia');
+    assert.ok(!(await call('GET', `/api/stores/${st.id}/chats?q=911111140`)).chats[0].labels.includes(lima.id), 'no quedó la etiqueta');
+    // Formulario de Lima → ✅ PROVINCIA no se puede
+    await inbound('51911111141', 'wamid.ZN2', 'Soy de Los Olivos');
+    const ch2 = await until(async () => (await call('GET', `/api/stores/${st.id}/chats?q=911111141`)).chats?.[0]);
+    await call('POST', `/api/chats/${ch2.id}/messages`, { text: 'Envío para: Lima - Los Olivos 📦\n\n➡️ Nombre: Rosa\n➡️ CEL: 949617812\n➡️ Dirección: Av. Naranjal 123, Los Olivos\n\nPedido: Pantalón formal ✨\n\n✅ Cantidad: 3\n✅ Talla: M (Negro), S (Negro), M (Perla)\n✅ Color: Negro x2, Perla x1\n\nMonto total: S/175' });
+    const z2 = await call('PUT', `/api/chats/${ch2.id}/labels/${prov.id}`);
+    assert.equal(z2.agendar?.tipo, 'zona', JSON.stringify(z2));
+    assert.equal(z2.agendar?.es, 'lima');
+    // ✅ LIMA sí: cada prenda sale con su talla (la talla traía el color entre paréntesis)
+    const ok = await call('PUT', `/api/chats/${ch2.id}/labels/${lima.id}`);
+    assert.ok(ok.pedido?.id, JSON.stringify(ok));
+    const it = (await call('GET', `/api/pedidos/${ok.pedido.id}`)).pedido.items.map((i) => `${i.cantidad} ${i.talla} ${i.color}`).sort();
+    assert.deepEqual(it, ['1 M Negro', '1 M Perla', '1 S Negro']);
+    await call('DELETE', `/api/pedidos/${ok.pedido.id}`);
+    // Formulario con tallas que no cuadran → ventanita de prendas; se completa a mano y recién se agenda
+    await inbound('51911111142', 'wamid.ZN3', 'Soy de Surco');
+    const ch3 = await until(async () => (await call('GET', `/api/stores/${st.id}/chats?q=911111142`)).chats?.[0]);
+    await call('POST', `/api/chats/${ch3.id}/messages`, { text: 'Envío para: Lima - Surco 📦\n\n➡️ Nombre: Lu\n➡️ CEL: 949617813\n➡️ Dirección: Jr. Lima 1, Surco\n\nPedido: Pantalón formal ✨\n\n✅ Cantidad: 3\n✅ Talla: S y M\n✅ Color: Negro, Azul noche (S, L)\n\nMonto total: S/175' });
+    const p0 = await call('PUT', `/api/chats/${ch3.id}/labels/${lima.id}`);
+    assert.equal(p0.agendar?.tipo, 'prendas', JSON.stringify(p0));
+    assert.ok(p0.agendar.falta.length && p0.agendar.form);
+    assert.ok(!p0.agendar.items.some((i) => /\)/.test(i.color)), 'no sale un color «L)»');
+    const bad = await call('POST', `/api/chats/${ch3.id}/prendas`, { items: [{ talla: 'S', color: '', cantidad: 1 }] });
+    assert.equal(bad.status, 400);
+    const sv = await call('POST', `/api/chats/${ch3.id}/prendas`, { items: [{ talla: 'S', color: 'Negro', cantidad: 1 }, { talla: 'S', color: 'Azul noche', cantidad: 1 }, { talla: 'L', color: 'Azul noche', cantidad: 1 }] });
+    assert.equal(sv.ok, true, JSON.stringify(sv));
+    const ok3 = await call('PUT', `/api/chats/${ch3.id}/labels/${lima.id}`);
+    const o3 = (await call('GET', `/api/pedidos/${ok3.pedido.id}`)).pedido;
+    assert.deepEqual(o3.items.map((i) => `${i.cantidad} ${i.talla} ${i.color}`).sort(), ['1 L Azul noche', '1 S Azul noche', '1 S Negro']);
+    assert.equal(o3.total, 175);
+    // Lo completado a mano ya no queda en el chat (no se usa en otra compra)
+    await call('DELETE', `/api/pedidos/${o3.id}`);
+  });
   await step('validación de pagos: captura + pago de la app del celular → confirmar crea el pedido agendado', async () => {
     const me = await call('GET', '/api/me');
     const st = me.stores[0];

@@ -1908,3 +1908,10 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .despnew{font-size:11px;font-weight:700;color:#fff;background:#2f6fd0;border-radius:8px;padding:1px 6px;margin-right:4px}
 .desprow.nuevo{box-shadow:0 0 0 2px #2f6fd0 inset}
 .despnb{font-size:11px;background:#c0392b;color:#fff;border-radius:9px;padding:0 6px;margin-left:4px}
+.cpform{font-size:13px}.cpform summary{cursor:pointer;color:var(--muted)}.cpform pre{white-space:pre-wrap;background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:8px;margin:6px 0 0;font:13px/1.4 inherit;max-height:220px;overflow:auto}
+.cprendas{display:flex;flex-direction:column;gap:6px}
+.cprenda{display:flex;gap:6px;align-items:center}
+.cprenda input,.cprenda select{border:1px solid var(--line);border-radius:9px;padding:8px;font-size:15px;background:var(--surface);color:var(--fg);min-width:0}
+.cprenda input[data-k="cantidad"]{width:58px;flex:none}.cprenda select{width:88px;flex:none}.cprenda input[data-k="color"]{flex:1}
+.cprenda .cpmalin{border-color:#c0392b;background:#fdecea}
+.despform{font-size:13.5px;margin:4px 0}.despform summary{cursor:pointer;font-weight:600}.despform pre{white-space:pre-wrap;background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:8px;margin:6px 0 0;font:14px/1.45 inherit}

@@ -10,7 +10,7 @@ import { kpiBar } from './kpi.js';
 import { initPedidos, renderPedidos, resetPedidos, fichaPedidos, renderPedidosConfig } from './pedidos.js';
 import { initEnvios, renderEnvios, resetEnvios } from './envios.js';
 import { initCobranzas, renderCobranzas, cobranzasCount, cobranzasLista } from './cobranzas.js';
-import { completarProvincia } from './completar.js';
+import { completarProvincia, completarAgendar } from './completar.js';
 import { initDespacho, renderDespacho, cerrarScanner } from './despacho.js';
 import { initAsistente, renderAsistente, resetAsistente, rubroPicker } from './asistente.js';
 import { initCarritos, renderCarritos, resetCarritos } from './carritos.js';
@@ -1774,18 +1774,37 @@ async function toggleTag(labelId, extra = '') {
     renderFicha();
     renderTagbar();
     renderItems();
+    const ponerTexto = (t) => {
+      const ta = $('#draft');
+      if (!ta) return;
+      ta.value = t;
+      S.drafts.set(c.id, t);
+      autosize(ta);
+      ta.focus();
+    };
+    // ✅ LIMA / ✅ PROVINCIA: etiqueta equivocada o prendas sin talla/color → ventanita
+    if (e.status === 409 && e.data?.agendar) {
+      const res = await completarAgendar({ api, esc }, c.id, e.data.agendar, { ponerTexto });
+      if (res === 'ok') return toggleTag(labelId);
+      if (res === 'lima' || res === 'provincia') {
+        const otra = S.labels.find((l) => (res === 'lima' ? /✅\s*LIMA/i : /✅\s*PROVINCIA/i).test(l.name));
+        if (otra) return toggleTag(otra.id);
+        return toast(`No encontré la etiqueta ✅ ${res.toUpperCase()} en esta tienda.`);
+      }
+      if (res === 'datos-prov') {
+        try {
+          const rv = await api('GET', `/chats/${c.id}/revisar-provincia`);
+          const r2 = rv.ok ? 'ok' : await completarProvincia({ api, esc }, c.id, rv, { ponerTexto });
+          if (r2 === 'ok') return toggleTag(labelId);
+        } catch (er) {
+          toast(er.message);
+        }
+      }
+      return;
+    }
     // ✅ PROVINCIA sin datos completos: ventanita para completar DNI, apellidos, celular y agencia
     if (e.status === 409 && e.data?.revisar) {
-      const res = await completarProvincia({ api, esc }, c.id, e.data.revisar, {
-        ponerTexto: (t) => {
-          const ta = $('#draft');
-          if (!ta) return;
-          ta.value = t;
-          S.drafts.set(c.id, t);
-          autosize(ta);
-          ta.focus();
-        },
-      });
+      const res = await completarProvincia({ api, esc }, c.id, e.data.revisar, { ponerTexto });
       if (res === 'ok') return toggleTag(labelId);
       if (res === 'pedir') return toggleTag(labelId, '?pedir=1');
       return;

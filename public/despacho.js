@@ -514,7 +514,9 @@ async function buscar(code) {
         <div>${e(destino(p))}</div>
         ${ds ? `<div class="dtag" style="background:${ds[1]};color:#fff">Ya marcado: ${ds[0]}${p.desp_nota ? ` · ${e(p.desp_nota)}` : ''}</div>` : ''}
         <div class="despemp">📦 ${e(p.empaque)}</div>
+        ${p.incompleto ? '<div class="cobup">⚠️ A una prenda le falta la talla o el color: revisa el formulario de abajo.</div>' : ''}
         <div class="despitems">${p.items.map((it, i) => `<label><input type="checkbox" data-sitem="${i}">${fo.items?.[i] ? `<img class="despmini" src="${e(fo.items[i])}" alt="">` : `<span class="despsw" style="background:${colorHex(it.color)}"></span>`}<span><b>${it.cantidad}×</b> ${e(it.producto)} · talla <b>${e(it.talla || '—')}</b> · <b>${e(it.color || '—')}</b></span></label>`).join('')}</div>
+        ${p.formulario ? `<details class="despform" ${p.incompleto ? 'open' : ''}><summary>📋 Ver el formulario completo</summary><pre>${e(p.formulario)}</pre></details>` : ''}
         <div class="despbtns">
           <button class="iconbtn btn-solid" data-smark="${p.order_id}:${p.store_id}:salio">✅ Salió</button>
           <button class="iconbtn" data-smark="${p.order_id}:${p.store_id}:stock">❌ Falta stock</button>

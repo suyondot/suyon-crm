@@ -228,6 +228,28 @@ const tallaDe = (x) => {
 // «2 Negro, Vino» · «Negro x2» · «Café claro (2)» · «4 polos talla M: Blanco, Lila; 2 polos talla S: Negro, Blanco»
 // · «2 S: Beige, Azul noche; 1 M: Negro» · «Beige y Azul noche (talla S), Negro (talla M)» · «Blanco, Lila (M) · Negro (S)»
 // · «- Talla M: Negro». El número delante de «talla X:» es cuántas prendas van en ese grupo, NO la cantidad de un color.
+// Parte «Negro (S, L), Vino» por comas, «y», «+» o «/» pero NO dentro de un paréntesis (antes salía un color «L)»)
+function fuera(txt) {
+  const out = [];
+  let cur = '';
+  let prof = 0;
+  const t = String(txt || '');
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (ch === '(') prof++;
+    if (ch === ')') prof = Math.max(0, prof - 1);
+    if (!prof && (ch === ',' || ch === '+' || ch === '/' || (ch === ' ' && /^ y /i.test(t.slice(i, i + 3))))) {
+      out.push(cur);
+      cur = '';
+      if (ch === ' ') i += 2;
+      continue;
+    }
+    cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
 export function parseColores(text, own = []) {
   const out = [];
   const grupos = String(text || '').split(/\n|;|·|\|/).map((g) => g.replace(/^[\s\-•*]+/, '').trim()).filter(Boolean);
@@ -243,7 +265,7 @@ export function parseColores(text, own = []) {
     }
     const piezas = [];
     let pendientes = [];
-    for (const part of rest.split(/,|\sy\s|\+|\//)) {
+    for (const part of fuera(rest)) {
       let raw = part.trim();
       if (!raw) continue;
       let t = null;
@@ -287,7 +309,15 @@ export function itemsFromVars(v, cfg, own = []) {
   const talla = tallaOf(v.talla) || clip(v.talla || '', 20);
   // Si la talla dice varias («2 S y 1 M», «M, S») no se pone una sola talla a todo
   const varias = new Set((String(v.talla || '').toUpperCase().match(/\b(XXL|XL|XS|S|M|L)\b/g) || [])).size > 1;
-  const cols = parseColores(v.colores, own);
+  let cols = parseColores(v.colores, own);
+  // «Talla: L (Negro), S (Azul noche)» o «M (Negro), S (Negro), M (Perla)»: la talla trae el color de cada prenda (15 dic)
+  const conCol = String(v.talla || '').match(/\b(XXL|XL|XS|S|M|L)\s*\(([^)]+)\)/gi);
+  if (conCol?.length) {
+    const p = parseColores(conCol.map((g) => g.replace(/^\s*(XXL|XL|XS|S|M|L)\s*\((.*)\)\s*$/i, '$1: $2')).join('; '), own);
+    const q0 = parseInt(String(v.cantidad || '').replace(/\D/g, ''), 10);
+    const u0 = p.reduce((a, c) => a + c.n, 0);
+    if (p.length && p.every((x) => x.talla) && (!q0 || q0 === u0 || !cols.length)) cols = p;
+  }
   // El producto que dice el formulario («Pedido: Pantalón formal») manda sobre el producto fijo de la tienda
   cfg = { ...cfg, producto: clip(String(v.producto || '').trim(), 80) || cfg.producto };
   let qty = parseInt(String(v.cantidad || '').replace(/\D/g, ''), 10);

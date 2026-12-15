@@ -1,4 +1,4 @@
-import { completarProvincia } from './completar.js';
+import { completarProvincia, completarAgendar } from './completar.js';
 // Validación de pagos: capturas que mandaron las clientas → ✅ Confirmar pago / ❌ No llegó.
 // Opcional: «Conectar app de pagos» (el celular reenvía las notificaciones de Yape/Plin/banco) para cruzar montos solo.
 let H;
@@ -178,11 +178,23 @@ async function onClick(ev) {
       try {
         res = await H.api('POST', `/chats/${cardEl.dataset.chat}/pago`, cuerpo);
       } catch (er) {
+        // Prendas sin talla o color: se completan en la ventanita y se vuelve a confirmar
+        if (er.status === 409 && er.data?.agendar) {
+          const r0 = await completarAgendar(H, cardEl.dataset.chat, er.data.agendar);
+          if (r0 !== 'ok') throw new Error('Completa la talla y el color de cada prenda para agendar.');
+          try {
+            res = await H.api('POST', `/chats/${cardEl.dataset.chat}/pago`, cuerpo);
+          } catch (e2) {
+            er = e2;
+          }
+        }
         // Provincia sin DNI, apellidos o agencia real: se completa en la ventanita y se vuelve a confirmar
-        if (er.status !== 409 || !er.data?.revisar) throw er;
+        if (!res && (er.status !== 409 || !er.data?.revisar)) throw er;
+        if (!res) {
         const r = await completarProvincia(H, cardEl.dataset.chat, er.data.revisar);
         if (!r) throw new Error('Completa los datos de la clienta para agendar.');
         res = await H.api('POST', `/chats/${cardEl.dataset.chat}/pago`, { ...cuerpo, pedir: r === 'pedir' });
+        }
       }
       const p = res.pedido;
       H.toast(ok ? `✅ Pago confirmado${p ? ` · pedido #${p.num} ${p.creado ? 'creado' : 'agendado'}` : ''}` : 'Marcado como «no llegó». Escríbele a la clienta desde el chat.');

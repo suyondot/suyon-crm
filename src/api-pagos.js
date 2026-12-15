@@ -9,6 +9,7 @@ import { setOrderStatus } from './automations.js';
 import { addLabel } from './bot.js';
 import { mensajeAlAgendar, pedidoAlAgendar } from './agendar.js';
 import { revisarProvincia } from './revisar-prov.js';
+import { revisarAgendar } from './revisar-agendar.js';
 import { pedirSedeSiFalta } from './provincia.js';
 
 const r = new Hono();
@@ -231,6 +232,11 @@ r.post('/chats/:id/pago', async (c) => {
     // Provincia: sin agencia real, DNI, celular y nombre con apellidos no se agenda (sale la ventanita para completarlo)
     const fz = order ? null : await c.env.DB.prepare("SELECT body FROM messages WHERE chat_id = ? AND direction = 'out' AND body LIKE '%Pedido:%' AND (body LIKE '%Cantidad%' OR body LIKE '%Monto total%') ORDER BY id DESC LIMIT 1").bind(chat.id).first();
     const prov = order ? order.modo === 'agencia' : zonaDeForm(fz?.body) !== 'lima';
+    // Cada prenda con su talla y color antes de agendar (15 dic)
+    if (!chat.sim && !(order && !['por_pagar', 'nuevo'].includes(order.status))) {
+      const ra = await revisarAgendar(c.env, store, chat, prov ? 'provincia' : 'lima', { sinZona: true });
+      if (!ra.ok && ra.tipo === 'prendas') fail(409, 'Falta confirmar tallas o colores.', { agendar: ra });
+    }
     if (prov && !chat.sim && !(order && store.canal === 'shopify' && b.pedir)) {
       const rv = await revisarProvincia(c.env, store, chat);
       if (!rv.ok) fail(409, 'Faltan datos para agendar en provincia.', { revisar: rv });

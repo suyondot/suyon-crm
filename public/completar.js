@@ -155,3 +155,113 @@ export function completarProvincia(H, chatId, rv, opts = {}) {
     pintar();
   });
 }
+
+// ✅ LIMA / ✅ PROVINCIA (15 dic 2026): la etiqueta tiene que ser la del formulario y cada prenda con su talla y color.
+// Devuelve 'ok' (volver a agendar), 'lima' / 'provincia' (poner la otra etiqueta), 'datos-prov' (es de provincia: completar
+// agencia y DNI) o null (cerró).
+const TALLAS_OPC = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'Única'];
+export function completarAgendar(H, chatId, ra, opts = {}) {
+  const e = (s) => H.esc(s ?? '');
+  return new Promise((resolve) => {
+    let r = ra;
+    let rows = (r.items || []).map((x) => ({ ...x }));
+    const ov = document.createElement('div');
+    ov.className = 'cpov';
+    document.body.appendChild(ov);
+    const cerrar = (v) => {
+      ov.remove();
+      resolve(v);
+    };
+    const formBox = () => (r.form ? `<details class="cpform" ${r.tipo === 'zona' ? 'open' : ''}><summary>📋 Formulario que se le mandó</summary><pre>${e(r.form)}</pre></details>` : '');
+    const leer = () => {
+      ov.querySelectorAll('[data-row]').forEach((tr) => {
+        const i = Number(tr.dataset.row);
+        if (!rows[i]) return;
+        rows[i].talla = tr.querySelector('[data-k="talla"]')?.value || '';
+        rows[i].color = tr.querySelector('[data-k="color"]')?.value.trim() || '';
+        rows[i].cantidad = Number(tr.querySelector('[data-k="cantidad"]')?.value) || 1;
+      });
+    };
+    const pintar = (msg = '') => {
+      if (r.tipo === 'zona') {
+        const prov = r.es === 'provincia';
+        ov.innerHTML = `<div class="cpbox">
+          <div class="cphead"><b>${prov ? '🚚 Este pedido es de PROVINCIA' : '🛵 Este pedido es de LIMA'}</b><button class="iconbtn sm" data-cx>Cerrar</button></div>
+          <div class="cperr">${e(r.motivo)}</div>
+          <p class="cpnote">${prov
+            ? 'Si le pones ✅ LIMA, en Despacho saldría una etiqueta de Lima con agencia Shalom. Si la clienta cambió a Lima, primero mándale el formulario de Lima (o corrige el pedido) y vuelve a ponerle ✅ LIMA.'
+            : 'No tiene agencia ni DNI: así no se puede crear su guía. Si en verdad es de provincia, completa su agencia y su DNI.'}</p>
+          ${formBox()}
+          <div class="cpbtns">
+            <button class="iconbtn btn-solid" data-otra="${prov ? 'provincia' : 'lima'}">Ponerle ✅ ${prov ? 'PROVINCIA' : 'LIMA'}</button>
+            ${prov ? '' : '<button class="iconbtn" data-dprov>Es de provincia: completar agencia y DNI</button>'}
+          </div>
+        </div>`;
+        return;
+      }
+      const tallas = (t) => [...new Set([...(r.ropa ? TALLAS_OPC : []), t].filter(Boolean))];
+      const total = rows.reduce((a, x) => a + (Number(x.cantidad) || 0), 0);
+      ov.innerHTML = `<div class="cpbox">
+        <div class="cphead"><b>👗 Falta confirmar tallas o colores</b><button class="iconbtn sm" data-cx>Cerrar</button></div>
+        <p class="cpnote">No se puede agendar sin la talla y el color de cada prenda (así sale bien en el QR de Despacho). Revisa el chat y complétalo aquí, o pídeselo a la clienta.</p>
+        <div class="cperr">${(r.falta || []).map(e).join('<br>')}</div>
+        ${msg ? `<div class="cperr">${e(msg)}</div>` : ''}
+        ${formBox()}
+        <datalist id="cpcolores">${(r.colores || []).map((c) => `<option value="${e(c)}">`).join('')}</datalist>
+        <div class="cprendas">
+          ${rows.map((x, i) => `<div class="cprenda" data-row="${i}">
+            <input data-k="cantidad" type="number" min="1" max="50" value="${e(x.cantidad)}" title="Cantidad">
+            ${r.ropa ? `<select data-k="talla" class="${x.talla ? '' : 'cpmalin'}"><option value="">Talla</option>${tallas(x.talla).map((t) => `<option ${t === x.talla ? 'selected' : ''}>${e(t)}</option>`).join('')}</select>` : ''}
+            <input data-k="color" list="cpcolores" placeholder="Color" value="${e(x.color)}" class="${x.color ? '' : 'cpmalin'}">
+            <button class="iconbtn sm" data-del="${i}" title="Quitar">✕</button>
+          </div>`).join('')}
+        </div>
+        <div class="cprow"><button class="iconbtn sm" data-add>+ Agregar prenda</button><small class="muted">Total: <b>${total}</b> prenda${total === 1 ? '' : 's'}${rows[0]?.producto ? ` · ${e(rows[0].producto)}` : ''}</small></div>
+        <div class="cpbtns">
+          <button class="iconbtn btn-solid" data-guardar>✅ Guardar y agendar</button>
+          ${opts.ponerTexto ? '<button class="iconbtn" data-pedir>✉️ Pedírselo por el chat</button>' : ''}
+        </div>
+      </div>`;
+    };
+    ov.onclick = async (ev) => {
+      const t = ev.target.closest('button');
+      if (!t) return;
+      ev.preventDefault();
+      if (t.hasAttribute('data-cx')) return cerrar(null);
+      if (t.dataset.otra) return cerrar(t.dataset.otra);
+      if (t.hasAttribute('data-dprov')) return cerrar('datos-prov');
+      if (t.hasAttribute('data-add')) {
+        leer();
+        rows.push({ producto: rows[0]?.producto || r.producto || '', talla: '', color: '', cantidad: 1 });
+        return pintar();
+      }
+      if (t.dataset.del != null) {
+        leer();
+        rows.splice(Number(t.dataset.del), 1);
+        return pintar();
+      }
+      if (t.hasAttribute('data-pedir')) {
+        opts.ponerTexto('Para dejar listo tu pedido, ¿me confirmas la talla y el color de cada prenda? 😊');
+        return cerrar(null);
+      }
+      if (t.hasAttribute('data-guardar')) {
+        leer();
+        t.disabled = true;
+        t.textContent = '⏳ Guardando…';
+        try {
+          const res = await H.api('POST', `/chats/${chatId}/prendas`, { items: rows });
+          if (res.ok) return cerrar('ok');
+          r = res;
+          if (res.tipo === 'prendas') rows = (res.items || rows).map((x) => ({ ...x }));
+          pintar();
+        } catch (er) {
+          pintar(er.message);
+        }
+      }
+    };
+    ov.oninput = (ev) => {
+      if (ev.target.matches('[data-k]')) ev.target.classList.toggle('cpmalin', !ev.target.value.trim());
+    };
+    pintar();
+  });
+}
