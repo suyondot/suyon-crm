@@ -19,6 +19,7 @@ import { tokenReminders } from './signup.js';
 import { autoCapiAll } from './capi.js';
 import { notify } from './bot.js';
 import { guiasEnFila } from './crearguias.js';
+import { guiasPorChat } from './envios.js';
 import { instalarEnvoltura, olvidarMemo } from './dbwrap.js';
 
 const app = new Hono();
@@ -105,7 +106,8 @@ app.post('/__test/jobs', async (c) => {
   const fila = await guiasEnFila(c.env);
   await trackDue(c.env);
   const ventanas = await pedirVentanas(c.env);
-  return c.json({ ok: true, ventanas, fila });
+  const chatGuias = await guiasPorChat(c.env);
+  return c.json({ ok: true, ventanas, fila, chatGuias });
 });
 
 app.get('/__test/order-jobs/:id', async (c) => {
@@ -205,6 +207,8 @@ export default {
       if (min % 10 === 0) await trackDue(env).catch((e) => console.error('rastreo', e));
       // Provincia esperando su guía con la ventana por cerrarse: «escríbeme algo para mandarte tu guía» (uno por número cada 2 min)
       if (min % 2 === 0) await pedirVentanas(env).catch((e) => console.error('ventanas', e));
+      // Fotos de guías que el equipo manda por el chat: la guía física manda (no se envía dos veces)
+      if (min % 2 === 1) await guiasPorChat(env).catch((e) => console.error('guias por chat', e));
       return;
     }
     const t = now();

@@ -23,6 +23,7 @@ const iaKeys = []; // clave con la que llegó cada respuesta de la IA (alumnos: 
 let seq = 0;
 const IMG2 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const IMG3 = Buffer.concat([IMG2, Buffer.from('PENDIENTE')]);
+const IMG4 = Buffer.concat([IMG2, Buffer.from('CHATGUIA')]);
 const IMG = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==', 'base64');
 const meta = http.createServer(async (req, res) => {
   const chunks = [];
@@ -95,6 +96,7 @@ const meta = http.createServer(async (req, res) => {
       ] }) }], usage: { input_tokens: 1500, output_tokens: 120 } });
     }
     if (/guías de envío peruanas/.test(txt) && img0 === IMG3.toString('base64')) return json(200, { content: [{ type: 'text', text: JSON.stringify([{ foto: 1, tipo: 'shalom', orden: '30000099', codigo: 'pend', dni: '71234599', nombre: 'PILAR SINPEDIDO', destino: 'Iquitos', fecha: '' }]) }], usage: { input_tokens: 1500, output_tokens: 80 } });
+    if (/guías de envío peruanas/.test(txt) && img0 === IMG4.toString('base64')) return json(200, { content: [{ type: 'text', text: JSON.stringify([{ foto: 1, tipo: 'shalom', orden: '30000088', codigo: 'chgu', dni: '70000088', nombre: 'LUCIA CHAT GUIA', destino: 'Tacna', fecha: '' }]) }], usage: { input_tokens: 1500, output_tokens: 80 } });
     if (/guías de envío peruanas/.test(txt) && img0 === IMG2.toString('base64')) return json(200, { content: [{ type: 'text', text: JSON.stringify([{ foto: 1, tipo: 'shalom', orden: '30000077', codigo: 'gfot', dni: '70000077', nombre: 'ROSA GUIA', destino: 'Cusco', fecha: '' }]) }], usage: { input_tokens: 1500, output_tokens: 80 } });
     if (/guías de envío peruanas/.test(txt)) return json(200, { content: [{ type: 'text', text: 'Aquí está: ' + JSON.stringify([{ foto: 1, tipo: 'shalom', orden: '30000002', codigo: 'qwer', dni: '70000002', nombre: 'LUZ PEREZ', destino: 'Piura', fecha: '2026-11-04T18:00:00' }]) }], usage: { input_tokens: 1500, output_tokens: 80 } });
     const all = body.messages.map((m) => (typeof m.content === 'string' ? m.content : m.content.map((x) => x.text || '').join(' '))).join('\n');
@@ -1793,6 +1795,31 @@ try {
     assert.match(foto.body.image.caption, /enviado con éxito por Shalom/);
     const ped = (await call('GET', `/api/pedidos/${p.id}`)).pedido;
     assert.ok(ped.guia_foto_at, 'la foto quedó marcada como enviada');
+    await call('PATCH', `/api/stores/${store.id}/autos/enviado`, { on: false });
+    assert.equal((await call('DELETE', `/api/pedidos/${p.id}`)).ok, true);
+  });
+  await step('La asesora manda la foto de la guía por el chat: el pedido queda enviado con esa guía y no se le manda otra vez', async () => {
+    const WA = '51917778888';
+    const toWa = () => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body.to === WA);
+    await hook(md({ contacts: [{ profile: { name: 'Lucía' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.CG1', timestamp: ts(), type: 'text', text: { body: 'Ya pagué' } }] }));
+    const ch = await until(async () => (await call('GET', `/api/stores/${store.id}/chats?q=917778888`)).chats[0]);
+    await call('PATCH', `/api/stores/${store.id}/autos/enviado`, { on: true });
+    const p = (await call('POST', `/api/stores/${store.id}/pedidos`, { chat_id: ch.id, modo: 'agencia', nombre: 'Lucía Chat Guía', celular: '917778888', dni: '70000088', ciudad: 'Tacna', sede: 'Tacna Centro', items: [{ talla: 'M', color: 'Negro', cantidad: 1 }], adelanto: 30, forzar: true })).pedido;
+    await call('PATCH', `/api/pedidos/${p.id}`, { status: 'validado' });
+    const fd = new FormData();
+    fd.append('file', new Blob([IMG4], { type: 'image/jpeg' }), 'guia.jpg');
+    assert.equal((await call('POST', `/api/chats/${ch.id}/media`, undefined, { form: fd })).status, 200);
+    const n0 = toWa().length;
+    const j = await call('POST', '/__test/jobs');
+    assert.ok(j.chatGuias.some((x) => x.ok && x.guia === '30000088'), JSON.stringify(j.chatGuias));
+    const ped = (await call('GET', `/api/pedidos/${p.id}`)).pedido;
+    assert.equal(ped.guia, '30000088');
+    assert.ok(['enviado', 'en_camino'].includes(ped.status), ped.status);
+    await call('POST', '/__test/jobs?shift=' + 5 * 60e3);
+    assert.equal(toWa().slice(n0).length, 0, 'no se le manda la guía otra vez');
+    // La foto no se vuelve a leer
+    const j2 = await call('POST', '/__test/jobs');
+    assert.ok(!j2.chatGuias.some((x) => x.guia === '30000088'));
     await call('PATCH', `/api/stores/${store.id}/autos/enviado`, { on: false });
     assert.equal((await call('DELETE', `/api/pedidos/${p.id}`)).ok, true);
   });

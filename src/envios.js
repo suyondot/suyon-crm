@@ -750,3 +750,93 @@ export function compact(o) {
       : ['enviado', 'en_camino', 'en_agencia', 'falta_abonar'].includes(s.status) ? (s.enviado_at || s.status_at || s.created_at) < PROV_DESDE.guias : false,
   };
 }
+
+/* ---------------- Guía que el equipo manda por el chat (15 dic 2026, pedido de Jordan) ---------------- */
+// Si la asesora le manda a la clienta la FOTO de su guía (desde la app o desde el celular con coexistencia), esa guía
+// física manda: se registra en el pedido, o reemplaza a la guía virtual que Control Total creó y Shalom nunca recibió.
+// Así el pedido pasa a «enviado» con la guía de verdad y nadie lo vuelve a mandar otro día (sería un envío repetido).
+// No se le vuelve a mandar nada a la clienta: la foto ya se la mandó la asesora.
+const GCHK_MIN = 3 * 3600e3;
+export async function guiasPorChat(env, { max = 8 } = {}) {
+  const { results: stores } = await env.DB.prepare("SELECT * FROM stores WHERE status = 'activo'").all();
+  const out = [];
+  for (const store of stores) {
+    if (out.length >= max) break;
+    const { results: ms } = await env.DB.prepare(
+      `SELECT m.id, m.chat_id, m.media_key, m.media_mime, m.created_at FROM messages m
+       WHERE m.store_id = ? AND m.created_at > ? AND m.direction = 'out' AND m.sender IN ('ase', 'cel') AND m.type = 'image'
+         AND m.media_key IS NOT NULL AND (m.extra IS NULL OR json_extract(m.extra, '$.gchk') IS NULL)
+         AND EXISTS (SELECT 1 FROM orders o WHERE o.chat_id = m.chat_id AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino') AND o.created_at > ?)
+       ORDER BY m.id LIMIT ?`
+    ).bind(store.id, now() - GCHK_MIN, now() - 20 * 864e5, max - out.length).all();
+    for (const m of ms) {
+      await env.DB.prepare("UPDATE messages SET extra = json_set(COALESCE(extra, '{}'), '$.gchk', 1) WHERE id = ?").bind(m.id).run();
+      out.push(await guiaDelChat(env, store, m).catch((e) => ({ ok: false, text: e.message })));
+    }
+  }
+  return out;
+}
+
+async function guiaDelChat(env, store, m) {
+  const o = await env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND status IN ('validado', 'enviado', 'en_camino') ORDER BY id DESC LIMIT 1").bind(m.chat_id).first();
+  if (!o || !/^image\/(jpeg|png|webp)$/.test(m.media_mime || '')) return { ok: false, text: 'sin pedido' };
+  const obj = await env.MEDIA.get(m.media_key);
+  if (!obj) return { ok: false, text: 'sin foto' };
+  const buf = await obj.arrayBuffer();
+  if (buf.byteLength > 4.5 * 1048576) return { ok: false, text: 'foto grande' };
+  const [g] = await readGuides(env, store, [{ type: m.media_mime, size: buf.byteLength, name: 'chat.jpg', arrayBuffer: async () => buf }]);
+  const ord = fixOrden(g?.orden);
+  if (!g || !ord || g.tipo === 'otro') return { ok: false, text: 'no es guía' };
+  const isOlva = g.courier === 'olva' || /^\d{8}-\d{2}$/.test(ord);
+  const code = String(g.codigo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+  // ¿Es de ella? DNI, celular o nombre (dos palabras). Olva no trae DNI: basta su nombre recortado o que sea su único pedido
+  const mismoDoc = g.dni && docKey(g.dni) === docKey(o.dni);
+  const mismoCel = dig(g.celular).slice(-9) && dig(g.celular).slice(-9) === dig(o.celular).slice(-9);
+  const pal = new Set(nrm(g.nombre).split(' ').filter((p) => p.length > 2));
+  const mismoNom = nrm(o.nombre).split(' ').filter((p) => p.length > 2 && pal.has(p)).length >= (isOlva ? 1 : 2);
+  const { addEvent: ev } = await import('./orders.js');
+  if (!mismoDoc && !mismoCel && !mismoNom) {
+    await ev(env, o.id, 'edicion', `Mandaron por el chat la foto de una guía (${code || ord}${g.dni ? ` · DNI ${g.dni}` : ''}) que no coincide con este pedido: revísala`, null);
+    return { ok: false, text: 'no coincide' };
+  }
+  const fotoKey = `guias/o${o.id}/chat-${m.id}.${m.media_mime === 'image/png' ? 'png' : 'jpg'}`;
+  await env.MEDIA.put(fotoKey, buf, { httpMetadata: { contentType: m.media_mime } });
+  // La asesora ya le mandó la foto: el aviso «Guía enviada» que esté en fila no sale (no se manda doble)
+  const yaAvisada = async () => {
+    await env.DB.prepare("UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND kind = 'auto:enviado' AND done_at IS NULL AND canceled_at IS NULL").bind(now(), o.id).run();
+    await env.DB.prepare('UPDATE orders SET guia_foto = ?, guia_foto_at = ?, aviso_espera = NULL WHERE id = ?').bind(fotoKey, now(), o.id).run();
+  };
+  let res;
+  if (o.guia && o.guia === ord) {
+    // La misma guía (la virtual impresa): el paquete ya está en Shalom
+    if (!o.aviso_espera) return { ok: true, text: 'misma guía' };
+    await yaAvisada();
+    await ev(env, o.id, 'edicion', `La asesora mandó por el chat la foto de su guía ${code || ord}: el paquete ya está en ${isOlva ? 'Olva' : 'Shalom'}`, null);
+    res = { ok: true, id: o.id, track: true };
+  } else if (o.guia) {
+    if (o.guia_ose && !isOlva && (!o.guia_estado || /origen|registrad/i.test(o.guia_estado))) {
+      // La guía virtual no se usó: Shalom hizo otra en el mostrador y esa es la que vale
+      res = await reemplazarGuia(env, store, o, { ord, code, qr: g.qr, fecha: g.fecha }, null);
+      await yaAvisada();
+      await ev(env, o.id, 'edicion', `La asesora mandó por el chat la guía física ${code || ord}: reemplaza a la virtual ${o.guia_codigo || o.guia} (esa no se usó)`, null);
+    } else {
+      await ev(env, o.id, 'edicion', `⚠️ Mandaron por el chat otra guía (${code || ord}) distinta a la registrada (${o.guia_codigo || o.guia}): revisa que no sea un envío repetido`, null);
+      const { notify } = await import('./bot.js');
+      await notify(env, store.id, { kind: 'error', chatId: o.chat_id, title: `⚠️ Pedido #${o.number}: dos guías distintas`, body: `Tenía ${o.guia_codigo || o.guia} y en el chat mandaron ${code || ord}. Revisa que no se haya mandado dos veces.` }).catch(() => {});
+      return { ok: false, text: 'otra guía' };
+    }
+  } else {
+    // Sin guía todavía: esta foto es su guía (aviso_espera = 1 un momento para que no se encole «Guía enviada»)
+    await env.DB.prepare('UPDATE orders SET aviso_espera = 1 WHERE id = ?').bind(o.id).run();
+    res = await linkGuide(env, store, o, { ord, code, qr: g.qr, fecha: g.fecha, isOlva, nombre: g.nombre, d: dig(g.dni) }, null);
+    await yaAvisada();
+    await ev(env, o.id, 'edicion', 'La asesora ya le mandó la foto de su guía por el chat: no sale el aviso «Guía enviada»', null);
+  }
+  if (res?.ok) {
+    const { trackOrder } = await import('./rastreo.js');
+    const cur = await getOrder(env, o.id);
+    if (cur?.guia) await trackOrder(env, store, cur, null).catch(() => {});
+    await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+  }
+  return { ...(res || {}), order_id: o.id, guia: ord };
+}
