@@ -25,8 +25,22 @@ export const AUTOS = [
     text: 'Hola {nombre} 👋 ¡Tu pedido #{pedido} fue enviado con éxito por {courier}! 🚚✨\n\n📍 Destino: {sede}\n\nTe avisaremos apenas llegue a la agencia 📦, con el saldo que te falta abonar y el día en que ya puedes recogerlo.\n\n👉 Respóndeme *OK* para avisarte por aquí apenas llegue. ¡Gracias por tu compra! 💕' },
   { key: 'en_agencia', title: 'Llegó a la agencia', when: 'El rastreo de Shalom dice que llegó a la agencia de destino. Sale desde el número de la tienda, uno cada 2 minutos (de 8 a.m. a 10 p.m.).', cat: 'UTILITY',
     text: 'Hola {nombre}, {saludo} 👋\n\n{courier} nos notifica que tu pedido #{pedido} ya se encuentra en la agencia *{sede}*, listo para recoger 📦✅\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
-  { key: 'recordatorio_recojo', title: 'Recordatorio para recoger', when: 'Al día 1, 3 y 5 de llegar a la agencia (10 a.m.), si todavía no mandó su captura ni pidió la clave.', cat: 'UTILITY',
-    text: 'Hola {nombre}, {saludo} 👋\n\nTe recordamos que tu pedido #{pedido} te espera en la agencia *{sede}* 📦\n\nLleva tu DNI 🪪 y {pago}' },
+  { key: 'recordatorio_recojo', title: 'Recordatorio para recoger · día 1', when: 'Al día siguiente de llegar a la agencia (10 a. m.), si todavía no mandó su captura ni pidió la clave. Si ella escribió en las últimas 3 horas, ese recordatorio no sale.', cat: 'UTILITY',
+    text: 'Hola {nombre}, {saludo} 👋\n\nTe recordamos que tu pedido #{pedido} ya te espera en la agencia *{sede}* 📦\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
+  { key: 'recordatorio_dia2', title: 'Recordatorio para recoger · día 2', when: 'Día 2 en la agencia: 2 veces (10 a. m. y 7 p. m.).', cat: 'UTILITY',
+    text: 'Hola {nombre}, {saludo} 😊\n\nTu pedido #{pedido} sigue esperándote en la agencia *{sede}* 📦✨ ¿Qué día podrás pasar a recogerlo? Cuéntanos y te lo anotamos 🙌\n\nRecuerda llevar tu DNI 🪪 y {pago}' },
+  { key: 'recordatorio_dia3', title: 'Recordatorio para recoger · día 3', when: 'Día 3 en la agencia: 3 veces (10 a. m., 3 p. m. y 8 p. m.).', cat: 'UTILITY',
+    text: 'Hola {nombre}, {saludo} 👋\n\nYa van 3 días que tu pedido #{pedido} está en la agencia *{sede}* 📦 ¡No te quedes sin él! 💕\n\nPara recogerlo solo necesitas tu DNI 🪪 y {pago}' },
+  { key: 'recordatorio_dia4', title: 'Recordatorio para recoger · día 4', when: 'Día 4 en la agencia: 3 veces (10 a. m., 3 p. m. y 8 p. m.).', cat: 'UTILITY',
+    text: '{nombre}, {saludo} 🙏\n\nTu pedido #{pedido} todavía no ha sido recogido de la agencia *{sede}* 📦 Pasa en cuanto puedas, las agencias no guardan los paquetes por mucho tiempo ⏳\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
+  { key: 'recordatorio_dia5', title: 'Recordatorio para recoger · día 5', when: 'Día 5 en la agencia: 3 veces (10 a. m., 3 p. m. y 8 p. m.).', cat: 'UTILITY',
+    text: 'Hola {nombre}, {saludo} ⚠️\n\nTu pedido #{pedido} ya lleva 5 días en la agencia *{sede}* 📦 Si no se recoge pronto, la agencia lo puede devolver 😔\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
+  { key: 'recordatorio_dia6', title: 'Recordatorio para recoger · día 6', when: 'Día 6 en la agencia: 3 veces (10 a. m., 3 p. m. y 8 p. m.).', cat: 'UTILITY',
+    text: '{nombre}, {saludo} 🚨\n\nTu pedido #{pedido} sigue en la agencia *{sede}* y está por cumplir una semana 📦 Por favor pasa a recogerlo lo antes posible para que no sea devuelto 🙏\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
+  { key: 'recordatorio_dia7', title: 'Recordatorio para recoger · día 7', when: 'Día 7 en la agencia: 3 veces (10 a. m., 3 p. m. y 8 p. m.). Ese día también te sale un Aviso para llamarla.', cat: 'UTILITY',
+    text: '{nombre}, {saludo} 🚨 *Último aviso*\n\nTu pedido #{pedido} lleva una semana en la agencia *{sede}* 📦 Si no lo recoges pronto, será devuelto. Si tienes algún problema para ir, escríbenos y te ayudamos 💕\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
+  { key: 'recordatorio_fecha', title: 'Recordatorio el día que ella eligió', when: 'Si la clienta dijo qué día recoge («el sábado»), ese día a las 10 a. m. Antes de ese día no se le recuerda nada; después, si no recogió, siguen los recordatorios.', cat: 'UTILITY',
+    text: 'Hola {nombre}, {saludo} 👋\n\nHoy es el día que nos dijiste para recoger tu pedido #{pedido} 📦 Te espera en la agencia *{sede}*.\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
   { key: 'entregado', title: 'Gracias por tu compra', when: 'El pedido pasa a Entregado o Recogido.', cat: 'UTILITY',
     text: 'Gracias por tu compra, {nombre} 💕 Esperamos que te encante. Cualquier duda, escríbenos por aquí.' },
   { key: 'recompra', title: 'Volver a comprar', when: 'Días después de entregado, si no volvió a pedir.', cat: 'MARKETING', delay: 20 * 1440,
@@ -236,7 +250,7 @@ export async function onOrderStatus(env, store, order, prev) {
   if (key && EN_FILA.includes(key)) await queueAuto(env, store, order, key);
   else if (key && !(key === 'agendado' && cfgOf(store).al_agendar?.on)) await sendAuto(env, store, key, { order });
   // Llegó a la agencia: recordatorios de recojo (día 1, 3 y 5 a las 10 a.m.) y aviso al equipo el día 7
-  if (order.status === 'en_agencia' && prev !== 'en_agencia') await programarCobro(env, store, order);
+  if (order.status === 'en_agencia' && prev !== 'en_agencia') await programarCobro(env, store, { ...order, status_at: now() });
   // Agendado (✅) → Compra a Meta por WhatsApp (una vez por pedido; sendPurchase revisa el estado)
   await sendPurchase(env, store, order);
   // 100% confirmado (Lima dijo «Sí» / provincia con el adelanto validado) → compra confirmada a los píxeles
@@ -282,15 +296,36 @@ export function aLaHora(t, tz, dias, h) {
   const guess = Date.UTC(p.y, p.mo - 1, p.d, h);
   return guess - tzOffset(guess, tz);
 }
+// Recordatorios para recoger (pedido de Jordan, 15 dic 2026): todos los días hasta el día 7, subiendo de tono.
+// Día 1 → 1 vez (10 a. m.) · día 2 → 2 veces (10 a. m. y 7 p. m.) · días 3 a 7 → 3 veces (10 a. m., 3 p. m. y 8 p. m.).
+// Si ella dijo qué día recoge: nada antes de ese día, ese día el recordatorio de «hoy es el día» y, si no recogió,
+// desde el día siguiente siguen (al menos 3 días más). El día 7 (o el último) sale un Aviso al equipo para llamarla.
+export const HORAS_COBRO = (d) => (d <= 1 ? [10] : d === 2 ? [10, 19] : [10, 15, 20]);
+export const KEY_COBRO = (d) => (d <= 1 ? 'recordatorio_recojo' : `recordatorio_dia${Math.min(7, d)}`);
 export async function programarCobro(env, store, order) {
   const tz = store.timezone || 'America/Lima';
   const t = now();
-  await env.DB.prepare("UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND kind IN ('cobro', 'cobro7') AND done_at IS NULL AND canceled_at IS NULL").bind(t, order.id).run();
-  // Si ya dijo qué día recoge, no se le recuerda antes de ese día
+  const base = order.status === 'en_agencia' && order.status_at ? Math.min(order.status_at, t) : t; // día en que llegó
+  await env.DB.prepare("UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND (kind IN ('cobro', 'cobro7') OR kind LIKE 'cobro:%') AND done_at IS NULL AND canceled_at IS NULL").bind(t, order.id).run();
+  // Si ya dijo qué día recoge, no se le recuerda antes de ese día (ni ese mismo día, salvo el de «hoy es el día»)
   const dia = await env.DB.prepare("SELECT MIN(run_at) AS at FROM order_jobs WHERE order_id = ? AND kind = 'cobro_dia' AND done_at IS NULL AND canceled_at IS NULL").bind(order.id).first();
-  const stmts = [1, 3, 5].filter((d) => !dia?.at || aLaHora(t, tz, d, 10) > dia.at).map((d) => env.DB.prepare("INSERT INTO order_jobs (store_id, order_id, kind, run_at, created_at) VALUES (?, ?, 'cobro', ?, ?)").bind(store.id, order.id, aLaHora(t, tz, d, 10), t));
-  stmts.push(env.DB.prepare("INSERT INTO order_jobs (store_id, order_id, kind, run_at, created_at) VALUES (?, ?, 'cobro7', ?, ?)").bind(store.id, order.id, aLaHora(t, tz, 7, 10), t));
-  await env.DB.batch(stmts);
+  const finDia = dia?.at ? aLaHora(dia.at, tz, 1, 0) : 0; // medianoche después de su día
+  // Hasta qué día se insiste: el 7 o, si eligió un día más adelante, 3 días después de ese
+  let ultimo = 7;
+  if (finDia) {
+    for (let d = 1; d <= 30; d++) if (aLaHora(base, tz, d, 10) >= finDia) { ultimo = Math.max(7, d + 2); break; }
+  }
+  const stmts = [];
+  for (let d = 1; d <= ultimo; d++) {
+    for (const h of HORAS_COBRO(d)) {
+      const at = aLaHora(base, tz, d, h);
+      if (at <= t || (finDia && at < finDia)) continue;
+      stmts.push(env.DB.prepare('INSERT INTO order_jobs (store_id, order_id, kind, run_at, created_at) VALUES (?, ?, ?, ?, ?)').bind(store.id, order.id, `cobro:${Math.min(7, Math.max(d, finDia ? 2 : 1))}`, at, t));
+    }
+  }
+  const aviso = aLaHora(base, tz, ultimo, 10);
+  if (aviso > t) stmts.push(env.DB.prepare("INSERT INTO order_jobs (store_id, order_id, kind, run_at, created_at) VALUES (?, ?, 'cobro7', ?, ?)").bind(store.id, order.id, aviso, t));
+  if (stmts.length) await env.DB.batch(stmts);
 }
 
 export async function setOrderStatus(env, store, order, status, userId, why) {
@@ -462,15 +497,22 @@ export async function runOrderJobs(env) {
         // El mensaje de agendado no salió (WhatsApp caído, etc.): se vuelve a intentar con el texto de esta hora
         const { reintentoAlAgendar } = await import('./agendar.js');
         await reintentoAlAgendar(env, store, j);
-      } else if (j.kind === 'cobro' || j.kind === 'cobro7' || j.kind === 'cobro_dia') {
+      } else if (j.kind === 'cobro' || j.kind === 'cobro7' || j.kind === 'cobro_dia' || j.kind.startsWith('cobro:')) {
         const o = await getOrder(env, j.order_id);
         if (!o || o.status !== 'en_agencia') continue;
         // Ya mandó su captura o pidió la clave desde que llegó: no se le recuerda
-        const ch = o.chat_id ? await env.DB.prepare('SELECT clave_at, clave_dada_at FROM chats WHERE id = ?').bind(o.chat_id).first() : null;
+        const ch = o.chat_id ? await env.DB.prepare('SELECT clave_at, clave_dada_at, last_inbound_at FROM chats WHERE id = ?').bind(o.chat_id).first() : null;
         if (ch?.clave_at && ch.clave_at > (o.status_at || 0)) continue;
         if (ch?.clave_dada_at && ch.clave_dada_at > (o.status_at || 0)) continue;
-        if (j.kind === 'cobro' || j.kind === 'cobro_dia') await sendAuto(env, store, 'recordatorio_recojo', { order: o });
-        else {
+        if (j.kind !== 'cobro7') {
+          // Si ella escribió en las últimas 3 horas, ya está conversando: este recordatorio no sale
+          if (ch?.last_inbound_at && ch.last_inbound_at > now() - 3 * 3600e3 && j.kind !== 'cobro_dia') continue;
+          const autos = await loadAutos(env, store.id);
+          let key = j.kind === 'cobro_dia' ? 'recordatorio_fecha' : j.kind.startsWith('cobro:') ? KEY_COBRO(Number(j.kind.slice(6)) || 1) : 'recordatorio_recojo';
+          // Si el texto de ese día está apagado (o su plantilla aún no está), sale el del día 1
+          if (!autos.find((x) => x.key === key)?.on) key = 'recordatorio_recojo';
+          await sendAuto(env, store, key, { order: o });
+        } else {
           await notify(env, store.id, { kind: 'asesora', chatId: o.chat_id, title: `📞 ${o.nombre || 'Una clienta'} lleva 7 días sin recoger (pedido #${o.number})`, body: `Está en la agencia ${titulo(o.sede || '')}. Llámala para que recoja.` });
           await addEvent(env, o.id, 'nota', 'Lleva 7 días en la agencia sin recoger: se avisó al equipo para llamarla');
         }

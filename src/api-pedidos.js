@@ -520,6 +520,9 @@ r.post('/admin/avisos', async (c) => {
     if (b.run) {
       const src = from?.find((x) => x.key === key);
       const patch = { on: true };
+      // renovar: el texto cambió en el código (p. ej. el recordatorio del día 1) → se pide la plantilla nueva;
+      // mientras Meta la aprueba sigue saliendo la anterior
+      if ((b.renovar || []).includes(key) && a.tpl_name) Object.assign(patch, { tpl_name: null, tpl_status: null, tpl_vars: null, tpl_reason: null, tpl_prev: prevFrom(a) });
       if (src && src.text !== a.text) Object.assign(patch, { text: src.text, ...(a.tpl_name ? { tpl_name: null, tpl_status: null, tpl_vars: null, tpl_reason: null, tpl_prev: prevFrom(a) } : {}) });
       a = await saveAuto(c.env, st.id, key, patch);
       if (!a.tpl_name && st.status === 'activo' && st.waba_id) {
@@ -558,6 +561,13 @@ r.post('/admin/avisos', async (c) => {
       }
     }
   }
+  // reprogramar: los pedidos que ya están en la agencia toman el calendario nuevo de recordatorios
+  let reprogramados = null;
+  if (b.reprogramar && b.run) {
+    const { results } = await c.env.DB.prepare("SELECT * FROM orders WHERE store_id = ? AND modo = 'agencia' AND status = 'en_agencia' AND COALESCE(enviado_at, status_at) > ?").bind(st.id, now() - 20 * 864e5).all();
+    for (const o of results) await programarCobro(c.env, st, o).catch(() => {});
+    reprogramados = results.length;
+  }
   // ver_fila: cómo va la fila de avisos de esta tienda (últimas 24 h) y sus últimos avisos al equipo
   let fila = null;
   if (b.ver_fila) {
@@ -565,7 +575,7 @@ r.post('/admin/avisos', async (c) => {
     const { results: avisos } = await c.env.DB.prepare('SELECT title, body, created_at FROM notifications WHERE store_id = ? ORDER BY id DESC LIMIT 10').bind(st.id).all();
     fila = { jobs, avisos };
   }
-  return c.json({ store: st.name, avisos: out, pendientes, fila });
+  return c.json({ store: st.name, avisos: out, pendientes, fila, reprogramados });
 });
 
 r.post('/stores/:id/autos/sync', async (c) => {

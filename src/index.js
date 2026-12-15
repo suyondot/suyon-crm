@@ -108,6 +108,12 @@ app.post('/__test/jobs', async (c) => {
   return c.json({ ok: true, ventanas, fila });
 });
 
+app.get('/__test/order-jobs/:id', async (c) => {
+  if (!c.env.TEST_MODE) return c.text('No existe', 404);
+  const { results } = await c.env.DB.prepare('SELECT kind, run_at, done_at, canceled_at FROM order_jobs WHERE order_id = ? ORDER BY run_at').bind(Number(c.req.param('id'))).all();
+  return c.json({ jobs: results });
+});
+
 /* ---------- Shopify (pedidos y carritos) ---------- */
 app.post('/shopify/:storeId/:key', handleShopify);
 

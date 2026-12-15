@@ -2012,7 +2012,188 @@ async function postventaRun(env, j) {
   }
 }
 
+/* ---------------- Postventa de provincia (pedido de Jordan, 15 dic 2026) ----------------
+   Clienta con pedido de agencia agendado (separado sin guía, en camino, en la agencia o falta abonar) que pregunta algo
+   (¿ya llegó?, ¿dónde queda la agencia?, ¿el envío se paga?, ¿me mandan foto?, ¿y la clave?…): la IA le responde con los
+   datos reales del sistema. NUNCA da la clave: si ya llegó y ya pagó, avisa a la asesora (🔑). Lo que no sabe, cambios
+   o reclamos → asesora. Sale a los 30 s (si sigue escribiendo, espera a que termine). */
+const PROV_IA = ['validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar'];
+export async function provIaQueue(env, store, chat) {
+  const t = now();
+  await env.DB.prepare("UPDATE bot_jobs SET canceled_at = ? WHERE chat_id = ? AND kind = 'prov_ia' AND done_at IS NULL AND canceled_at IS NULL").bind(t, chat.id).run();
+  await env.DB.prepare(`INSERT INTO bot_jobs (store_id, chat_id, flow_id, kind, node_id, cancel_on, run_at, created_at) VALUES (?, ?, 0, 'prov_ia', NULL, NULL, ?, ?)`)
+    .bind(store.id, chat.id, t + (env.TEST_MODE ? 0 : 30e3), t).run();
+}
+
+async function datosAgencia(env, o) {
+  try {
+    if ((o.courier || 'shalom') !== 'olva') {
+      const { agenciaDe } = await import('./crearguias.js');
+      const a = await agenciaDe(env, o);
+      if (a?.ter_id) {
+        const r = await env.DB.prepare('SELECT name, address, dist, prov, dep, raw FROM shalom_agencies WHERE ext_id = ? LIMIT 1').bind(String(a.ter_id)).first();
+        if (r) {
+          let x = {};
+          try {
+            x = JSON.parse(r.raw || '{}') || {};
+          } catch {}
+          return { nombre: a.name, direccion: r.address, lugar: [r.dist, r.prov, r.dep].filter(Boolean).join(', '), horario: x.horario?.hora_atencion || null, telefono: x.telefono || null };
+        }
+      }
+    }
+    const m = await matchAgency(env, o.sede || '', o.ciudad || '', o.courier === 'olva' ? 'olva' : 'shalom');
+    if (m?.agencia) return { nombre: sedeCorta(o.sede || ''), direccion: m.agencia.address, lugar: [m.agencia.dist, m.agencia.prov, m.agencia.dep].filter(Boolean).join(', '), horario: m.agencia.horario || null };
+  } catch (e) {
+    console.error('agencia', e);
+  }
+  return null;
+}
+
+const fechaCorta = (t, tz) => {
+  const p = localParts(t, tz);
+  return `${DIAS[p.dow]} ${p.d}/${String(p.mo).padStart(2, '0')}`;
+};
+
+function promptProvincia(o, ag, settings, { pagoAntes: pagado, claveDada }) {
+  const x = shape(o);
+  const tz = settings.timezone || DEFAULT_TZ;
+  const courier = o.courier === 'olva' ? 'Olva' : 'Shalom';
+  const prendas = itemsText(x.items).split('\n').map((l) => `- ${l}`).join('\n') || '- (sin detalle)';
+  const saldo = Math.max(0, Number(x.total || 0) - Number(x.adelanto || 0));
+  const sede = titulo(sedeCorta(o.sede || '')) || 'su agencia';
+  let estado;
+  if (o.status === 'validado') {
+    estado = `Su pedido está SEPARADO y listo, pero TODAVÍA NO SALE a la agencia. Sale en uno de los próximos despachos y, apenas salga, le mandamos su guía por aquí. NO le prometas un día exacto.`;
+  } else if (['enviado', 'en_camino'].includes(o.status)) {
+    estado = o.aviso_espera
+      ? `Su guía ya está hecha y el paquete se entrega a ${courier} en el despacho de estos días. Apenas ${courier} lo reciba le mandamos su guía por aquí. Normalmente llega a la agencia en 1 a 2 días después de salir.`
+      : `Su pedido YA SALIÓ${o.enviado_at ? ` el ${fechaCorta(o.enviado_at, tz)}` : ''} por ${courier}${o.guia ? ` (guía N.º ${o.guia})` : ''}. ${o.guia_estado ? `Rastreo de ${courier} ahora: «${o.guia_estado}». ` : ''}Normalmente llega a la agencia en 1 a 2 días. Apenas llegue le avisamos por aquí.`;
+  } else if (o.status === 'en_agencia') {
+    estado = `Su pedido YA LLEGÓ a la agencia${o.status_at ? ` (el ${fechaCorta(o.status_at, tz)})` : ''}. Puede ir a recogerlo con su DNI.`;
+  } else {
+    estado = `Ya recogió su pedido, pero le falta abonar el saldo de S/${saldo}.`;
+  }
+  const pagoTxt = saldo <= 0
+    ? 'Su pedido YA ESTÁ PAGADO completo: no debe nada.'
+    : pagado
+    ? `Ya mandó la captura del pago del saldo (S/${saldo}): el equipo lo está revisando.`
+    : `Al recoger paga el saldo de S/${saldo}${settings.pay_yape ? ` (lo puede pagar antes por Yape/Plin al ${settings.pay_yape}${settings.pay_titular ? ` a nombre de ${settings.pay_titular}` : ''} y mandar la captura por aquí)` : ''}.`;
+  const agTxt = ag
+    ? `${courier} *${ag.nombre || sede}*${ag.direccion ? ` · Dirección: ${titulo(ag.direccion)}` : ''}${ag.lugar ? ` (${titulo(ag.lugar)})` : ''}${ag.horario ? ` · Horario: ${ag.horario}` : ''}${ag.telefono ? ` · Teléfono de la agencia: ${ag.telefono}` : ''}`
+    : `${courier} *${sede}* (no tengo la dirección exacta guardada)`;
+  const listo = o.status === 'en_agencia' && (saldo <= 0 || pagado);
+  return `
+
+## MODO POSTVENTA PROVINCIA (esto manda sobre TODO lo anterior)
+Esta clienta YA COMPRÓ y su pedido va por agencia ${courier}. NO le vuelvas a vender: no precios, no promociones, no formularios, no pidas datos.
+PEDIDO #${x.number}:
+${prendas}
+Total: S/${x.total}${x.adelanto > 0 ? ` · adelanto pagado: S/${x.adelanto}` : ''}
+PAGO: ${pagoTxt}
+AGENCIA DE DESTINO: ${agTxt}
+ESTADO AHORA (lo dice el sistema, es la verdad): ${estado}
+${claveDada ? 'YA SE LE DIO SU CLAVE DE RECOJO (está en el chat, la mandó la asesora).\n' : ''}
+CÓMO RESPONDER:
+1. Responde TODO lo que pregunta, claro, completo y con cariño. No la dejes a medias. Nunca digas «déjame confirmar» ni «voy a verificar».
+2. LA CLAVE DE RECOJO: tú NUNCA das una clave ni inventas números.${claveDada ? ' Si la vuelve a pedir, dile que está más arriba en el chat (la mandó su asesora) y pon "caso": "asesora".' : listo ? ' Su pedido ya llegó y ya está pagado: dile que su asesora le pasa su clave en un momento 🔑 y pon "caso": "clave".' : o.status === 'en_agencia' ? ` Dile que apenas pague el saldo de S/${saldo} y mande la captura por aquí, su asesora le pasa la clave 🔑.` : ' Dile: «Cuando tu pedido llegue a la agencia y termines de abonar el saldo, te mandamos tu clave por aquí, no te preocupes 💕».'}
+3. ¿Ya llegó? / ¿Cuándo llega? / ¿Dónde está mi pedido?: responde con el ESTADO AHORA. No inventes fechas ni horas.
+4. Dirección o ubicación de la agencia: dale el nombre, la dirección exacta y el horario de arriba. Si no tienes la dirección, dile el nombre de la agencia y pon "caso": "asesora".
+5. ¿El envío se paga? / ¿Pago algo más?: según tu guía de ventas el envío normalmente es GRATIS ✨; dile que solo paga ${saldo > 0 ? `el saldo de S/${saldo}` : 'nada más: ya está todo pagado'}.
+6. ¿Me mandan una foto de mi pedido?: «Perdóname, linda 🙏 Despachamos más de 100 pedidos al día y no nos alcanza el tiempo para tomarle foto a cada uno. Tu pedido sale revisado y bien empacado 📦 Si quieres, puedes acercarte a tu agencia ${courier} con tu DNI y preguntar por él.»
+7. Cómo pagar el saldo: con los datos de PAGO de arriba y que mande la captura por aquí. Nunca inventes otro número.
+8. Si dice qué día va a recoger: agradécele y dile que ese día le recordamos.
+9. Quiere cambiar algo, cancelar, que recoja otra persona, reclama, tiene un problema en la agencia o pregunta algo que no está aquí: dile que ya le avisas a su asesora para que la ayude ahora mismo y pon "caso": "asesora".
+10. Si solo agradece o confirma («ok», «gracias»), devuelve "mensajes": [].
+Corto: 1 a 3 mensajes, con el mismo trato cariñoso de siempre. "datos": {}.`;
+}
+
+async function provIaRun(env, j) {
+  const store = await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(j.store_id).first();
+  const chat = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(j.chat_id).first();
+  if (!store || !chat || chat.sim || store.status !== 'activo' || !windowOpen(chat)) return;
+  const o = await env.DB.prepare(
+    `SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND status IN (${PROV_IA.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT 1`
+  ).bind(chat.id, ...PROV_IA).first();
+  if (!o) return;
+  const settings = await loadSettings(env, store.id);
+  if (await storeBlocked(env, store.id)) return;
+  const { results } = await env.DB.prepare(
+    "SELECT id, direction, sender, type, body, transcript, media_key, media_mime FROM messages WHERE chat_id = ? AND sender != 'sys' ORDER BY id DESC LIMIT 30"
+  ).bind(chat.id).all();
+  results.reverse();
+  // Si alguien del equipo ya le respondió, no se repite
+  if (!sinResponder(results).some(pvTexto)) return;
+  const { n } = await env.DB.prepare("SELECT COUNT(*) AS n FROM messages WHERE chat_id = ? AND bot_node = 'postventa_prov' AND created_at > ?").bind(chat.id, now() - 12 * 3600e3).first();
+  if (n >= 8) {
+    await env.DB.prepare('UPDATE chats SET unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(now(), chat.id).run();
+    return;
+  }
+  const cap = Number(settings.ia_daily_cap) || 0;
+  if (cap > 0) {
+    const u = await env.DB.prepare('SELECT cost FROM ia_usage WHERE store_id = ? AND day = ?').bind(store.id, today(store.timezone)).first();
+    if (u && u.cost >= cap) return;
+  }
+  if (!(await iaAllowed(env, store.id)).ok) return;
+  const hist = historyFor(results);
+  if (!hist.length || hist[hist.length - 1].role !== 'user') return;
+  const { pagoAntes } = await import('./cobranza.js');
+  const pagado = await pagoAntes(env, o).catch(() => false);
+  const claveDada = !!(chat.clave_dada_at && chat.clave_dada_at > (o.enviado_at || o.status_at || 0));
+  const ag = await datosAgencia(env, o);
+  const labels = await chatLabels(env, chat.id);
+  const node = { cases: [
+    { id: 'clave', when: 'Pide su clave y su pedido ya llegó y ya está pagado.' },
+    { id: 'asesora', when: 'Quiere cambiar algo, cancelar, que recoja otra persona, reclama, tiene un problema o pregunta algo que no puedes responder con la información.' },
+  ] };
+  const system = buildSystem(await withPlan(env, settings), node, labels, {}, []) + promptProvincia(o, ag, settings, { pagoAntes: pagado, claveDada });
+  let out;
+  try {
+    out = await callModel(env, settings, system, hist);
+  } catch (e) {
+    console.error('prov ia', e);
+    await env.DB.prepare('UPDATE chats SET unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(now(), chat.id).run();
+    return;
+  }
+  await logIA(env, store, settings, out);
+  const reply = parseReply(out.text, ['clave', 'asesora']);
+  if (!reply.valid) {
+    await env.DB.prepare('UPDATE chats SET unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(now(), chat.id).run();
+    return;
+  }
+  // Si mientras pensaba alguien del equipo escribió, no se manda
+  const last = await env.DB.prepare("SELECT sender FROM messages WHERE chat_id = ? AND direction = 'out' AND sender != 'sys' ORDER BY id DESC LIMIT 1").bind(chat.id).first();
+  const lastOutPrev = [...results].reverse().find((m) => m.direction === 'out');
+  if (last && ['ase', 'cel'].includes(last.sender) && (!lastOutPrev || last.sender !== lastOutPrev.sender)) return;
+  const meta = { flowId: null, node: 'postventa_prov', sender: 'ia', vars: {} };
+  let first = true;
+  for (const m of reply.mensajes) {
+    // Por si acaso: ningún número de 4 cifras que parezca una clave sale de la IA
+    const texto = String(m.texto || '').trim();
+    if (!texto || /\bclave\b[^.\n]{0,25}\b\d{4}\b/i.test(texto)) continue;
+    if (!first) await sleep(900);
+    first = false;
+    await botSend(env, store, chat, { kind: 'text', text: texto }, meta);
+  }
+  const t = now();
+  if (reply.caso === 'clave' && o.status === 'en_agencia' && !claveDada) {
+    const saldo = Math.max(0, Number(o.total || 0) - Number(o.adelanto || 0));
+    if (saldo <= 0 || pagado) {
+      await env.DB.prepare('UPDATE chats SET clave_at = ?, unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, t, chat.id).run();
+      await addEvent(env, o.id, 'nota', '🔑 Pidió su clave (ya llegó y ya pagó)');
+      await notify(env, store.id, { kind: 'asesora', chatId: chat.id, dedupe: true, title: `🔑 ${titulo(o.nombre || '') || 'Una clienta'} pide su clave (pedido #${o.number})`, body: `Ya llegó a ${titulo(sedeCorta(o.sede || '')) || 'su agencia'} y está pagado. Pásale la clave.` });
+    }
+  } else if (reply.caso === 'asesora') {
+    await env.DB.prepare('UPDATE chats SET unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, chat.id).run();
+    await addEvent(env, o.id, 'nota', 'La clienta necesita a su asesora (respondió la IA de provincia): revisa el chat.');
+    await alertFor(env, store, chat, { kind: 'aviso', title: `Pedido #${o.number}: la clienta necesita a su asesora`, body: clip(sinResponder(results).map((m) => m.transcript || m.body || '').join(' · '), 300) });
+  } else {
+    await env.DB.prepare('UPDATE chats SET unread = 0, updated_at = ? WHERE id = ?').bind(t, chat.id).run();
+  }
+  await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+}
+
 export async function runJob(env, j) {
+  if (j.kind === 'prov_ia') return provIaRun(env, j);
   if (j.kind === 'postventa') return postventaRun(env, j);
   if (j.kind === 'provincia_rec') return (await import('./provincia.js')).provinciaRecordar(env, j);
   if (j.kind === 'fecha_rec') return fechaRecordar(env, j);

@@ -104,21 +104,34 @@ async function responder(env, store, chat, o, text, auto) {
 export async function cobranzaInbound(env, store, chat, { type, body, msgId }) {
   let captura = type === 'image' || type === 'document';
   const txt = String(body || '').trim();
-  const clave = type === 'text' && /\bclaves?\b/i.test(txt);
+  const esTexto = (type === 'text' || type === 'audio' || type === 'button' || type === 'interactive') && !!txt;
+  const clave = esTexto && /\bclaves?\b/i.test(txt);
   // «OK», «gracias», 👍 a la guía: abre la ventana de 24 h (los avisos que siguen salen gratis) y no necesita respuesta
-  const okSolo = type === 'sticker' || (type === 'text' && TRIVIAL.test(txt));
-  const estadoQ = !clave && type === 'text' && txt.length <= 200 && PREGUNTA_ESTADO.test(txt);
-  const dia = !captura && !clave && !estadoQ && type === 'text' ? fechaDicha(body, store.timezone || 'America/Lima') : null;
-  if (!captura && !clave && !okSolo && !dia && !estadoQ) return false;
+  const okSolo = type === 'sticker' || (esTexto && TRIVIAL.test(txt));
+  const dia = !captura && !clave && esTexto ? fechaDicha(body, store.timezone || 'America/Lima') : null;
+  // Cualquier otra pregunta (¿ya llegó?, ¿dónde queda la agencia?, ¿el envío se paga?, ¿me mandan foto?…) la responde la IA
+  const pregunta = esTexto && !okSolo && !dia;
+  if (!captura && !okSolo && !pregunta && !dia) return false;
+  const ST = ['validado', ...EN_CAMINO];
   const o = await env.DB.prepare(
-    `SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND status IN (${EN_CAMINO.map(() => '?').join(', ')}) AND ${provVigente('')} ORDER BY id DESC LIMIT 1`
-  ).bind(chat.id, ...EN_CAMINO).first();
+    `SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND status IN (${ST.map(() => '?').join(', ')}) AND ${provVigente('')} ORDER BY id DESC LIMIT 1`
+  ).bind(chat.id, ...ST).first();
   if (!o) return false;
   const t = now();
+  const aLaIA = async () => {
+    await env.DB.prepare('UPDATE chats SET bot_paused = 1, bot_wait = 0, unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, chat.id).run();
+    await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+    const { provIaQueue } = await import('./bot.js');
+    await provIaQueue(env, store, { ...chat, bot_paused: 1 });
+    return true;
+  };
+  // Separado sin guía todavía: solo sus preguntas (las fotos y lo demás siguen como siempre: Pagos, equipo)
+  if (o.status === 'validado') return pregunta || dia ? aLaIA() : false;
   if (dia) return await anotarDia(env, store, chat, o, dia);
-  // Ya le dieron la clave (botón «Enviar clave» o escrita a mano): su foto del pedido, un «gracias por la clave» o una
-  // queja no vuelve a ponerla en 🔑 ni salta el aviso; queda como mensaje sin leer para el equipo (Provincia → 🔑✅ Clave enviada)
+  // Ya le dieron la clave (botón «Enviar clave» o escrita a mano): su foto del pedido o un «gracias por la clave» no vuelve
+  // a ponerla en 🔑 ni salta el aviso; queda sin leer para el equipo (Provincia → 🔑✅ Clave enviada). Si pregunta algo, responde la IA.
   if (!okSolo && chat.clave_dada_at && chat.clave_dada_at > (o.enviado_at || o.status_at || 0)) {
+    if (pregunta) return aLaIA();
     await env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, chat.id).run();
     await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
     return true;
@@ -128,6 +141,10 @@ export async function cobranzaInbound(env, store, chat, { type, body, msgId }) {
   const courier = o.courier === 'olva' ? 'Olva' : 'Shalom';
   const llego = !ANTES.includes(o.status);
   const saldo = Math.max(0, (o.total || 0) - (o.adelanto || 0));
+  // Pide la clave con el pedido ya en la agencia y ya pagado (o pagado antes): 🔑 para la asesora, como con la captura.
+  // En cualquier otro caso (todavía no llega, falta pagar) la que responde es la IA: no promete la clave antes de tiempo.
+  const listoClave = clave && llego && o.status === 'en_agencia' && (saldo <= 0 || (await pagoAntes(env, o)));
+  if (pregunta && !listoClave) return aLaIA();
   // ¿Es de verdad la captura de un pago? Si mandó la foto de sus prendas o de otra cosa no es «pide su clave»
   let tipo = null;
   if (type === 'image' || type === 'document') {
@@ -135,15 +152,9 @@ export async function cobranzaInbound(env, store, chat, { type, body, msgId }) {
     if (tipo !== 'pago') captura = false;
   }
   const noEsPago = (type === 'image' || type === 'document') && tipo !== 'pago';
-  // Todavía no llega a la agencia: pregunta cómo va, pide la clave antes de tiempo o manda una foto que no es un pago
-  // → se le responde «va en camino, te avisamos apenas llegue» y NO sale el 🔑 (la asesora no tiene que darle la clave aún)
-  if (!llego && (estadoQ || clave || noEsPago)) {
-    const text = clave
-      ? `¡Hola${first ? `, ${first}` : ''}! 😊 Tu pedido todavía va en camino a ${sede} 🚚 Apenas llegue te avisamos por aquí y te pasamos tu clave 🔑 No te preocupes, linda 💕`
-      : `¡Hola${first ? `, ${first}` : ''}! 😊 Tu pedido va en camino a ${sede} por ${courier} 🚚 Apenas llegue a tu agencia te avisamos por aquí, no te preocupes, linda 💕`;
-    await responder(env, store, chat, o, text, 'estado');
-    // Una pregunta de estado ya quedó respondida; una foto o un pedido de clave lo puede querer ver la asesora
-    await env.DB.prepare(`UPDATE chats SET bot_paused = 1, unread = ${estadoQ ? 0 : 'MAX(unread, 1)'}, updated_at = ? WHERE id = ?`).bind(t, chat.id).run();
+  // Todavía no llega a la agencia y manda una foto que no es un pago: va para el equipo, sin 🔑
+  if (!llego && noEsPago) {
+    await env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, chat.id).run();
     await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
     return true;
   }
@@ -156,14 +167,6 @@ export async function cobranzaInbound(env, store, chat, { type, body, msgId }) {
     await env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, chat.id).run();
     await cancelJobs(env, chat.id).catch(() => {});
     await addEvent(env, o.id, 'nota', '📸 Mandó la captura del pago antes de que llegue · revisa el pago; al llegar a la agencia sale el 🔑');
-    await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
-    return true;
-  }
-  // Ya está en la agencia y pregunta cómo va: dónde está y qué falta para recogerlo (con saldo pendiente no es 🔑 todavía)
-  if (llego && estadoQ && saldo > 0) {
-    const text = `¡Hola${first ? `, ${first}` : ''}! 😊 Tu pedido ya está en la agencia ${courier} *${sede}* 📦 Para recogerlo envíanos la captura del saldo de *S/${saldo}* y te pasamos tu clave 🔑`;
-    await responder(env, store, chat, o, text, 'estado');
-    await env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = 0, updated_at = ? WHERE id = ?').bind(t, chat.id).run();
     await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
     return true;
   }
@@ -213,11 +216,14 @@ async function anotarDia(env, store, chat, o, dia) {
     env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id),
   ];
   if (at) {
-    // No se le insiste antes de su día
-    stmts.push(env.DB.prepare("UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND kind = 'cobro' AND done_at IS NULL AND canceled_at IS NULL AND run_at < ?").bind(t, o.id, at));
     stmts.push(env.DB.prepare("INSERT INTO order_jobs (store_id, order_id, kind, run_at, created_at) VALUES (?, ?, 'cobro_dia', ?, ?)").bind(store.id, o.id, at, t));
   }
   await env.DB.batch(stmts);
+  // Los recordatorios se rearman: nada antes de su día, ese día «hoy es el día» y después siguen si no recogió
+  if (o.status === 'en_agencia') {
+    const { programarCobro } = await import('./automations.js');
+    await programarCobro(env, store, o).catch((e) => console.error('cobro', e));
+  }
   const ya = await env.DB.prepare(`SELECT 1 FROM messages WHERE chat_id = ? AND direction = 'out' AND extra LIKE ? AND created_at > ? LIMIT 1`).bind(chat.id, `%"dia":"${dia}"%`, t - 2 * 864e5).first();
   if (!ya && store.status === 'activo') {
     const first = titulo(String(o.nombre || '').trim().split(/\s+/)[0] || '');
