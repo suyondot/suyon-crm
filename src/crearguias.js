@@ -348,9 +348,12 @@ export async function corregirDatos(env, o, b, userId) {
   }
   const keys = Object.keys(set);
   if (!keys.length) return false;
-  await env.DB.prepare(`UPDATE orders SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).bind(...keys.map((k) => set[k]), now(), o.id).run();
+  // Ya cambió algo: el error de Shalom de antes ya no vale (se vuelve a intentar)
+  set.guia_error = null;
+  const ks = Object.keys(set);
+  await env.DB.prepare(`UPDATE orders SET ${ks.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).bind(...ks.map((k) => set[k]), now(), o.id).run();
   const nom = { dni: 'DNI', celular: 'celular', nombre: 'nombre', sede: 'agencia', courier: 'courier' };
-  await addEvent(env, o.id, 'edicion', `Corrigió ${keys.map((k) => `${nom[k]} (${o[k] || 'vacío'} → ${set[k]})`).join(', ')} para crear la guía${b.verificado ? ` · DNI revisado en Shalom: ${b.verificado}` : ''}`, userId);
+  await addEvent(env, o.id, 'edicion', `Corrigió ${keys.filter((k) => nom[k]).map((k) => `${nom[k]} (${o[k] || 'vacío'} → ${set[k]})`).join(', ')} para crear la guía${b.verificado ? ` · DNI revisado en Shalom: ${b.verificado}` : ''}`, userId);
   return true;
 }
 
@@ -370,7 +373,7 @@ function datosDe(o) {
 
 async function guardarCreada(env, store, o, d, clave, doc, userId) {
   // El aviso «Guía enviada» (con la guía virtual) sale recién cuando Shalom reciba el paquete en la agencia de origen (rastreo)
-  await env.DB.prepare("UPDATE orders SET clave = ?, guia_ose = ?, guia_creando = NULL, aviso_espera = 1, notas = TRIM(COALESCE(notas,'') || CASE WHEN COALESCE(notas,'') = '' THEN '' ELSE char(10) END || ?) WHERE id = ?")
+  await env.DB.prepare("UPDATE orders SET clave = ?, guia_ose = ?, guia_creando = NULL, guia_error = NULL, guia_error_at = NULL, aviso_espera = 1, notas = TRIM(COALESCE(notas,'') || CASE WHEN COALESCE(notas,'') = '' THEN '' ELSE char(10) END || ?) WHERE id = ?")
     .bind(clave, d.ose_id ? String(d.ose_id) : null, `🔒 Clave de recojo: ${clave}`, o.id).run();
   const res = await linkGuide(env, store, o, { ord: String(d.guia), code: String(d.codigo || ''), fecha: new Date().toISOString(), isOlva: false, nombre: o.nombre, d: doc, via: '' }, userId);
   await addEvent(env, o.id, 'edicion', `Guía creada desde Control Total en Shalom Pro${d.precio != null ? ` (S/${d.precio})` : ''} · clave ${clave}`, userId).catch(() => {});
@@ -406,6 +409,7 @@ export async function crearGuias(env, items, userId) {
   const soltar = (o) => env.DB.prepare('UPDATE orders SET guia_creando = NULL WHERE id = ?').bind(o.id).run();
   const fallo = async (x, msg) => {
     await soltar(x.o);
+    await env.DB.prepare('UPDATE orders SET guia_error = ?, guia_error_at = ? WHERE id = ?').bind(limpiarError(msg).slice(0, 300), now(), x.o.id).run().catch(() => {});
     await addEvent(env, x.o.id, 'edicion', `No se pudo crear la guía en Shalom: ${msg}`, userId).catch(() => {});
     out.push({ order_id: x.o.id, store_id: x.store.id, ok: false, error: `Pedido #${x.o.number}: ${limpiarError(msg)}` });
   };
@@ -548,4 +552,36 @@ export async function guiasEnFila(env) {
     if (st) await notify(env, st.id, { kind: 'error', title: 'No se pudo crear una guía en Shalom', body: x.error }).catch(() => {});
   }
   return res;
+}
+
+// 🔁 DNI parecido (15 dic): cuando el DNI está mal escrito (un número de más, de menos o dos números al revés), se prueban
+// las variaciones con RENIEC (vía Shalom API; más adelante Factiliza) y se devuelven las que salen a nombre de la clienta.
+export function variacionesDni(dni) {
+  const d = dig(dni);
+  const out = new Set();
+  if (d.length === 9) for (let i = 0; i < 9; i++) out.add(d.slice(0, i) + d.slice(i + 1)); // un número de más
+  if (d.length === 7) for (let i = 0; i < 7; i++) out.add(d.slice(0, i + 1) + d[i] + d.slice(i + 1)); // se comió un número repetido
+  if (d.length === 8) {
+    for (let i = 0; i < 7; i++) out.add(d.slice(0, i) + d[i + 1] + d[i] + d.slice(i + 2)); // dos números al revés
+  }
+  out.delete(d);
+  return [...out].filter((x) => /^\d{8}$/.test(x)).slice(0, 12);
+}
+export async function dniParecidos(env, companyId, o, extra = []) {
+  const prueba = [...new Set([...extra.map(dig).filter((x) => /^\d{8}$/.test(x)), ...variacionesDni(o.dni)])].slice(0, 14);
+  const hallados = [];
+  let error = '';
+  for (const d of prueba) {
+    const r = await nombreDeDni(env, companyId, d).catch((e) => ({ error: e.message }));
+    if (r.nombre) {
+      const n = cuantasCoinciden(o.nombre, r.nombre);
+      if (n >= 1) hallados.push({ dni: d, nombre: r.nombre, coinciden: n });
+    } else if (r.error && /conectar|429|demasiadas/i.test(r.error)) {
+      error = r.error;
+      break;
+    }
+    if (!env.TEST_MODE) await new Promise((ok) => setTimeout(ok, 350));
+  }
+  hallados.sort((a, b) => b.coinciden - a.coinciden);
+  return { probados: prueba.length, hallados, error };
 }

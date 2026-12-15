@@ -1,0 +1,437 @@
+// 📦 Empaque de provincia (15 dic 2026, pedido de Jordan). Dentro de Despacho → Provincia:
+// 1) Se escanea cada paquete empacado (la cámara queda prendida: escanear, escanear, escanear) → ✅ Empacado.
+// 2) El tablero del día se arma solo: impresas, empacadas, las que faltan (con su motivo).
+// 3) «🚚 Registrar en Shalom» crea las guías SOLO de lo empacado (lo que no tiene stock no se registra).
+// 4) «⚠️ No se registró hoy»: cada problema con su motivo, para arreglarlo ahí (DNI, celular, nombre, agencia) y «💬 Abrir chat».
+let H;
+export function initEmpaque(ctx) {
+  H = ctx;
+}
+const E = { data: null, dia: '', box: null, fix: {}, abiertos: new Set(), reg: null, scan: null, firma: '' };
+const e = (s) => H.esc(s ?? '');
+const dig = (s) => String(s || '').replace(/\D/g, '');
+
+export async function renderEmpaque(box, dia) {
+  E.box = box;
+  if (E.dia !== dia) E.data = null;
+  E.dia = dia;
+  if (!E.data) box.innerHTML = '<div class="cobup"><span class="spin"></span> Armando el tablero…</div>';
+  else draw();
+  await cargar(true);
+}
+// Se llama cada 30 s: redibuja solo si cambió algo y nadie está escribiendo en una casilla
+export async function refrescarEmpaque() {
+  if (!E.box?.isConnected || E.reg || E.scan) return;
+  const a = document.activeElement;
+  if (a && E.box.contains(a) && a.matches('input,select,textarea')) return;
+  await cargar(false);
+}
+async function cargar(forzar) {
+  try {
+    const d = await H.api('GET', `/despacho/tablero?dia=${E.dia}`);
+    const firma = JSON.stringify([d.cuenta, d.filas.map((x) => [x.order_id, x.estado, x.motivo])]);
+    if (!forzar && firma === E.firma) return;
+    E.firma = firma;
+    E.data = d;
+  } catch (er) {
+    E.data = { error: er.message };
+  }
+  draw();
+}
+
+const ESTADO = {
+  registrada: ['✅ Registrada en Shalom', '#2E9E5E'],
+  por_registrar: ['📦 Empacada · falta registrar', '#2f6fd0'],
+  fila: ['⏳ En fila (Shalom pidió esperar)', '#c78a0a'],
+  olva: ['📦 Empacada · va por Olva', '#7a6a58'],
+  problema: ['⚠️ No se pudo registrar', '#c0392b'],
+  no_empacada: ['⏳ Impresa · falta empacar', '#c78a0a'],
+  no_sale: ['❌ No sale hoy', '#c0392b'],
+};
+
+function draw() {
+  const box = E.box;
+  if (!box?.isConnected) return;
+  const d = E.data;
+  if (!d) return;
+  if (d.error) {
+    box.innerHTML = `<div class="cobup">${e(d.error)}</div>`;
+    return;
+  }
+  const c = d.cuenta;
+  const f = (k) => d.filas.filter((x) => x.estado === k);
+  const pct = c.impresas ? Math.min(100, Math.round((c.empacadas / c.impresas) * 100)) : 0;
+  const problemas = f('problema');
+  const noEmp = f('no_empacada');
+  const noSale = f('no_sale');
+  const porReg = f('por_registrar');
+  box.innerHTML = `
+    <div class="empcards">
+      <div><b>${c.impresas}</b><span>🏷️ Impresas</span></div>
+      <div class="ok"><b>${c.empacadas}</b><span>📦 Empacadas</span></div>
+      <div class="${noEmp.length ? 'warn' : ''}"><b>${noEmp.length}</b><span>⏳ Faltan empacar</span></div>
+      <div class="ok"><b>${c.registradas}</b><span>🚚 En Shalom</span></div>
+      <div class="${problemas.length + noSale.length ? 'bad' : ''}"><b>${problemas.length + noSale.length}</b><span>⚠️ No salen / no se registraron</span></div>
+    </div>
+    <div class="empbar"><div style="width:${pct}%"></div><span>${c.empacadas} de ${c.impresas} empacadas${c.impresas ? ` (${pct} %)` : ''}</span></div>
+    <div class="empacts">
+      <button class="iconbtn btn-solid empbig" data-escan>📷 Escanear paquetes empacados</button>
+      ${d.puede_registrar ? `<button class="iconbtn btn-solid empbig empreg" data-ereg ${porReg.length ? '' : 'disabled'}>🚚 Registrar en Shalom ${porReg.length} empacado${porReg.length === 1 ? '' : 's'}</button>` : ''}
+    </div>
+    <small class="muted">Escanea la etiqueta de cada paquete ya cerrado: queda ✅ Empacado y la cámara sigue prendida para el siguiente. A Shalom solo se registran los empacados: lo que no tiene stock no se registra.</small>
+    ${E.reg ? `<div class="empres">${E.reg}</div>` : ''}
+    ${seccion('⚠️ No se registró hoy', problemas, 'Estas se empacaron pero Shalom no las aceptó o les falta un dato. Arréglalo aquí y toca «🔄 Registrar».', true)}
+    ${seccion('❌ No salen hoy', noSale, 'Se imprimió la etiqueta pero se marcó que no sale (falta stock, canceló o se reprogramó).')}
+    ${seccion('⏳ Impresas que faltan empacar', noEmp, 'Tienen etiqueta pero todavía no se escanearon. Si no van a salir, marca el motivo.')}
+    ${seccion('⏳ En fila', f('fila'), 'Shalom pidió esperar: el sistema las crea solo en unos minutos.')}
+    ${seccion('📦 Por registrar', porReg, '')}
+    ${seccion('📦 Olva', f('olva'), 'Olva no se registra desde aquí: sube su boleta en Provincia → 🧾 Boleta de Olva.')}
+    ${seccion('✅ Registradas en Shalom', f('registrada'), '', false, true)}`;
+  bind();
+}
+
+function seccion(titulo, xs, ayuda, arreglar = false, cerrada = false) {
+  if (!xs.length) return '';
+  const k = titulo;
+  const abierta = cerrada ? E.abiertos.has(k) : !E.abiertos.has(`-${k}`);
+  return `<details class="empsec" ${abierta ? 'open' : ''} data-esec="${e(k)}" data-ecerrada="${cerrada ? 1 : 0}"><summary><b>${titulo}</b> <span class="n">${xs.length}</span></summary>
+    ${ayuda ? `<small class="muted">${ayuda}</small>` : ''}
+    ${xs.map((x) => filaHtml(x, arreglar)).join('')}</details>`;
+}
+
+function filaHtml(x, arreglar) {
+  const es = ESTADO[x.estado] || ['', '#999'];
+  const fx = E.fix[x.order_id] || {};
+  const fixbox = arreglar && x.estado === 'problema' ? cajaArreglo(x, fx) : '';
+  return `<div class="emprow" data-eid="${x.order_id}">
+    <div class="empinfo">
+      <div><b>#${x.number} ${e(x.nombre || '—')}</b> <span class="muted">· ${e(x.tienda)}</span></div>
+      <div class="muted">${x.courier === 'olva' ? 'Olva' : 'Shalom'}: ${e(x.sede || '—')} · DNI ${e(x.dni || '—')} · ${e(x.celular || '—')}</div>
+      <div><span class="dtag" style="border-color:${es[1]};color:${es[1]}">${es[0]}</span>${x.guia ? ` <span class="dtag">🧾 ${e(x.guia)}</span>` : ''}</div>
+      ${x.motivo ? `<div class="empmot">${e(x.motivo)}</div>` : ''}
+    </div>
+    <div class="empbtns">
+      ${x.chat_id ? `<button class="iconbtn sm" data-echat="${x.store_id}:${x.chat_id}">💬 Abrir chat</button>` : ''}
+      ${x.estado === 'no_empacada' ? ['stock', 'cancelo', 'reprog'].map((k) => `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:${k}">${{ stock: '❌ Falta stock', cancelo: '🚫 Canceló', reprog: '📅 Reprogramado' }[k]}</button>`).join('') + `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:salio">✅ Ya se empacó</button>` : ''}
+      ${x.estado === 'no_sale' ? `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:salio">✅ Sí se empacó</button>` : ''}
+    </div>
+    ${fixbox}
+  </div>`;
+}
+
+function cajaArreglo(x, fx) {
+  const pideAg = x.falta.includes('agencia');
+  const pideDni = x.falta.includes('DNI') || /dni|document|reniec|destinatario|persona/i.test(x.motivo);
+  const chips = (arr, k) => (arr || []).map((n) => `<button class="chip" data-esug="${x.order_id}:${k}:${n}">${n}</button>`).join('');
+  return `<div class="empfix">
+    <div class="empfixrow">
+      <label>DNI / carnet <input data-ef="${x.order_id}:dni" value="${e(fx.dni ?? x.dni)}" inputmode="numeric" maxlength="12"></label>
+      <label>Celular <input data-ef="${x.order_id}:celular" value="${e(fx.celular ?? x.celular)}" inputmode="numeric" maxlength="11"></label>
+      <label class="wide">Nombre y apellidos <input data-ef="${x.order_id}:nombre" value="${e(fx.nombre ?? x.nombre)}"></label>
+    </div>
+    ${x.sugerencias?.dni?.length || x.sugerencias?.celular?.length ? `<div class="empsug"><small>Lo que ella escribió en su chat:</small> ${chips(x.sugerencias.dni, 'dni')}${chips(x.sugerencias.celular, 'celular')}</div>` : ''}
+    ${pideAg ? `<div class="empfixrow"><label class="wide">Buscar agencia de Shalom <input data-eagq="${x.order_id}" value="${e(fx.agq || '')}" placeholder="Ciudad o distrito"></label><button class="iconbtn sm" data-eagb="${x.order_id}">🔎 Buscar</button></div>
+      ${fx.ags ? `<div class="empsug">${fx.ags.length ? fx.ags.map((a) => `<button class="chip ${fx.agencia === a.id ? 'on' : ''}" data-eag="${x.order_id}:${a.id}" title="${e(a.address)}">📍 ${e(a.sede)} <small>${e(a.lugar)}</small></button>`).join('') : '<small>No encontré agencias con eso.</small>'}</div>` : ''}` : ''}
+    ${fx.msg ? `<div class="empmsg">${fx.msg}</div>` : ''}
+    <div class="empfixbtns">
+      ${pideDni || dig(fx.dni ?? x.dni).length === 8 ? `<button class="iconbtn sm" data-erev="${x.order_id}">🔎 ¿De quién es el DNI?</button><button class="iconbtn sm" data-epar="${x.order_id}">🔁 Buscar DNI parecido</button>` : ''}
+      <button class="iconbtn sm btn-solid" data-eok="${x.order_id}">✅ Guardar y registrar</button>
+    </div>
+  </div>`;
+}
+
+const filaDe = (id) => E.data?.filas.find((x) => x.order_id === Number(id));
+function leerFix(id) {
+  const fx = (E.fix[id] = E.fix[id] || {});
+  for (const i of E.box.querySelectorAll(`[data-ef^="${id}:"]`)) fx[i.dataset.ef.split(':')[1]] = i.value.trim();
+  const q = E.box.querySelector(`[data-eagq="${id}"]`);
+  if (q) fx.agq = q.value.trim();
+  return fx;
+}
+
+function bind() {
+  const box = E.box;
+  box.ontoggle = null;
+  for (const dt of box.querySelectorAll('details.empsec')) {
+    dt.addEventListener('toggle', () => {
+      const k = dt.dataset.esec;
+      if (dt.dataset.ecerrada === '1') dt.open ? E.abiertos.add(k) : E.abiertos.delete(k);
+      else dt.open ? E.abiertos.delete(`-${k}`) : E.abiertos.add(`-${k}`);
+    });
+  }
+  box.oninput = (ev) => {
+    const t = ev.target;
+    if (t.dataset.ef || t.dataset.eagq) leerFix(Number((t.dataset.ef || t.dataset.eagq).split(':')[0]));
+  };
+  box.onkeydown = (ev) => {
+    if (ev.key !== 'Enter') return;
+    const t = ev.target;
+    if (t.dataset.eagq) box.querySelector(`[data-eagb="${t.dataset.eagq}"]`)?.click();
+  };
+  box.onclick = async (ev) => {
+    const t = ev.target.closest('button');
+    if (!t) return;
+    if (t.hasAttribute('data-escan')) return abrirEscaner();
+    if (t.hasAttribute('data-ereg')) return registrar(E.data.filas.filter((x) => x.estado === 'por_registrar'));
+    if (t.dataset.echat) {
+      const [s, ch] = t.dataset.echat.split(':').map(Number);
+      return H.openIn(s, ch, 'validado');
+    }
+    if (t.dataset.emark) {
+      const [order_id, store_id, estado] = t.dataset.emark.split(':');
+      let nota = '';
+      if (estado !== 'salio') {
+        nota = prompt(estado === 'stock' ? '¿Qué falta? (ej. «M Negro»)' : estado === 'reprog' ? '¿Para cuándo? (opcional)' : '¿Algún detalle? (opcional)');
+        if (nota === null) return;
+      }
+      try {
+        await H.api('POST', '/despacho/marcar', { order_id, store_id, estado, nota });
+        return cargar(true);
+      } catch (er) {
+        return H.toast(er.message);
+      }
+    }
+    if (t.dataset.esug) {
+      const [id, k, n] = t.dataset.esug.split(':');
+      leerFix(id)[k] = n;
+      return draw();
+    }
+    if (t.dataset.eagb) {
+      const id = Number(t.dataset.eagb);
+      const fx = leerFix(id);
+      if (!fx.agq) return H.toast('Escribe la ciudad o el distrito.');
+      try {
+        fx.ags = (await H.api('GET', `/guias-pro/agencias?q=${encodeURIComponent(fx.agq)}`)).agencias.slice(0, 12);
+      } catch (er) {
+        fx.msg = e(er.message);
+      }
+      return draw();
+    }
+    if (t.dataset.eag) {
+      const [id, ag] = t.dataset.eag.split(':').map(Number);
+      const fx = leerFix(id);
+      fx.agencia = ag;
+      const a = fx.ags?.find((y) => y.id === ag);
+      fx.msg = a ? `📍 Elegiste <b>${e(a.sede)}</b> · ${e(a.address)}` : '';
+      return draw();
+    }
+    if (t.dataset.erev) return revisarDni(Number(t.dataset.erev), t);
+    if (t.dataset.epar) return parecidos(Number(t.dataset.epar), t);
+    if (t.dataset.eusar) {
+      const [id, k, ...v] = t.dataset.eusar.split(':');
+      leerFix(id)[k] = v.join(':');
+      return draw();
+    }
+    if (t.dataset.eok) return guardar(Number(t.dataset.eok), t);
+  };
+}
+
+async function revisarDni(id, btn) {
+  const x = filaDe(id);
+  const fx = leerFix(id);
+  const dni = dig(fx.dni ?? x.dni);
+  if (dni.length !== 8) return H.toast('El DNI tiene 8 números.');
+  btn.disabled = true;
+  btn.textContent = '⏳ Revisando…';
+  try {
+    const r = await H.api('POST', '/guias-pro/datos', { order_id: id, store_id: x.store_id, dni });
+    const n = r.reniec;
+    fx.msg = n?.nombre
+      ? `🪪 El DNI ${dni} es de <b>${e(n.nombre)}</b> ${n.coinciden >= 2 ? '· ✅ coincide' : `· ⚠️ el pedido dice «${e(x.nombre)}»`} <button class="iconbtn sm" data-eusar="${id}:nombre:${e(n.nombre)}">Usar este nombre</button>`
+      : `⚠️ ${e(n?.error || 'No encontré ese DNI.')}`;
+    if (n?.nombre) fx.ok_dni = n.nombre;
+  } catch (er) {
+    fx.msg = `⚠️ ${e(er.message)}`;
+  }
+  draw();
+}
+
+async function parecidos(id, btn) {
+  const x = filaDe(id);
+  leerFix(id);
+  btn.disabled = true;
+  btn.textContent = '⏳ Probando DNIs parecidos…';
+  const fx = E.fix[id];
+  try {
+    const r = await H.api('POST', '/guias-pro/dni-parecido', { order_id: id, store_id: x.store_id });
+    if (r.hallados.length) {
+      fx.msg = `Encontré ${r.hallados.length === 1 ? 'este DNI' : 'estos DNIs'} a nombre de ella:<br>${r.hallados
+        .map((h) => `<button class="chip" data-eusar="${id}:dni:${h.dni}">🪪 ${h.dni} · ${e(h.nombre)}</button>`)
+        .join(' ')}<br><small>Toca el correcto y luego «✅ Guardar y registrar».</small>`;
+    } else fx.msg = r.error ? `⚠️ ${e(r.error)}` : `Probé ${r.probados} DNIs parecidos y ninguno sale a nombre de ella. Pídeselo por el chat (💬 Abrir chat).`;
+  } catch (er) {
+    fx.msg = `⚠️ ${e(er.message)}`;
+  }
+  draw();
+}
+
+async function guardar(id, btn) {
+  const x = filaDe(id);
+  const fx = leerFix(id);
+  btn.disabled = true;
+  btn.textContent = '⏳ Guardando…';
+  try {
+    const b = { order_id: id, store_id: x.store_id, guardar: true, verificado: fx.ok_dni || undefined };
+    for (const k of ['dni', 'celular', 'nombre']) if (fx[k] != null && fx[k] !== String(x[k] ?? '')) b[k] = fx[k];
+    if (fx.agencia) b.agencia = fx.agencia;
+    await H.api('POST', '/guias-pro/datos', b);
+    delete E.fix[id];
+    await registrar([x]);
+  } catch (er) {
+    fx.msg = `⚠️ ${e(er.message)}`;
+    draw();
+  }
+}
+
+// Registra en Shalom de 10 en 10 (el servidor solo acepta lo que está ✅ empacado)
+async function registrar(xs) {
+  if (!xs.length) return;
+  if (xs.length > 1 && !confirm(`¿Registrar ${xs.length} guías en Shalom? Solo van los paquetes que ya escaneaste como empacados.`)) return;
+  const ok = [];
+  const mal = [];
+  const fila = [];
+  for (let i = 0; i < xs.length; i += 10) {
+    E.reg = `<span class="spin"></span> Registrando en Shalom… ${Math.min(i, xs.length)} de ${xs.length}`;
+    draw();
+    try {
+      const r = await H.api('POST', '/despacho/registrar', { items: xs.slice(i, i + 10).map((x) => ({ order_id: x.order_id, store_id: x.store_id })) });
+      for (const y of r.resultados) (y.ok ? ok : y.fila ? fila : mal).push(y);
+    } catch (er) {
+      mal.push({ error: er.message });
+    }
+  }
+  E.reg = null;
+  const msg = [ok.length ? `✅ ${ok.length} registrada${ok.length === 1 ? '' : 's'} en Shalom` : '', fila.length ? `⏳ ${fila.length} en fila (el sistema las crea solo)` : '', mal.length ? `⚠️ ${mal.length} no se pudo: revisa «No se registró hoy»` : ''].filter(Boolean).join(' · ');
+  H.toast(msg || 'Listo');
+  await cargar(true);
+}
+
+/* ---------- 📷 Escáner seguido: escanear, escanear, escanear ---------- */
+let audio = null;
+function pito(bien = true) {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator();
+    const g = audio.createGain();
+    o.frequency.value = bien ? 880 : 220;
+    g.gain.value = 0.15;
+    o.connect(g).connect(audio.destination);
+    o.start();
+    o.stop(audio.currentTime + (bien ? 0.12 : 0.35));
+  } catch {}
+  if (navigator.vibrate) navigator.vibrate(bien ? 60 : [80, 60, 80]);
+}
+function cargarJS(url, global) {
+  if (window[global]) return Promise.resolve();
+  return new Promise((ok, ko) => {
+    const s = document.createElement('script');
+    s.src = url;
+    s.onload = ok;
+    s.onerror = () => ko(new Error('No se pudo cargar el lector.'));
+    document.head.appendChild(s);
+  });
+}
+
+async function abrirEscaner() {
+  cerrarEscaner();
+  const ov = document.createElement('div');
+  ov.className = 'despscanov';
+  ov.innerHTML = `<div class="despscanbox empscan">
+      <div class="desphead"><b>📦 Escanear empacados</b><button class="iconbtn sm" data-sx>Listo, cerrar</button></div>
+      <div class="empcont"><b>${E.data?.cuenta?.empacadas || 0}</b> de ${E.data?.cuenta?.impresas || 0} empacadas</div>
+      <video playsinline muted></video>
+      <div class="despmanual"><input placeholder="O escribe el código (ej. M9EPXB)" maxlength="12"><button class="iconbtn sm" data-sman>Marcar</button></div>
+      <div class="empult"></div>
+    </div>`;
+  document.body.appendChild(ov);
+  const video = ov.querySelector('video');
+  E.scan = { ov, video, stream: null, vistos: new Map(), ocupado: false };
+  ov.onclick = (ev) => {
+    const t = ev.target.closest('button');
+    if (!t) return;
+    if (t.hasAttribute('data-sx')) return cerrarEscaner();
+    if (t.hasAttribute('data-sman')) {
+      const i = ov.querySelector('.despmanual input');
+      leido(i.value);
+      i.value = '';
+    }
+  };
+  ov.querySelector('.despmanual input').onkeydown = (ev) => {
+    if (ev.key === 'Enter') {
+      leido(ev.target.value);
+      ev.target.value = '';
+    }
+  };
+  try {
+    E.scan.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    video.srcObject = E.scan.stream;
+    await video.play();
+  } catch {
+    ov.querySelector('.empult').innerHTML = '<div class="cobup">No se pudo abrir la cámara. Da permiso de cámara, o escribe el código de la etiqueta.</div>';
+    return;
+  }
+  let det = null;
+  if ('BarcodeDetector' in window) {
+    try {
+      det = new window.BarcodeDetector({ formats: ['qr_code'] });
+    } catch {}
+  }
+  if (!det) await cargarJS('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js', 'jsQR').catch(() => {});
+  const cv = document.createElement('canvas');
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  const loop = async () => {
+    if (!E.scan || E.scan.video !== video) return;
+    if (!E.scan.ocupado && video.readyState >= 2) {
+      let code = '';
+      try {
+        if (det) code = (await det.detect(video))[0]?.rawValue || '';
+        else if (window.jsQR) {
+          cv.width = video.videoWidth;
+          cv.height = video.videoHeight;
+          ctx.drawImage(video, 0, 0);
+          code = window.jsQR(ctx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height)?.data || '';
+        }
+      } catch {}
+      if (code) await leido(code);
+    }
+    setTimeout(loop, 200);
+  };
+  loop();
+}
+
+async function leido(code) {
+  const s = E.scan;
+  if (!s) return;
+  const k = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (k.length < 4) return;
+  // El mismo código frente a la cámara: no se repite en 4 s
+  if (s.vistos.get(k) > Date.now() - 4000) return;
+  s.vistos.set(k, Date.now());
+  s.ocupado = true;
+  const ult = s.ov.querySelector('.empult');
+  try {
+    const r = await H.api('POST', '/despacho/empacar', { code: k, dia: E.dia });
+    const p = r.pedido;
+    pito(!p.lima);
+    ult.insertAdjacentHTML(
+      'afterbegin',
+      `<div class="empok ${r.ya ? 'ya' : ''} ${p.lima ? 'lima' : ''}">${p.lima ? '⚠️ Es de LIMA' : r.ya ? '↺ Ya estaba empacado' : '✅ Empacado'} · <b>#${p.number} ${e(p.nombre)}</b> <span>${e(p.sede)} · ${e(p.tienda)}</span></div>`
+    );
+    s.ov.querySelector('.empcont').innerHTML = `<b>${r.cuenta.empacadas}</b> de ${r.cuenta.impresas} empacadas`;
+  } catch (er) {
+    pito(false);
+    ult.insertAdjacentHTML('afterbegin', `<div class="empok mal">⚠️ ${e(er.message)}</div>`);
+  }
+  while (ult.children.length > 8) ult.lastElementChild.remove();
+  s.ocupado = false;
+}
+
+export function cerrarEscaner() {
+  if (!E.scan) return;
+  try {
+    E.scan.stream?.getTracks().forEach((t) => t.stop());
+  } catch {}
+  E.scan.ov.remove();
+  E.scan = null;
+  if (E.box?.isConnected) cargar(true);
+}

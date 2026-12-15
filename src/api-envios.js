@@ -12,10 +12,11 @@ import { controlGuias } from './control-guias.js';
 import { misTiendas } from './api-reportes.js';
 import { guardarFotoGuia, mandarFotoGuia } from './guias.js';
 import { windowOpen, titulo } from './util.js';
-import { porCrear, crearGuias, cfgEfectivo, claveDelDia, filaCrear, nombreDeDni, cuantasCoinciden, corregirDatos, pedidoParaGuia, agenciaCorta, buscarAgenciasFlex } from './crearguias.js';
+import { porCrear, crearGuias, cfgEfectivo, claveDelDia, filaCrear, nombreDeDni, cuantasCoinciden, corregirDatos, pedidoParaGuia, agenciaCorta, buscarAgenciasFlex, dniParecidos, numerosDelChat } from './crearguias.js';
 import { shpInstanceFor, shpKeyFor } from './shalompro.js';
 import { leerBoleta, cruzarOlva } from './olva-boleta.js';
 import { guardarPend, resolverPend, marcarPend, listaPend } from './guias-pend.js';
+import { tableroProv, empacar } from './empaque-prov.js';
 import { listarDespacho, porImprimir, prepararEtiquetas, pedidoPorQR, marcarDespacho, diasDespacho, listaFotos, guardarFoto } from './despacho.js';
 import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, linkGuide, candidatosGuia, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
 
@@ -447,6 +448,53 @@ r.post('/despacho/marcar', async (c) => {
   if (res.error) fail(400, res.error);
   return c.json(res);
 });
+// 📦 Empaque de provincia (15 dic): escanear = empacado; tablero del día; registrar en Shalom SOLO lo empacado
+const hoyLima = () => localDay(Date.now(), 'America/Lima');
+r.post('/despacho/empacar', async (c) => {
+  const u = await requireUser(c);
+  const { stores } = await tiendasDespacho(c);
+  const b = await body(c);
+  const res = await empacar(c.env, stores, b.code, u.id, /^\d{4}-\d{2}-\d{2}$/.test(b.dia || '') ? b.dia : hoyLima());
+  if (res.error) fail(404, res.error);
+  return c.json(res);
+});
+r.get('/despacho/tablero', async (c) => {
+  await requireUser(c);
+  const { stores } = await tiendasDespacho(c);
+  const dia = /^\d{4}-\d{2}-\d{2}$/.test(c.req.query('dia') || '') ? c.req.query('dia') : hoyLima();
+  const t = await tableroProv(c.env, stores, dia);
+  // Registrar en Shalom: solo quien puede crear guías (no la empaquetadora)
+  let puede = false;
+  try {
+    puede = (await tiendasGuias(c)).length > 0;
+  } catch {}
+  return c.json({ ...t, puede_registrar: puede });
+});
+r.post('/despacho/registrar', async (c) => {
+  const u = await requireUser(c);
+  const todas = await tiendasGuias(c);
+  const b = await body(c);
+  const ids = (Array.isArray(b.items) ? b.items : []).slice(0, 20);
+  const items = [];
+  for (const x of ids) {
+    const st = todas.find((s) => s.id === Number(x.store_id));
+    if (!st) continue;
+    const o = await c.env.DB.prepare("SELECT id, desp FROM orders WHERE id = ? AND store_id = ? AND modo = 'agencia'").bind(Number(x.order_id), st.id).first();
+    // Candado de Jordan: solo lo que se empacó (escaneado) se registra en Shalom
+    if (o?.desp === 'salio') items.push({ order_id: o.id, store: st });
+  }
+  if (!items.length) fail(400, 'No hay paquetes empacados para registrar.');
+  const res = await crearGuias(c.env, items, u.id);
+  const tocadas = new Set();
+  for (const x of res) {
+    if (!x.ok) continue;
+    tocadas.add(x.store_id);
+    const st = todas.find((s) => s.id === x.store_id);
+    if (x.track && st) c.executionCtx.waitUntil(getOrder(c.env, x.order_id).then((o) => trackOrder(c.env, st, o, u.id)).catch(() => {}));
+  }
+  for (const id of tocadas) await bump(c.env, id);
+  return c.json({ resultados: res.map((x) => ({ ...x, tienda: todas.find((s) => s.id === x.store_id)?.name || '' })) });
+});
 // 🖼 Fotos de referencia de los productos (las suben dueños y dueños de tienda; las ve todo el equipo de despacho)
 r.get('/despacho/fotos', async (c) => {
   await requireUser(c);
@@ -552,6 +600,18 @@ r.post('/guias-pro/datos', async (c) => {
   o = await pedidoParaGuia(c.env, o.id, st.id);
   await bump(c.env, st.id);
   return c.json({ ok: true, fila: { ...(await filaCrear(c.env, o, st.name)), company_id: st.company_id } });
+});
+// 🔁 Probar DNIs parecidos (un número de más, dos al revés, o los que ella escribió en su chat)
+r.post('/guias-pro/dni-parecido', async (c) => {
+  await requireUser(c);
+  const todas = await tiendasGuias(c);
+  const b = await body(c);
+  const st = todas.find((s) => s.id === Number(b.store_id));
+  if (!st) fail(404, 'No encontré esa tienda.');
+  const o = await pedidoParaGuia(c.env, Number(b.order_id), st.id);
+  if (!o) fail(404, 'No encontré ese pedido.');
+  const sug = o.chat_id ? await numerosDelChat(c.env, o.chat_id, o).catch(() => null) : null;
+  return c.json(await dniParecidos(c.env, st.company_id, o, sug?.dni || []));
 });
 // Buscar agencias de Shalom para arreglar la sede de un pedido (✏️ en Crear guías)
 r.get('/guias-pro/agencias', async (c) => {

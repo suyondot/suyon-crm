@@ -1070,6 +1070,17 @@ export const MIGRATIONS = [
       `CREATE UNIQUE INDEX IF NOT EXISTS desp_fotos_k ON desp_fotos (store_id, producto, color)`,
     ],
   },
+  {
+    id: 64,
+    name: 'guia_error',
+    // 15 dic 2026: por qué no se pudo crear la guía en Shalom (tablero de empaque de provincia)
+    sql: [
+      `ALTER TABLE orders ADD COLUMN guia_error TEXT`,
+      `ALTER TABLE orders ADD COLUMN guia_error_at INTEGER`,
+      `CREATE INDEX IF NOT EXISTS orders_desp_at ON orders (desp_at) WHERE desp_at IS NOT NULL`,
+      `CREATE INDEX IF NOT EXISTS orders_etiqueta_at ON orders (etiqueta_at) WHERE etiqueta_at IS NOT NULL`,
+    ],
+  },
 ];
 
 let ready = null;

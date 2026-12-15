@@ -1915,3 +1915,40 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .cprenda input[data-k="cantidad"]{width:58px;flex:none}.cprenda select{width:88px;flex:none}.cprenda input[data-k="color"]{flex:1}
 .cprenda .cpmalin{border-color:#c0392b;background:#fdecea}
 .despform{font-size:13.5px;margin:4px 0}.despform summary{cursor:pointer;font-weight:600}.despform pre{white-space:pre-wrap;background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:8px;margin:6px 0 0;font:14px/1.45 inherit}
+
+/* 📦 Empaque de provincia (15 dic) */
+.despvista{margin:8px 0}
+.empcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:10px 0}
+.empcards>div{background:var(--card,#fff);border:1px solid var(--line,#e6ddd3);border-radius:12px;padding:10px;display:flex;flex-direction:column}
+.empcards b{font-size:1.6rem}
+.empcards span{font-size:.8rem;opacity:.8}
+.empcards .ok b{color:#2E9E5E}.empcards .warn b{color:#c78a0a}.empcards .bad b{color:#c0392b}
+.empbar{position:relative;height:26px;border-radius:13px;background:var(--line,#eee);overflow:hidden;margin:6px 0 10px}
+.empbar>div{height:100%;background:#2E9E5E;transition:width .4s}
+.empbar span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:.85rem}
+.empacts{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.empbig{padding:12px 16px;font-size:1rem}
+.empreg{background:#2f6fd0;border-color:#2f6fd0}
+.empres{margin:10px 0;padding:10px;border-radius:10px;background:#eef4ff}
+.empsec{margin:12px 0;border:1px solid var(--line,#e6ddd3);border-radius:12px;padding:8px 10px;background:var(--card,#fff)}
+.empsec summary{cursor:pointer;padding:4px 0}
+.empsec .n{background:var(--line,#eee);border-radius:10px;padding:1px 8px;font-size:.8rem;margin-left:4px}
+.emprow{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;border-top:1px solid var(--line,#eee);padding:8px 0}
+.empinfo{flex:1 1 260px;min-width:0}
+.empmot{color:#c0392b;font-size:.85rem;margin-top:3px}
+.empbtns{display:flex;gap:6px;flex-wrap:wrap;align-items:flex-start}
+.empfix{flex:1 1 100%;background:#fff8ef;border:1px dashed #e0b98a;border-radius:10px;padding:8px}
+.empfixrow{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:6px}
+.empfixrow label{display:flex;flex-direction:column;font-size:.78rem;flex:1 1 120px}
+.empfixrow label.wide{flex:2 1 220px}
+.empfixrow input{padding:6px 8px;border:1px solid var(--line,#ddd);border-radius:8px;font-size:.95rem}
+.empsug{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:4px 0}
+.empsug .chip.on{background:#2E9E5E;color:#fff}
+.empmsg{margin:6px 0;font-size:.88rem}
+.empfixbtns{display:flex;gap:6px;flex-wrap:wrap}
+.empscan .empcont{text-align:center;font-size:1.1rem;margin:6px 0}
+.empscan .empcont b{font-size:1.8rem;color:#2E9E5E}
+.empult{display:flex;flex-direction:column;gap:4px;margin-top:8px;max-height:30vh;overflow:auto}
+.empok{padding:6px 8px;border-radius:8px;background:#e7f6ec;font-size:.9rem}
+.empok span{opacity:.75;font-size:.8rem}
+.empok.ya{background:#f1f1f1}.empok.lima{background:#fff1d6}.empok.mal{background:#fdecea;color:#c0392b}

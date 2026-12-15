@@ -2,11 +2,13 @@
 // en la etiquetera (PDF de 76 × 100 mm, el formato que se probó en la 4BARCODE / RedPOS), escanear con el celular para
 // marcar ✅ Salió / ❌ Falta stock / 🚫 Canceló / 📅 Reprogramado, y control por día de qué salió y qué no.
 // Lima: los dueños marcan Entregado / No entregado / Reprogramado.
+import { initEmpaque, renderEmpaque, refrescarEmpaque, cerrarEscaner as cerrarEmpaque } from './empaque.js';
 let H;
 export function initDespacho(ctx) {
   H = ctx;
+  initEmpaque(ctx);
 }
-const D = { modo: 'prov', desde: '', hasta: '', data: null, sel: new Set(), f: 'todo', cargando: false, atras: true, scan: null, nuevos: new Set(), timer: null, imprimiendo: false };
+const D = { modo: 'prov', desde: '', hasta: '', data: null, sel: new Set(), f: 'todo', cargando: false, atras: true, scan: null, nuevos: new Set(), timer: null, imprimiendo: false, vista: 'etiquetas' };
 const e = (s) => H.esc(s ?? '');
 const DAY = 864e5;
 const hoyK = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
@@ -31,7 +33,9 @@ export async function renderDespacho(content) {
   clearInterval(D.timer);
   D.timer = setInterval(() => {
     if (!document.body.contains(content.querySelector('#despbody'))) return clearInterval(D.timer);
-    if (!document.hidden && !D.imprimiendo && !document.querySelector('.despscanov')) refrescar(content);
+    if (document.hidden || D.imprimiendo || document.querySelector('.despscanov')) return;
+    if (D.modo === 'prov' && D.vista === 'empaque') refrescarEmpaque();
+    else refrescar(content);
   }, 30e3);
 }
 
@@ -153,6 +157,19 @@ function draw(content) {
   const vis = filtrar(lista);
   const visA = D.atras ? filtrar(d.atras) : [];
   const nsel = D.sel.size;
+  const head = `
+    <div class="desphead">
+      <div class="seg"><button data-dm="prov" aria-pressed="${!lima}">🚚 Provincia${d.por_imprimir?.prov ? ` <span class="despnb">${d.por_imprimir.prov} por imprimir</span>` : ''}</button><button data-dm="lima" aria-pressed="${lima}">🛵 Lima${d.por_imprimir?.lima ? ` <span class="despnb">${d.por_imprimir.lima} por imprimir</span>` : ''}</button></div>
+      <span class="desphbtns"><button class="iconbtn" data-dfotos>🖼️ Fotos de productos</button><button class="iconbtn btn-solid despscan" data-dscan>📷 Escanear QR</button></span>
+    </div>
+    ${lima ? '' : `<div class="seg despvista"><button data-dv="etiquetas" aria-pressed="${D.vista !== 'empaque'}">🏷️ Etiquetas</button><button data-dv="empaque" aria-pressed="${D.vista === 'empaque'}">📦 Empaque y registro en Shalom</button></div>`}
+    <div class="despdays">${dias}</div>`;
+  if (!lima && D.vista === 'empaque') {
+    box.innerHTML = `${head}<div id="empbox"></div>`;
+    bind(content);
+    renderEmpaque(box.querySelector('#empbox'), D.desde);
+    return;
+  }
   box.innerHTML = `
     <div class="desphead">
       <div class="seg"><button data-dm="prov" aria-pressed="${!lima}">🚚 Provincia${d.por_imprimir?.prov ? ` <span class="despnb">${d.por_imprimir.prov} por imprimir</span>` : ''}</button><button data-dm="lima" aria-pressed="${lima}">🛵 Lima${d.por_imprimir?.lima ? ` <span class="despnb">${d.por_imprimir.lima} por imprimir</span>` : ''}</button></div>
@@ -231,6 +248,10 @@ function bind(content) {
       D.modo = t.dataset.dm;
       D.f = 'todo';
       return cargar(content);
+    }
+    if (t.dataset.dv) {
+      D.vista = t.dataset.dv;
+      return draw(content);
     }
     if (t.dataset.dday) {
       D.desde = D.hasta = t.dataset.dday;
@@ -641,6 +662,7 @@ async function achicar(file) {
 }
 
 export function cerrarScanner() {
+  cerrarEmpaque();
   if (!D.scan) return;
   try {
     D.scan.stream?.getTracks().forEach((t) => t.stop());

@@ -157,6 +157,7 @@ const meta = http.createServer(async (req, res) => {
       if (x.recipientDoc === '43330077' && !globalThis.__vez429) { globalThis.__vez429 = 1; return { index: i, success: false, error: 'SearchRecipient failed (429): {"success":false,"message":"Demasiadas solicitudes. Intentelo de nuevo más tarde."}' }; }
       if (x.recipientDoc === '43330099' && (globalThis.__vez429b = (globalThis.__vez429b || 0) + 1) <= 3) return { index: i, success: false, error: 'SearchRecipient failed (429): Demasiadas solicitudes' };
       if (x.recipientDoc === '43330088') return { index: i, success: false, error: 'SavePerson failed (422): {"success":false,"message":"El nombre es obligatorio."}' };
+      if (x.recipientDoc === '433300009') return { index: i, success: false, error: 'SearchRecipient failed (422): {"success":false,"message":"Documento de identidad no válido."}' };
       return { index: i, success: true, recipientDoc: x.recipientDoc, data: { guia: 50000000 + i, codigo: 'BKX' + i, ose_id: 900 + i, clave: body.securityCode } };
     }) });
     if (p === 'shpro/track/voucher') {
@@ -3160,6 +3161,41 @@ try {
         assert.equal(mk.pedido.desp, 'salio');
         const d2 = await call('GET', '/api/despacho?modo=prov');
         assert.equal([...d2.lista, ...d2.atras].find((y) => y.order_id === oid)?.desp, 'salio');
+        // 📦 Empaque de provincia: escanear = empacado; a Shalom solo se registra lo empacado; lo que falla queda con su motivo
+        const fe = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Rosa Quispe Tablero\nDNI: 433300009\nCel: 912 000 061\n\nShalom: Puno Centro\nNombre: Fede Sin Empacar\nDNI: 43330112\nCel: 912 000 062' });
+        const [eid, fid] = fe.resultados.map((y) => y.id);
+        const et2 = await call('POST', '/api/despacho/etiquetas', { pedidos: [{ order_id: eid, store_id: sid }, { order_id: fid, store_id: sid }] });
+        const qrE = et2.pedidos.find((y) => y.order_id === eid).qr;
+        const em = await call('POST', '/api/despacho/empacar', { code: qrE });
+        assert.equal(em.ok, true, JSON.stringify(em));
+        assert.ok(!em.ya && em.cuenta.empacadas >= 1 && em.cuenta.impresas >= 2, JSON.stringify(em));
+        assert.equal((await call('POST', '/api/despacho/empacar', { code: qrE })).ya, true, 'el mismo paquete no cuenta dos veces');
+        assert.match((await call('POST', '/api/despacho/empacar', { code: 'ZZZZZZ' })).error || '', /no es de un pedido/);
+        let tb = await call('GET', '/api/despacho/tablero');
+        const est = (id) => tb.filas.find((y) => y.order_id === id)?.estado;
+        assert.equal(est(fid), 'no_empacada', JSON.stringify(tb.filas.map((y) => [y.order_id, y.estado])));
+        assert.equal(est(eid), 'por_registrar');
+        assert.equal(est(oid), 'por_registrar');
+        assert.equal(tb.puede_registrar, true);
+        assert.match((await call('POST', '/api/despacho/registrar', { items: [{ order_id: fid, store_id: sid }] })).error || '', /empacados/, 'lo que no se empacó no se registra');
+        const rg = await call('POST', '/api/despacho/registrar', { items: [{ order_id: oid, store_id: sid }, { order_id: eid, store_id: sid }] });
+        assert.ok(rg.resultados.find((y) => y.order_id === oid)?.ok, JSON.stringify(rg));
+        assert.equal(rg.resultados.find((y) => y.order_id === eid)?.ok, false);
+        tb = await call('GET', '/api/despacho/tablero');
+        assert.equal(est(oid), 'registrada');
+        const fe2 = tb.filas.find((y) => y.order_id === eid);
+        assert.equal(fe2.estado, 'problema');
+        assert.match(fe2.motivo, /Documento de identidad no válido/);
+        // 🔁 DNI parecido: 433300009 tiene un número de más → 43330009 sale a nombre de Rosa Quispe
+        const par = await call('POST', '/api/guias-pro/dni-parecido', { order_id: eid, store_id: sid });
+        assert.equal(par.hallados[0]?.dni, '43330009', JSON.stringify(par));
+        await call('POST', '/api/guias-pro/datos', { order_id: eid, store_id: sid, dni: '43330009', guardar: true });
+        assert.equal((await call('GET', '/api/despacho/tablero')).filas.find((y) => y.order_id === eid)?.estado, 'por_registrar', 'al corregir se borra el error viejo');
+        assert.ok((await call('POST', '/api/despacho/registrar', { items: [{ order_id: eid, store_id: sid }] })).resultados[0].ok);
+        await call('POST', '/api/despacho/marcar', { order_id: fid, store_id: sid, estado: 'stock', nota: 'M Negro' });
+        const ff = (await call('GET', '/api/despacho/tablero')).filas.find((y) => y.order_id === fid);
+        assert.equal(ff.estado, 'no_sale');
+        assert.match(ff.motivo, /Falta stock · M Negro/);
       }
       // Agencia que no existe («Belén 102»): se busca la agencia real y se elige desde «Crear guías»
       {
