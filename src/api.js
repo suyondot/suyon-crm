@@ -25,7 +25,7 @@ import asistenteApi from './api-asistente.js';
 import carritosApi from './api-carritos.js';
 import respuestasApi, { tplShape } from './api-respuestas.js';
 import { fixSpelling } from './ortografia.js';
-import { loadSaldo } from './saldo.js';
+import { loadSaldo, estadoIA } from './saldo.js';
 import { loadPlan } from './billing.js';
 import { mailReady, sendCode, checkCode, sendReset } from './correo.js';
 import { signupInfo, connectSignup, coexSync, parseCoex } from './signup.js';
@@ -962,7 +962,25 @@ api.get('/sync', async (c) => {
     if (SYNC_COUNTS.size > 500) SYNC_COUNTS.clear();
   }
   const { unread, avisos } = cached;
-  return c.json({ t: now(), stores: stores.map((s) => ({ id: s.id, rev: s.rev, unread: unread[s.id] || 0, avisos: avisos[s.id] || 0, status: s.status })) });
+  // Alerta de saldo de Anthropic (de memoria, 1 lectura por minuto por servidor): el admin ve el detalle;
+  // su equipo solo «el bot no está respondiendo, avísale» si se cayó de verdad y trabaja en tiendas con la clave del sistema.
+  let ia;
+  const est = await estadoIA(c.env).catch(() => null);
+  if (est && u.is_admin) ia = { caido: est.caido?.at || null, bajo: est.bajo, saldo: est.saldo, alerta: est.alerta, recargo: !!est.recargo, configurado: est.configurado };
+  else if (est?.caido && ids.length) {
+    const pk = 'ia:' + key;
+    let pc = SYNC_COUNTS.get(pk);
+    if (!pc || now() - pc.t > 120000) {
+      pc = { t: now(), v: await c.env.DB.prepare(
+      `SELECT 1 FROM stores s JOIN companies co ON co.id = s.company_id LEFT JOIN bot_settings b ON b.store_id = s.id
+       WHERE s.id IN (${inList(ids.length)}) AND (co.plan_status IS NULL OR co.plan_status = 'free') AND COALESCE(s.ia_ajena, 0) = 0
+         AND (b.ia_secret IS NULL OR b.ia_secret = '' OR b.ia_secret = 'ANTHROPIC_API_KEY') LIMIT 1`
+      ).bind(...ids).first().catch(() => null) };
+      SYNC_COUNTS.set(pk, pc);
+    }
+    if (pc.v) ia = { caido: est.caido.at, equipo: true };
+  }
+  return c.json({ t: now(), ia, stores: stores.map((s) => ({ id: s.id, rev: s.rev, unread: unread[s.id] || 0, avisos: avisos[s.id] || 0, status: s.status })) });
 });
 
 async function attachLabels(db, chats) {

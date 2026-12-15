@@ -13,6 +13,7 @@ import { pedirSedeSiFalta } from './provincia.js';
 
 const r = new Hono();
 const DAY = 864e5;
+const VENTANA = 15; // días que mira «Por validar»
 const body = async (c) => {
   try {
     return await c.req.json();
@@ -73,7 +74,9 @@ const zonaDeForm = (f) => (/Shalom:|Sede:|Monto restante|Adelanto:/i.test(String
 // Chats con un pago por revisar (pedido «Yape por validar», Lima con captura, o YAPE PENDIENTE / formulario Shalom con captura)
 async function pendientes(env, st) {
   const t = now();
-  const desde = t - 7 * DAY;
+  // (14 dic) 15 días (antes 7) y solo chats con captura o con pedido «Yape por validar»: antes el tope de 80 se llenaba
+  // con chats YAPE PENDIENTE sin captura y las capturas de verdad quedaban fuera.
+  const desde = t - VENTANA * DAY;
   const { results: chats } = await env.DB.prepare(
     `SELECT c.id, c.name, c.profile_name, c.wa_id, c.last_inbound_at FROM chats c
       WHERE c.store_id = ? AND c.sim = 0 AND COALESCE(c.last_msg_at, c.created_at) > ?
@@ -81,8 +84,10 @@ async function pendientes(env, st) {
               OR (o.modo != 'lima' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar') AND o.created_at >= ${PAGOS_DESDE})))
           OR EXISTS (SELECT 1 FROM chat_labels cl JOIN labels l ON l.id = cl.label_id WHERE cl.chat_id = c.id AND l.name = 'YAPE PENDIENTE')
           OR EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id AND m.direction = 'out' AND m.created_at > ? AND m.body LIKE '%Monto restante%'))
-      ORDER BY COALESCE(c.last_msg_at, c.created_at) DESC LIMIT 80`
-  ).bind(st.id, desde, desde, desde).all();
+        AND (EXISTS (SELECT 1 FROM messages m2 WHERE m2.chat_id = c.id AND m2.direction = 'in' AND m2.type IN ('image', 'document') AND m2.created_at > ?)
+          OR EXISTS (SELECT 1 FROM orders o2 WHERE o2.chat_id = c.id AND o2.status = 'por_pagar' AND o2.created_at > ?))
+      ORDER BY COALESCE(c.last_msg_at, c.created_at) DESC LIMIT 200`
+  ).bind(st.id, desde, desde, desde, desde, desde).all();
   const rows = await Promise.all(chats.map(async (c) => {
     const [o, cap, form, marks] = await env.DB.batch([
       env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND status != 'cancelado' AND created_at > ? ORDER BY id DESC LIMIT 1").bind(c.id, desde),
@@ -158,7 +163,7 @@ async function delEquipo(env, st, t) {
         AND NOT EXISTS (SELECT 1 FROM pago_marks pm WHERE pm.chat_id = o.chat_id)
         AND NOT (o.modo != 'lima' AND o.created_at >= ${PAGOS_DESDE})
       ORDER BY o.id DESC LIMIT 100`
-  ).bind(t - 7 * DAY, st.id, t - 7 * DAY).all();
+  ).bind(t - VENTANA * DAY, st.id, t - VENTANA * DAY).all();
   const vistos = new Set();
   const out = [];
   for (const x of otros) {
@@ -218,7 +223,7 @@ r.post('/chats/:id/pago', async (c) => {
   const ya = await c.env.DB.prepare('SELECT id FROM pago_marks WHERE chat_id = ? AND msg_id = ? LIMIT 1').bind(chat.id, msgId).first();
   if (ya && msgId) fail(409, 'Este pago ya se revisó.');
   const monto = Number(b.monto) > 0 ? Math.round(Number(b.monto) * 100) / 100 : null;
-  let order = await c.env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND status != 'cancelado' AND created_at > ? ORDER BY id DESC LIMIT 1").bind(chat.id, now() - 7 * DAY).first();
+  let order = await c.env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND status != 'cancelado' AND created_at > ? ORDER BY id DESC LIMIT 1").bind(chat.id, now() - VENTANA * DAY).first();
   const nota = clip(String(b.nota || '').trim(), 200) || null;
   let pedido = null;
   if (accion === 'ok') {

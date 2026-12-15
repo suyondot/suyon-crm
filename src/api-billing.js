@@ -6,10 +6,11 @@ import { requireUser, companyFor, createSession } from './auth.js';
 import { loadPlan, savePlan, billingOf, statusOf, addPayment, usageOf, priceOf, optionsOf } from './billing.js';
 import { loadLanding, setVideo, removeVideo, addTestimonio, removeTestimonio } from './landing-data.js';
 import { loadShalom, saveShalom, shalomGet, syncAgencies, findAgencies, agencyStats, track, baseOf, syncOlva, olvaStats } from './shalom.js';
-import { loadSaldo, setSaldo } from './saldo.js';
+import { loadSaldo, setSaldo, estadoIA, marcarSinSaldo, marcarRespondio } from './saldo.js';
+import { reactivarTrabados } from './bot.js';
 import { trackOlva } from './olva.js';
 import { graphCall } from './whatsapp.js';
-import { loadWallet, saveWallet, addRecarga, iaInfoOf, saveCompanyKey, removeCompanyKey } from './billetera.js';
+import { loadWallet, saveWallet, addRecarga, iaInfoOf, saveCompanyKey, removeCompanyKey, testAnthropicKey } from './billetera.js';
 import { mailReady, sendCode } from './correo.js';
 import { guardarCfg as shpGuardarCfg, cfgDe as shpCfgDe, CONTENIDOS as SHP_CONTENIDOS, DECLARACIONES as SHP_DECLARACIONES } from './crearguias.js';
 import { shpInfo, saveShpKey, removeShpKey, conectar as shpConectar, revisar as shpRevisar, desconectar as shpDesconectar } from './shalompro.js';
@@ -659,6 +660,19 @@ r.get('/admin/tiendas/:id/meta', async (c) => {
 r.get('/admin/ia-saldo', async (c) => {
   await requireAdmin(c);
   return c.json(await loadSaldo(c.env));
+});
+// «Ya recargué»: prueba la clave del sistema con 1 token y, si responde, reactiva los chats que quedaron en «Estamos validando»
+r.post('/admin/ia-saldo/probar', async (c) => {
+  await requireAdmin(c);
+  if (!c.env.ANTHROPIC_API_KEY) fail(400, 'Falta la clave ANTHROPIC_API_KEY en Cloudflare.');
+  const bad = await testAnthropicKey(c.env, c.env.ANTHROPIC_API_KEY);
+  if (bad) {
+    if (/saldo/i.test(bad)) await marcarSinSaldo(c.env).catch(() => {});
+    fail(400, /saldo/i.test(bad) ? 'Anthropic todavía dice que no hay saldo. Si recién recargaste, espera 1 minuto y vuelve a probar.' : bad);
+  }
+  const desde = await marcarRespondio(c.env);
+  const n = desde ? await reactivarTrabados(c.env, desde) : 0;
+  return c.json({ ok: true, reactivados: n, estado: await estadoIA(c.env, true), saldo: await loadSaldo(c.env) });
 });
 r.patch('/admin/ia-saldo', async (c) => {
   await requireAdmin(c);

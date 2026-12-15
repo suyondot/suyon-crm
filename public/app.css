@@ -1888,3 +1888,14 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .cpag small{color:var(--muted);font-size:12px}
 .cpag.on{border-color:#2E9E5E;box-shadow:0 0 0 2px rgba(46,158,94,.25)}
 .cpbtns{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px}
+
+/* Alerta de saldo de la IA */
+#iaAlert { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 950; width: min(720px, calc(100vw - 24px)); border-radius: 12px; padding: 10px 14px; box-shadow: 0 10px 30px rgba(0,0,0,.25); animation: caIn .25s ease-out; color: #2b2220; }
+#iaAlert .iatxt { display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 1.35; }
+#iaAlert .iatxt b { font-size: 15px; }
+#iaAlert .iaacts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+#iaAlert.ia-caido { background: #fde8e8; border: 2px solid #c62828; }
+#iaAlert.ia-bajo { background: #fff3e0; border: 2px solid #ef8a00; }
+#iaAlert.ia-recargo { background: #e8f4fd; border: 2px solid #2b78c5; }
+#iaAlert .iab { border: 1px solid rgba(0,0,0,.2); background: #fff; color: #2b2220; border-radius: 9px; padding: 7px 12px; font-weight: 700; font-size: 13px; text-decoration: none; cursor: pointer; }
+#iaAlert .iab1 { background: #7A1F35; color: #fff; border-color: #7A1F35; }

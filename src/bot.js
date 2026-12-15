@@ -11,7 +11,7 @@ import { agenciesNear, agenciesIn, agencyOptions, matchAgency, agenciesByPoint }
 const COURIER = { shalom: 'Shalom', olva: 'Olva' };
 import { onOrderCreated } from './automations.js';
 import { storeBlocked, loadPlan, priceText } from './billing.js';
-import { addSpend } from './saldo.js';
+import { addSpend, marcarSinSaldo, marcarRespondio } from './saldo.js';
 
 const MIN = 60e3;
 const MAX_STEPS = 40;
@@ -985,7 +985,16 @@ async function callModel(env, settings, system, hist) {
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({ model, max_tokens: 2500, system, messages }),
     }));
-    if (!res.ok) throw Object.assign(new Error(`La IA respondió con error: ${data?.error?.message || res.status}`), { transient: TRANSITORIO.includes(res.status) });
+    // Clave del sistema (la de Jordan): alerta si se acabó el saldo y reactivación sola cuando vuelve
+    const delSistema = settings.__own && secreto === 'ANTHROPIC_API_KEY';
+    if (!res.ok) {
+      if (delSistema && /credit balance|purchase credits/i.test(String(data?.error?.message || ''))) await marcarSinSaldo(env).catch((e) => console.error('sin saldo', e));
+      throw Object.assign(new Error(`La IA respondió con error: ${data?.error?.message || res.status}`), { transient: TRANSITORIO.includes(res.status) });
+    }
+    if (delSistema) {
+      const volvio = await marcarRespondio(env).catch(() => null);
+      if (volvio) await reactivarTrabados(env, volvio).catch((e) => console.error('reactivar', e));
+    }
     return { text: (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join(''), inTok: data.usage?.input_tokens || 0, outTok: data.usage?.output_tokens || 0, model };
   }
   const messages = [{ role: 'system', content: system }, ...hist.map((h) => ({
@@ -1769,6 +1778,32 @@ export async function seguirBot(env, ctx, store, chatId) {
   return { ok: true, respondio: true };
 }
 
+// Volvió el saldo de Anthropic: los chats que quedaron en «Estamos validando» desde la caída vuelven al bot solos.
+// Se programan como trabajos «seguir» de a 10 por minuto (cada uno llama a la IA) para no saturar.
+export async function reactivarTrabados(env, desde) {
+  const { results: stores } = await env.DB.prepare(
+    `SELECT s.id FROM stores s JOIN companies co ON co.id = s.company_id LEFT JOIN bot_settings b ON b.store_id = s.id
+     WHERE (co.plan_status IS NULL OR co.plan_status = 'free') AND COALESCE(s.ia_ajena, 0) = 0
+       AND (b.ia_secret IS NULL OR b.ia_secret = '' OR b.ia_secret = 'ANTHROPIC_API_KEY')`
+  ).all();
+  let n = 0;
+  for (const s of stores) {
+    const { results } = await env.DB.prepare(
+      `SELECT m.chat_id, MAX(m.id) AS mid FROM messages m JOIN chats c ON c.id = m.chat_id
+        WHERE m.store_id = ? AND m.created_at >= ? AND m.bot_node = 'error_ia' AND c.bot_paused = 1 AND c.sim = 0
+        GROUP BY m.chat_id`
+    ).bind(s.id, desde - 10 * MIN).all();
+    for (const r of results) {
+      const otro = await env.DB.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND id > ? AND sender IN ('ase', 'cel', 'ia', 'bot') LIMIT 1").bind(r.chat_id, r.mid).first();
+      if (otro) continue; // alguien ya le respondió
+      await env.DB.prepare(`INSERT INTO bot_jobs (store_id, chat_id, flow_id, kind, cancel_on, run_at, created_at) VALUES (?, ?, 0, 'seguir', 'none', ?, ?)`)
+        .bind(s.id, r.chat_id, now() + 30000 + Math.floor(n / 10) * MIN + (n % 10) * 5000, now()).run();
+      n++;
+    }
+  }
+  return n;
+}
+
 /* ---------------- Cron: seguimientos y esperas ---------------- */
 
 // Gasto de la IA: por tienda y día (y del saldo del sistema si usa las claves centrales)
@@ -1981,6 +2016,13 @@ export async function runJob(env, j) {
   if (j.kind === 'postventa') return postventaRun(env, j);
   if (j.kind === 'provincia_rec') return (await import('./provincia.js')).provinciaRecordar(env, j);
   if (j.kind === 'fecha_rec') return fechaRecordar(env, j);
+  if (j.kind === 'seguir') {
+    // Reactivación después de quedarse sin saldo: solo si sigue en pausa y nadie le escribió
+    const st = await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(j.store_id).first();
+    const ch = await env.DB.prepare('SELECT bot_paused FROM chats WHERE id = ?').bind(j.chat_id).first();
+    if (!st || !ch?.bot_paused) return;
+    return seguirBot(env, null, st, j.chat_id);
+  }
   const store = await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(j.store_id).first();
   const chat = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(j.chat_id).first();
   if (!store || !chat || chat.bot_paused) return;

@@ -805,6 +805,8 @@ function openSaldo() {
       S.me.ia_saldo = r;
       close();
       toast('Saldo guardado');
+      iaEstado = null;
+      pintarIA({ ...(iaUltimo || {}), bajo: false, recargo: false });
       render();
     } catch (e) {
       toast(e.message, 5000);
@@ -1923,6 +1925,7 @@ async function poll() {
   polling = true;
   try {
     const s = await api('GET', '/sync');
+    pintarIA(s.ia);
     let changed = false;
     let newUnread = false;
     for (const st of s.stores) {
@@ -3449,3 +3452,82 @@ if ('serviceWorker' in navigator) {
 }
 
 boot();
+
+/* ---------------- Alerta de saldo de la IA (Anthropic) ----------------
+   Admin: franja roja si el bot dejó de contestar por falta de saldo, naranja si queda poco, azul para poner el saldo
+   nuevo después de recargar. Su equipo: solo «el bot no está respondiendo, avísale al dueño» (sin montos). */
+let iaEstado = null;
+let iaUltimo = null;
+function iaAviso(title, body) {
+  ding();
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  navigator.serviceWorker?.getRegistration().then((reg) => {
+    const opt = { body, tag: 'scrm-ia', icon: '/icon-192.png', requireInteraction: true };
+    if (reg) reg.showNotification(title, opt);
+    else new Notification(title, opt);
+  }).catch(() => {});
+}
+function pintarIA(ia) {
+  iaUltimo = ia || null;
+  let box = document.getElementById('iaAlert');
+  const hora = (t) => new Date(t).toLocaleTimeString('es-PE', { hour: 'numeric', minute: '2-digit' });
+  let tipo = null;
+  let html = '';
+  const recargar = '<a class="iab" href="https://console.anthropic.com/settings/billing" target="_blank" rel="noopener">Recargar en Anthropic</a>';
+  if (ia?.caido && ia.equipo) {
+    tipo = 'caido';
+    html = `<b>⚠️ El bot no está respondiendo</b><span>Se acabó el saldo de la IA desde las ${hora(ia.caido)}. Llama al dueño para que lo recargue. Mientras tanto, responde tú los chats.</span>`;
+  } else if (ia?.caido) {
+    tipo = 'caido';
+    html = `<b>🚨 El bot dejó de contestar desde las ${hora(ia.caido)}</b><span>Anthropic se quedó sin saldo. Las clientas reciben «Estamos validando tu consulta». Recarga ya: apenas vuelva, los chats que se quedaron esperando se reactivan solos.</span><div class="iaacts">${recargar}<button class="iab iab1" data-iaprobar>Ya recargué</button></div>`;
+  } else if (ia?.bajo && localStorage.getItem('scrm:ia-luego') < Date.now()) {
+    tipo = 'bajo';
+    html = `<b>⚠️ Al bot le quedan US$${Number(ia.saldo).toFixed(2)} en Anthropic</b><span>Cuando llegue a 0, el bot deja de contestar. Recarga y luego escribe tu saldo nuevo.</span><div class="iaacts">${recargar}<button class="iab iab1" data-iasaldo>Poner saldo nuevo</button><button class="iab" data-ialuego>Luego</button></div>`;
+  } else if (ia?.recargo) {
+    tipo = 'recargo';
+    html = `<b>✅ El bot volvió a contestar</b><span>Escribe el saldo que ves ahora en Anthropic para que la alerta de saldo bajo te avise a tiempo.</span><div class="iaacts"><button class="iab iab1" data-iasaldo>Poner saldo nuevo</button></div>`;
+  }
+  if (tipo !== iaEstado) {
+    if (tipo === 'caido' && iaEstado !== null) iaAviso(ia.equipo ? '⚠️ El bot no está respondiendo' : '🚨 El bot dejó de contestar', ia.equipo ? 'Se acabó el saldo de la IA. Avísale al dueño.' : 'Anthropic se quedó sin saldo. Recarga ya.');
+    if (tipo === 'caido' && iaEstado === null) ding();
+    if (tipo === 'bajo' && iaEstado !== 'bajo') iaAviso('⚠️ Poco saldo en Anthropic', `Al bot le quedan US$${Number(ia.saldo).toFixed(2)}. Recarga para que no deje de contestar.`);
+    iaEstado = tipo;
+  }
+  if (!tipo) {
+    box?.remove();
+    return;
+  }
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'iaAlert';
+    document.body.appendChild(box);
+    box.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-ialuego]')) {
+        localStorage.setItem('scrm:ia-luego', String(Date.now() + 60 * 60e3));
+        pintarIA(iaUltimo);
+      } else if (e.target.closest('[data-iasaldo]')) {
+        if (!S.me.ia_saldo) S.me.ia_saldo = await api('GET', '/admin/ia-saldo').catch(() => null);
+        if (S.me.ia_saldo) openSaldo();
+      } else if (e.target.closest('[data-iaprobar]')) {
+        const b = e.target.closest('[data-iaprobar]');
+        b.disabled = true;
+        b.textContent = 'Probando…';
+        try {
+          const r = await api('POST', '/admin/ia-saldo/probar');
+          S.me.ia_saldo = r.saldo;
+          toast(`✅ El bot volvió a contestar.${r.reactivados ? ` ${r.reactivados} chats que se quedaron esperando se reactivan solos en los próximos minutos.` : ''}`, 7000);
+          pintarIA({ recargo: true });
+        } catch (err) {
+          toast(err.message, 7000);
+          b.disabled = false;
+          b.textContent = 'Ya recargué';
+        }
+      }
+    });
+  }
+  if (box.dataset.k !== tipo + html) {
+    box.dataset.k = tipo + html;
+    box.className = 'ia-' + tipo;
+    box.innerHTML = `<div class="iatxt">${html}</div>`;
+  }
+}

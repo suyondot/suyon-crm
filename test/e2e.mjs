@@ -18,6 +18,7 @@ const WABA_ID = '999888777666';
 /* ---------- Meta falso ---------- */
 const calls = [];
 const iaCalls = [];
+let iaSinSaldo = false; // la clave del sistema se queda sin saldo
 const iaKeys = []; // clave con la que llegó cada respuesta de la IA (alumnos: la suya)
 let seq = 0;
 const IMG2 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
@@ -45,6 +46,7 @@ const meta = http.createServer(async (req, res) => {
     if (String(req.headers['x-api-key']).startsWith('sk-ant-sinsaldo')) return json(400, { error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.' } });
     // Prueba de la clave al conectarla (1 token)
     if (body.max_tokens === 1 && body.messages?.[0]?.content === 'Hola') {
+      if (iaSinSaldo && req.headers['x-api-key'] === 'ia-test-key') return json(400, { error: { type: 'invalid_request_error', message: 'Your credit balance is too low. Please purchase credits.' } });
       if (req.headers['x-api-key'] === 'ia-test-key' || String(req.headers['x-api-key']).startsWith('sk-ant-alumna')) return json(200, { content: [{ type: 'text', text: 'Hola' }], usage: { input_tokens: 8, output_tokens: 1 } });
       return json(401, { error: { type: 'authentication_error', message: 'invalid x-api-key' } });
     }
@@ -54,6 +56,7 @@ const meta = http.createServer(async (req, res) => {
       const prenda = Buffer.from(d, 'base64').toString('latin1').includes('PRENDA');
       return json(200, { content: [{ type: 'text', text: JSON.stringify({ tipo: prenda ? 'pedido' : 'pago', monto: prenda ? null : 59 }) }], usage: { input_tokens: 300, output_tokens: 10 } });
     }
+    if (iaSinSaldo && req.headers['x-api-key'] === 'ia-test-key') return json(400, { error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.' } });
     iaCalls.push(body);
     if (req.headers['x-api-key'] !== 'ia-test-key' && !String(req.headers['x-api-key']).startsWith('sk-ant-alumna')) return json(401, { error: { message: 'bad key' } });
     iaKeys.push(req.headers['x-api-key']);
@@ -3659,6 +3662,26 @@ try {
     assert.deepEqual(act.guardados.map((x) => x.name), ['Polo Cuello Mao']);
     assert.equal((await call('DELETE', `/api/stores/${ns.store_id}/guardados/${act.guardados[0].id}`)).guardados.length, 0);
     await call('DELETE', `/api/stores/${ns.store_id}`).catch(() => {});
+  });
+  await step('alerta de saldo de Anthropic: se cae, avisa al admin y vuelve solo', async () => {
+    let s = await call('POST', `/api/stores/${store.id}/sim/reset`, { flow_id: flowId });
+    s = await call('POST', `/api/stores/${store.id}/sim/send`, { text: 'soy M' });
+    iaSinSaldo = true;
+    s = await call('POST', `/api/stores/${store.id}/sim/send`, { text: 'me gusta el negro' });
+    let sy = await call('GET', '/api/sync');
+    assert.ok(sy.ia?.caido, 'el admin ve que el bot se cayó: ' + JSON.stringify(sy.ia));
+    assert.equal(sy.ia.saldo, 0);
+    const mal = await call('POST', '/api/admin/ia-saldo/probar');
+    assert.equal(mal.status, 400, 'sin recargar todavía dice que no hay saldo');
+    iaSinSaldo = false;
+    const ok = await call('POST', '/api/admin/ia-saldo/probar');
+    assert.equal(ok.ok, true, JSON.stringify(ok));
+    sy = await call('GET', '/api/sync');
+    assert.ok(!sy.ia.caido && sy.ia.recargo, 'volvió: pide el saldo nuevo ' + JSON.stringify(sy.ia));
+    await call('PATCH', '/api/admin/ia-saldo', { provider: 'anthropic', saldo: '1.50' });
+    sy = await call('GET', '/api/sync');
+    assert.ok(sy.ia.bajo && !sy.ia.recargo && sy.ia.saldo === 1.5, 'saldo bajo: ' + JSON.stringify(sy.ia));
+    await call('PATCH', '/api/admin/ia-saldo', { provider: 'anthropic', saldo: '' });
   });
   await step('páginas para Meta', async () => {
     for (const p of ['/privacidad', '/eliminar-datos', '/terminos', '/planes']) assert.equal((await fetch(BASE + p)).status, 200);
