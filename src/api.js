@@ -1062,15 +1062,22 @@ api.get('/stores/:id/chats', async (c) => {
   // sin confirmar) de los últimos 7 días, aunque sean más antiguas, porque la lista las pone arriba
   if (!q.after && !q.before && !q.q && !q.filter && !q.labels) {
     const have = new Set(results.map((x) => x.id));
-    const { results: pin } = await db.prepare(
-      `SELECT ${CHAT_COLS} FROM chats WHERE store_id = ? AND sim = 0 AND COALESCE(last_msg_at, created_at) > ?
-         AND ((listo_at > COALESCE(pin_visto, 0) AND listo_at > ?)
-           OR (bot_paused = 1 AND COALESCE(last_msg_at, created_at) > ?)
-           OR (clave_at > ? AND clave_at > COALESCE(clave_dada_at, 0))
-           OR id IN (SELECT chat_id FROM orders WHERE store_id = ? AND chat_id IS NOT NULL AND status IN ('nuevo', 'por_pagar')))
-       ORDER BY COALESCE(last_msg_at, created_at) DESC LIMIT 60`
-    ).bind(st.id, t - 7 * 864e5, t - 3 * 864e5, t - 3 * 864e5, t - 3 * 864e5, st.id).all();
-    for (const x of pin) if (!have.has(x.id)) results.push(x);
+    // Cada grupo con su propio cupo: antes iban juntos con LIMIT 60 y, en tiendas con mucho movimiento, los chats con
+    // el bot en pausa llenaban el cupo y los 🟡 por terminar de agendar no aparecían (14 dic, Jean Sirena)
+    const base = `SELECT ${CHAT_COLS} FROM chats WHERE store_id = ? AND sim = 0 AND COALESCE(last_msg_at, created_at) > ?`;
+    const ord = 'ORDER BY COALESCE(last_msg_at, created_at) DESC';
+    const [g1, g2, g3] = await Promise.all([
+      db.prepare(`${base} AND id IN (SELECT chat_id FROM orders WHERE store_id = ? AND chat_id IS NOT NULL AND status IN ('nuevo', 'por_pagar')) ${ord} LIMIT 150`)
+        .bind(st.id, t - 7 * 864e5, st.id).all(),
+      db.prepare(`${base} AND ((listo_at > COALESCE(pin_visto, 0) AND listo_at > ?) OR (clave_at > ? AND clave_at > COALESCE(clave_dada_at, 0))) ${ord} LIMIT 100`)
+        .bind(st.id, t - 7 * 864e5, t - 3 * 864e5, t - 3 * 864e5).all(),
+      db.prepare(`${base} AND bot_paused = 1 ${ord} LIMIT 60`).bind(st.id, t - 3 * 864e5).all(),
+    ]);
+    const pin = [...g1.results, ...g2.results, ...g3.results];
+    for (const x of pin) if (!have.has(x.id)) {
+      have.add(x.id);
+      results.push(x);
+    }
   }
   return c.json({ t, chats: await conClave(c.env, st, await attachLabels(db, results)), more });
 });
