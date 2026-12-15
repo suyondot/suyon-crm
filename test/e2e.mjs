@@ -64,6 +64,19 @@ const meta = http.createServer(async (req, res) => {
     const txt = typeof last.content === 'string' ? last.content : last.content.map((x) => x.text || '').join(' ');
     // Como la IA real: no acepta que la conversación termine en un mensaje suyo
     if (last.role === 'assistant') return json(400, { error: { message: 'This model does not support assistant message prefill. The conversation must end with a user message.' } });
+    if (/MODO POSTVENTA PROVINCIA/.test(body.system || '')) {
+      // IA de provincia: responde con los datos del sistema y nunca da la clave
+      globalThis.__provSystem = body.system;
+      const sede = (body.system.match(/AGENCIA DE DESTINO: \S+ \*([^*]+)\*/) || [])[1] || '';
+      const esClave = /clave/i.test(txt);
+      const listo = /pon "caso": "clave"/.test(body.system);
+      let texto;
+      if (esClave) texto = listo ? 'Tu asesora te pasa tu clave en un momento 🔑' : 'Cuando tu pedido llegue a la agencia y termines de abonar el saldo, te mandamos tu clave por aquí 💕';
+      else if (/direcci|ubicaci|queda/i.test(txt)) texto = `La agencia queda en ${(body.system.match(/Dirección: ([^·\n(]+)/) || [])[1] || sede}`;
+      else if (/foto/i.test(txt)) texto = 'Perdóname, linda 🙏 Despachamos más de 100 pedidos al día…';
+      else texto = /YA SALIÓ/.test(body.system) ? `Tu pedido va en camino a ${sede} 🚚 Apenas llegue te avisamos por aquí 💕` : /YA LLEGÓ/.test(body.system) ? `Tu pedido ya está en la agencia ${sede} 📦` : 'Tu pedido está separado 💕 apenas salga te mandamos tu guía';
+      return json(200, { content: [{ type: 'text', text: JSON.stringify({ mensajes: [{ texto }], caso: esClave && listo ? 'clave' : /cancelar|reclamo/i.test(txt) ? 'asesora' : null, datos: {} }) }], usage: { input_tokens: 900, output_tokens: 30 } });
+    }
     if (/MODO POSTVENTA/.test(body.system || '')) {
       // IA de postventa: responde la duda y recuerda el pedido; si quiere cambiar algo → caso cambio
       globalThis.__pvSystem = body.system;
@@ -1024,7 +1037,7 @@ try {
     assert.equal(f.stats.talla.replied, 1);
     assert.ok(f.stats.reconocer.entered >= 1);
   });
-  await step('ya agendada (Lima o provincia): el bot no responde nada, la atiende el equipo', async () => {
+  await step('ya agendada: Lima no responde; provincia la responde la IA de provincia', async () => {
     const c = await chatOf('51911111111');
     assert.equal(c.bot_paused, 1);
     const ped = (await call('GET', `/api/chats/${c.id}/pedidos`)).pedidos[0];
@@ -1037,7 +1050,9 @@ try {
     await inbound('51911111111', 'wamid.POSV1', '¿Ya enviaron mi pedido? ¿Y la boleta?');
     await wait(800);
     await call('POST', '/__test/jobs?shift=' + 3 * 60e3);
-    assert.equal(await outBot(), antes, 'provincia agendada: el bot no responde');
+    assert.equal(await outBot(), antes + 1, 'provincia agendada: responde la IA de provincia (sin vender)');
+    assert.match((await msgsOf(c.id)).filter((m) => m.sender === 'ia').pop().body, /separado/);
+    assert.match(globalThis.__provSystem, /TODAVÍA NO SALE/);
     assert.equal((await chatOf('51911111111')).bot_paused, 1, 'el bot queda en pausa');
     // Lima agendada: tampoco responde (antes respondía la postventa)
     await call('PATCH', `/api/pedidos/${ped.id}`, { modo: 'lima', distrito: 'Comas', direccion: 'Av. Lima 123' });
@@ -1640,8 +1655,22 @@ try {
     assert.equal(toWa().length, nOk, 'al OK no se le responde');
     // Todavía no llega: «¿ya llegó?» → el bot responde que va en camino; la foto de sus prendas NO es «pide su clave»
     await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SHq', timestamp: ts(), type: 'text', text: { body: 'Hola, ¿ya llegó mi pedido?' } }] }));
-    const vc = await until(async () => toWa().slice(nOk).find((x) => /va en camino a Trujillo Av España/.test(x.body.text?.body || '')));
+    const vc = await until(async () => {
+      await call('POST', '/__test/jobs');
+      return toWa().slice(nOk).find((x) => /va en camino a Trujillo Av España/.test(x.body.text?.body || ''));
+    });
     assert.match(vc.body.text.body, /te avisamos por aquí/);
+    assert.match(globalThis.__provSystem, /YA SALIÓ/);
+    assert.ok(!/1010|5050/.test(globalThis.__provSystem), 'la IA no recibe ninguna clave');
+    // Pide la clave antes de que llegue: la IA le explica que primero llega y abona; sin 🔑
+    const nCl = toWa().length;
+    await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SHcl', timestamp: ts(), type: 'text', text: { body: '¿Y mi clave?' } }] }));
+    const cl = await until(async () => {
+      await call('POST', '/__test/jobs');
+      return toWa().slice(nCl).find((x) => /termines de abonar/.test(x.body.text?.body || ''));
+    });
+    assert.ok(cl);
+    assert.ok(!(await call('GET', `/api/stores/${store.id}/chats?filter=shalom`)).chats.find((x) => x.id === ch.id).clave_at, 'sin 🔑 antes de que llegue');
     await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SHpr', timestamp: ts(), type: 'image', image: { id: 'MEDIA_PRENDA', mime_type: 'image/jpeg' } }] }));
     await until(async () => (await call('GET', `/api/stores/${store.id}/chats?filter=shalom`)).chats.find((x) => x.id === ch.id && x.unread > 0));
     await new Promise((r) => setTimeout(r, 400));
@@ -1658,6 +1687,13 @@ try {
     await call('PATCH', `/api/pedidos/${p.id}`, { status: 'en_agencia' });
     await call('POST', '/__test/jobs?shift=' + 2 * 60e3);
     const a = await until(async () => toWa().find((x) => /listo para recoger/.test(x.body.text?.body || '')));
+    // Recordatorios todos los días: día 1 una vez, día 2 dos veces, días 3 a 7 tres veces + aviso al equipo
+    const oj = (await (await fetch(`${BASE}/__test/order-jobs/${p.id}`)).json()).jobs.filter((x) => !x.canceled_at);
+    const cnt = (k) => oj.filter((x) => x.kind === k).length;
+    assert.equal(cnt('cobro:1'), 1, JSON.stringify(oj));
+    assert.equal(cnt('cobro:2'), 2);
+    for (const d of [3, 4, 5, 6, 7]) assert.equal(cnt(`cobro:${d}`), 3, `día ${d}`);
+    assert.equal(cnt('cobro7'), 1);
     assert.match(a.body.text.body, /buenos días|buenas tardes|buenas noches/);
     assert.match(a.body.text.body, /ya recibimos la captura de tu pago/, 'si ya pagó no se le vuelve a pedir');
     assert.match(a.body.text.body, /te pasamos tu clave/);
@@ -1686,6 +1722,12 @@ try {
     assert.match(an.body.text.body, /te escribo para recordarte/);
     const cb2 = await call('GET', '/api/cobranzas');
     assert.ok(cb2.lista.find((x) => x.chat_id === ch.id)?.recoge_at > Date.now(), 'Cobranzas muestra el día');
+    // Con su día elegido: nada antes de ese día; ese día «hoy es el día» y después siguen
+    const oj2 = (await (await fetch(`${BASE}/__test/order-jobs/${p.id}`)).json()).jobs.filter((x) => !x.canceled_at && !x.done_at);
+    const dj = oj2.find((x) => x.kind === 'cobro_dia');
+    assert.ok(dj, JSON.stringify(oj2));
+    assert.ok(oj2.filter((x) => x.kind.startsWith('cobro:')).every((x) => x.run_at > dj.run_at), 'ningún recordatorio antes de su día');
+    assert.ok(oj2.some((x) => x.kind.startsWith('cobro:')), 'después de su día siguen');
     // Una segunda foto no repite la respuesta
     const nr = toWa().length;
     await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH3', timestamp: ts(), type: 'image', image: { id: 'MEDIA_IMG1', mime_type: 'image/jpeg' } }] }));
