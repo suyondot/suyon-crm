@@ -161,6 +161,11 @@ export async function sendAuto(env, store, key, ctx) {
   if (!chat) chat = await chatForPhone(env, store, src.celular, src.nombre);
   if (!chat) return { skipped: 'sin celular' };
   if (order && !order.chat_id) await env.DB.prepare('UPDATE orders SET chat_id = ? WHERE id = ?').bind(chat.id, order.id).run();
+  // Ya se le dio la clave (la asesora se la mandó porque ya pagó): no se le avisa que llegó ni se le recuerda recoger
+  if (order && (key === 'en_agencia' || key.startsWith('recordatorio_')) && chat.clave_dada_at && chat.clave_dada_at > (order.enviado_at || order.created_at || 0)) {
+    await addEvent(env, order.id, 'mensaje', `No se mandó «${a.title}»: ya se le dio su clave de recojo`);
+    return { skipped: 'clave_dada' };
+  }
   const v = await varsFor(env, store, { order, cart: ctx.cart });
   const text = fill(a.text, v);
   const open = windowOpen(chat);
