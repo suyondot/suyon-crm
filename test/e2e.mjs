@@ -3247,6 +3247,22 @@ try {
         const ff = (await call('GET', '/api/despacho/tablero')).filas.find((y) => y.order_id === fid);
         assert.equal(ff.estado, 'no_sale');
         assert.match(ff.motivo, /Falta stock · M Negro/);
+        // ↺ Borrar los empacados del día (sin guía) y 🚚 Cámara 2: escanear = registrar en Shalom al toque
+        {
+          const fg = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Gina Paz Torres\nDNI: 43330114\nCel: 912 000 063' });
+          const gid = fg.resultados[0].id;
+          const qrG = (await call('POST', '/api/despacho/etiquetas', { pedidos: [{ order_id: gid, store_id: sid }] })).pedidos[0].qr;
+          await call('POST', '/api/despacho/empacar', { code: qrG });
+          const qe = await call('POST', '/api/despacho/quitar-empacados', {});
+          assert.ok(qe.quitados >= 1, JSON.stringify(qe));
+          assert.equal((await call('GET', '/api/despacho/tablero')).filas.find((y) => y.order_id === gid)?.estado, 'no_empacada');
+          assert.equal((await call('GET', '/api/despacho/tablero')).filas.find((y) => y.order_id === oid)?.estado, 'registrada', 'lo que ya tiene guía no se toca');
+          const rq = await call('POST', '/api/despacho/registrar-qr', { code: qrG });
+          assert.equal(rq.resultado?.ok, true, JSON.stringify(rq));
+          assert.equal((await call('POST', '/api/despacho/registrar-qr', { code: qrG })).ya, true, 'escanear otra vez no crea otra guía');
+          const qrF = (await call('POST', '/api/despacho/etiquetas', { pedidos: [{ order_id: fid, store_id: sid }] })).pedidos[0].qr;
+          assert.match((await call('POST', '/api/despacho/registrar-qr', { code: qrF })).aviso || '', /no sale/, 'lo marcado sin stock no se registra');
+        }
         // ⛔ Un paquete cuya guía ya salió (en agencia) no se marca como empacado otra vez: se avisa
         await call('PATCH', `/api/pedidos/${oid}`, { status: 'en_agencia' });
         const ys = await call('POST', '/api/despacho/empacar', { code: qr, dia: new Date(Date.now() + 864e5 - 5 * 3600e3).toISOString().slice(0, 10) });

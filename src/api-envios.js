@@ -16,7 +16,7 @@ import { porCrear, crearGuias, cfgEfectivo, claveDelDia, filaCrear, nombreDeDni,
 import { shpInstanceFor, shpKeyFor } from './shalompro.js';
 import { leerBoleta, cruzarOlva } from './olva-boleta.js';
 import { guardarPend, resolverPend, marcarPend, listaPend } from './guias-pend.js';
-import { tableroProv, empacar } from './empaque-prov.js';
+import { tableroProv, empacar, quitarEmpacados, paraRegistrar } from './empaque-prov.js';
 import { buscarDespacho, listarDespacho, porImprimir, prepararEtiquetas, pedidoPorQR, marcarDespacho, diasDespacho, listaFotos, guardarFoto } from './despacho.js';
 import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, linkGuide, candidatosGuia, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
 
@@ -475,6 +475,27 @@ r.get('/despacho/tablero', async (c) => {
     puede = (await tiendasGuias(c)).length > 0;
   } catch {}
   return c.json({ ...t, puede_registrar: puede });
+});
+r.post('/despacho/quitar-empacados', async (c) => {
+  const u = await requireUser(c);
+  const { stores } = await tiendasDespacho(c);
+  const b = await body(c);
+  const res = await quitarEmpacados(c.env, stores, /^\d{4}-\d{2}-\d{2}$/.test(b.dia || '') ? b.dia : hoyLima(), u.id);
+  for (const s of stores) await bump(c.env, s.id);
+  return c.json(res);
+});
+// 🚚 Cámara de registrar: cada QR escaneado se registra en Shalom al toque (solo Shalom, ni Lima ni Olva)
+r.post('/despacho/registrar-qr', async (c) => {
+  const u = await requireUser(c);
+  const todas = await tiendasGuias(c);
+  const b = await body(c);
+  const p = await paraRegistrar(c.env, todas, b.code, u.id);
+  if (p.error) fail(404, p.error);
+  if (!p.order) return c.json(p);
+  const [x] = await crearGuias(c.env, [{ order_id: p.order.id, store: p.store }], u.id);
+  if (x?.ok && x.track) c.executionCtx.waitUntil(getOrder(c.env, x.order_id).then((o) => trackOrder(c.env, p.store, o, u.id)).catch(() => {}));
+  await bump(c.env, p.store.id);
+  return c.json({ pedido: p.pedido, resultado: x || { ok: false, error: 'No respondió Shalom.' } });
 });
 r.post('/despacho/registrar', async (c) => {
   const u = await requireUser(c);

@@ -144,3 +144,43 @@ export async function empacar(env, stores, code, userId, dia) {
   ).bind(ini, ini + DAY, ini, ini + DAY, ...ids, ini - DAY, ini - DAY).first();
   return { ok: true, ya, ...base, cuenta: { empacadas: c?.empacadas || 0, impresas: c?.impresas || 0 } };
 }
+
+// ↺ Borrar los empacados de un día para empezar de nuevo (15 dic, pedido de Jordan). Solo los que todavía no tienen
+// guía: lo que ya se registró en Shalom no se toca (la guía sigue).
+export async function quitarEmpacados(env, stores, dia, userId) {
+  const ids = stores.map((s) => s.id);
+  if (!ids.length) return { quitados: 0 };
+  const ini = diaIni(dia);
+  const { results } = await env.DB.prepare(
+    `SELECT id FROM orders WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia' AND desp = 'salio'
+       AND desp_at >= ? AND desp_at < ? AND guia IS NULL`
+  ).bind(...ids, ini, ini + DAY).all();
+  for (const o of results) {
+    await env.DB.prepare('UPDATE orders SET desp = NULL, desp_at = NULL, desp_by = NULL, desp_nota = NULL, updated_at = ? WHERE id = ?').bind(now(), o.id).run();
+    await addEvent(env, o.id, 'edicion', '📦 Se borró el empacado (para volver a escanear)', userId).catch(() => {});
+  }
+  return { quitados: results.length };
+}
+
+// 🚚 Escanear para registrar en Shalom: el QR del paquete → su pedido, listo para crear la guía (si no estaba empacado, queda empacado)
+export async function paraRegistrar(env, stores, code, userId) {
+  const qr = limpiarQR(code);
+  if (qr.length < 4) return { error: 'Ese código no es de una etiqueta.' };
+  const ids = stores.map((s) => s.id);
+  if (!ids.length) return { error: 'No tienes tiendas.' };
+  const o = await env.DB.prepare(`SELECT * FROM orders WHERE qr = ? AND store_id IN (${ids.map(() => '?').join(',')})`).bind(qr, ...ids).first();
+  if (!o) return { error: `El código ${qr} no es de un pedido de tus tiendas.` };
+  const st = stores.find((s) => s.id === o.store_id);
+  const pedido = { order_id: o.id, store_id: o.store_id, number: o.number, nombre: titulo(o.nombre || ''), tienda: st?.name || '', sede: sedeCorta(o.sede || '') || titulo(o.ciudad || '') };
+  if (o.modo !== 'agencia') return { pedido, aviso: 'Es de LIMA: no se registra en Shalom.' };
+  if (o.courier === 'olva') return { pedido, aviso: 'Es de OLVA: no se registra aquí (sube su boleta de Olva).' };
+  if (o.guia && yaSalio(o, 0)) return { pedido, aviso: `⛔ Ya salió el ${fecha(o.enviado_at || o.guia_at)}. NO lo envíes otra vez.` };
+  if (o.guia) return { pedido, ya: true, guia: o.guia_codigo || o.guia };
+  if (o.desp && o.desp !== 'salio') return { pedido, aviso: `Está marcado «${DESP_TXT[o.desp] || o.desp}»: no sale.` };
+  if (o.desp !== 'salio') {
+    const t = now();
+    await env.DB.prepare("UPDATE orders SET desp = 'salio', desp_at = ?, desp_by = ?, desp_nota = NULL, updated_at = ? WHERE id = ?").bind(t, userId, t, o.id).run();
+    await addEvent(env, o.id, 'edicion', '📦 Empacado (escaneado al registrar)', userId).catch(() => {});
+  }
+  return { pedido, order: o, store: st };
+}
