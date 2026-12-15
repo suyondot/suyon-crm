@@ -134,7 +134,93 @@ export async function pedidoPorQR(env, stores, code) {
   const o = await env.DB.prepare(`SELECT * FROM orders WHERE qr = ? AND store_id IN (${ids.map(() => '?').join(',')})`).bind(qr, ...ids).first();
   if (!o) return null;
   const st = stores.find((s) => s.id === o.store_id);
-  return fila(o, st);
+  const f = fila(o, st);
+  f.fotos = await fotosPedido(env, o.store_id, f.items);
+  return f;
+}
+
+/* ---------- 🖼 Fotos de referencia de cada producto (para empacar) ---------- */
+export const normF = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 80);
+// Si la tienda no subió foto del producto, se usa la imagen de colores (o la de precios) del bot
+const ASSET_REF = ['colores', 'colores-m', 'colores-s', 'precios', 'foto-puesto'];
+export async function fotosPedido(env, storeId, items) {
+  const { results } = await env.DB.prepare('SELECT id, producto, color FROM desp_fotos WHERE store_id = ?').bind(storeId).all();
+  const porK = new Map(results.map((r) => [`${r.producto}|${r.color}`, r.id]));
+  let ref = null;
+  const out = { producto: null, items: [] };
+  for (const it of items) {
+    const p = normF(it.producto);
+    const c = normF(it.color);
+    const fc = porK.get(`${p}|${c}`);
+    const fp = porK.get(`${p}|`);
+    out.items.push(fc ? `/api/despacho/foto/${fc}` : null);
+    if (!out.producto && fp) out.producto = `/api/despacho/foto/${fp}`;
+  }
+  if (!out.producto && !out.items.some(Boolean)) {
+    const { results: as } = await env.DB.prepare(`SELECT id, key FROM bot_assets WHERE store_id = ? AND key IN (${ASSET_REF.map(() => '?').join(',')})`).bind(storeId, ...ASSET_REF).all();
+    ref = ASSET_REF.map((k) => as.find((a) => a.key === k)).find(Boolean);
+    if (ref) {
+      out.producto = `/api/despacho/ref/${ref.id}`;
+      out.ref = true;
+    }
+  }
+  return out;
+}
+
+// Productos y colores vendidos en los últimos 30 días en esas tiendas, con su foto si ya tienen
+export async function listaFotos(env, stores) {
+  const ids = stores.map((s) => s.id);
+  if (!ids.length) return [];
+  const desde = now() - 30 * DAY;
+  const [{ results: ords }, { results: fotos }] = await Promise.all([
+    env.DB.prepare(`SELECT store_id, items FROM orders WHERE store_id IN (${ids.map(() => '?').join(',')}) AND created_at >= ? AND status != 'cancelado'`).bind(...ids, desde).all(),
+    env.DB.prepare(`SELECT id, store_id, producto, color, nombre FROM desp_fotos WHERE store_id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all(),
+  ]);
+  const m = new Map();
+  const add = (sid, prod, color, n) => {
+    const k = `${sid}|${normF(prod)}`;
+    if (!normF(prod)) return;
+    if (!m.has(k)) m.set(k, { store_id: sid, tienda: stores.find((s) => s.id === sid)?.name || '', producto: prod, n: 0, foto: null, colores: new Map() });
+    const e = m.get(k);
+    e.n += n;
+    if (color && normF(color)) {
+      const ck = normF(color);
+      if (!e.colores.has(ck)) e.colores.set(ck, { color, n: 0, foto: null });
+      e.colores.get(ck).n += n;
+    }
+  };
+  for (const o of ords) for (const it of parse(o.items)) add(o.store_id, it.producto, it.color, Number(it.cantidad) || 1);
+  for (const f of fotos) {
+    const k = `${f.store_id}|${f.producto}`;
+    if (!m.has(k)) add(f.store_id, f.nombre || f.producto, '', 0);
+    const e = m.get(k);
+    if (!e) continue;
+    if (!f.color) e.foto = f.id;
+    else {
+      if (!e.colores.has(f.color)) e.colores.set(f.color, { color: f.color, n: 0, foto: null });
+      e.colores.get(f.color).foto = f.id;
+    }
+  }
+  return [...m.values()]
+    .map((e) => ({ ...e, colores: [...e.colores.values()].sort((a, b) => b.n - a.n) }))
+    .sort((a, b) => a.tienda.localeCompare(b.tienda) || b.n - a.n);
+}
+
+export async function guardarFoto(env, storeId, producto, color, file) {
+  const p = normF(producto);
+  if (!p) return { error: 'Falta el nombre del producto.' };
+  if (!file || typeof file === 'string' || !/^image\//.test(file.type || '')) return { error: 'Sube una foto (JPG, PNG o WEBP).' };
+  if (file.size > 8e6) return { error: 'La foto pesa más de 8 MB.' };
+  const ext = (file.type.split('/')[1] || 'jpg').replace('jpeg', 'jpg').slice(0, 5);
+  const key = `desp/s${storeId}/${now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  await env.MEDIA.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+  const c = normF(color);
+  await env.DB.prepare(
+    `INSERT INTO desp_fotos (store_id, producto, color, nombre, r2_key, mime, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (store_id, producto, color) DO UPDATE SET r2_key = excluded.r2_key, mime = excluded.mime, nombre = excluded.nombre, created_at = excluded.created_at`
+  ).bind(storeId, p, c, String(producto).slice(0, 80), key, file.type, now()).run();
+  const r = await env.DB.prepare('SELECT id FROM desp_fotos WHERE store_id = ? AND producto = ? AND color = ?').bind(storeId, p, c).first();
+  return { ok: true, id: r?.id };
 }
 
 // ✅ Salió / ❌ Falta stock / 🚫 Canceló / 📅 Reprogramado (vacío = deshacer)

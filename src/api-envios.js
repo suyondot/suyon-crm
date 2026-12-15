@@ -15,7 +15,7 @@ import { porCrear, crearGuias, cfgEfectivo, claveDelDia, filaCrear, nombreDeDni,
 import { shpInstanceFor, shpKeyFor } from './shalompro.js';
 import { leerBoleta, cruzarOlva } from './olva-boleta.js';
 import { guardarPend, resolverPend, marcarPend, listaPend } from './guias-pend.js';
-import { listarDespacho, prepararEtiquetas, pedidoPorQR, marcarDespacho, diasDespacho } from './despacho.js';
+import { listarDespacho, prepararEtiquetas, pedidoPorQR, marcarDespacho, diasDespacho, listaFotos, guardarFoto } from './despacho.js';
 import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, linkGuide, candidatosGuia, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
 
 const r = new Hono();
@@ -419,6 +419,52 @@ r.post('/despacho/marcar', async (c) => {
   const res = await marcarDespacho(c.env, stores, await body(c), u.id);
   if (res.error) fail(400, res.error);
   return c.json(res);
+});
+// 🖼 Fotos de referencia de los productos (las suben dueños y dueños de tienda; las ve todo el equipo de despacho)
+r.get('/despacho/fotos', async (c) => {
+  await requireUser(c);
+  const { stores } = await tiendasDespacho(c);
+  return c.json({ productos: await listaFotos(c.env, stores) });
+});
+r.post('/despacho/fotos', async (c) => {
+  await requireUser(c);
+  const { stores } = await tiendasDespacho(c);
+  const { stores: mias } = await loadAccess(c);
+  const form = await c.req.formData();
+  const sid = Number(form.get('store_id'));
+  const st = stores.find((s) => s.id === sid);
+  if (!st) fail(404, 'No encontré esa tienda.');
+  if (!mias.some((x) => x.role === 'dueno' || x.role === 'tienda')) fail(403, 'Solo los dueños suben las fotos de los productos.');
+  const res = await guardarFoto(c.env, sid, form.get('producto'), form.get('color') || '', form.get('foto'));
+  if (res.error) fail(400, res.error);
+  return c.json(res);
+});
+r.delete('/despacho/fotos/:id', async (c) => {
+  await requireUser(c);
+  const { stores } = await tiendasDespacho(c);
+  const f = await c.env.DB.prepare('SELECT * FROM desp_fotos WHERE id = ?').bind(Number(c.req.param('id'))).first();
+  if (!f || !stores.some((s) => s.id === f.store_id)) fail(404, 'No encontré esa foto.');
+  await c.env.DB.prepare('DELETE FROM desp_fotos WHERE id = ?').bind(f.id).run();
+  return c.json({ ok: true });
+});
+r.get('/despacho/foto/:id', async (c) => {
+  await requireUser(c);
+  const { stores } = await tiendasDespacho(c);
+  const f = await c.env.DB.prepare('SELECT * FROM desp_fotos WHERE id = ?').bind(Number(c.req.param('id'))).first();
+  if (!f || !stores.some((s) => s.id === f.store_id)) fail(404, 'No encontré esa foto.');
+  const obj = await c.env.MEDIA.get(f.r2_key);
+  if (!obj) fail(404, 'La foto ya no está.');
+  return new Response(obj.body, { headers: { 'content-type': f.mime || 'image/jpeg', 'cache-control': 'private, max-age=86400' } });
+});
+// Sin foto propia: la imagen de colores (o de precios) del bot de esa tienda
+r.get('/despacho/ref/:id', async (c) => {
+  await requireUser(c);
+  const { stores } = await tiendasDespacho(c);
+  const a = await c.env.DB.prepare('SELECT * FROM bot_assets WHERE id = ?').bind(Number(c.req.param('id'))).first();
+  if (!a || !stores.some((s) => s.id === a.store_id) || !/^image\//.test(a.mime || '')) fail(404, 'No encontré esa imagen.');
+  const obj = await c.env.MEDIA.get(a.r2_key);
+  if (!obj) fail(404, 'La imagen ya no está.');
+  return new Response(obj.body, { headers: { 'content-type': a.mime, 'cache-control': 'private, max-age=86400' } });
 });
 // Entregas de Lima (solo dueños): Entregado / No entregado / Reprogramado = estado del pedido
 r.post('/despacho/entrega', async (c) => {

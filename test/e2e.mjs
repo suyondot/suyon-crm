@@ -870,6 +870,8 @@ try {
     assert.deepEqual(it6.filter((i) => i.talla === 'S').map((i) => i.color), ['Negro', 'Blanco']);
     const it3 = itemsFromVars({ colores: 'Beige y Azul noche (talla S), Negro (talla M)', cantidad: '3', talla: '2 S y 1 M' }, { producto: 'Cargo' });
     assert.deepEqual(it3.map((i) => `${i.cantidad} ${i.talla}`), ['1 S', '1 S', '1 M'], 'la talla entre paréntesis vale para los colores de antes');
+    const itp = itemsFromVars({ colores: 'Negro, Negro, Azul noche', cantidad: '3', talla: 'XL, M, S' }, { producto: 'Pantalón' });
+    assert.deepEqual(itp.map((i) => `${i.talla} ${i.color}`), ['XL Negro', 'M Negro', 'S Azul noche'], '«Talla: XL, M, S» va prenda por prenda con los colores');
     assert.equal(itemsFromVars({ colores: 'Negro, Lila y Blanco', cantidad: '5', talla: 'M' }, { producto: 'Polo' }, pol).reduce((a, i) => a + i.cantidad, 0), 3, 'con varios colores no se inventan prendas');
     assert.equal(vff('Pedido: Cargo ✨\n✅ Cantidad: 2\n✅ Tallas y colores:\n- Talla M: Negro\n- Talla M: Beige\n💰 Monto total: S/169').colores, 'Talla M: Negro; Talla M: Beige');
     const { formularioNoCuadra } = await import('../src/bot.js');
@@ -3089,6 +3091,17 @@ try {
         assert.ok(otra.pedidos[0].reimpresa);
         const p = (await call('GET', `/api/despacho/qr/${qr.toLowerCase()}`)).pedido;
         assert.equal(p.order_id, oid);
+        // Foto del producto: se sube una vez y sale arriba al escanear
+        const fp = new FormData();
+        fp.append('store_id', String(sid));
+        fp.append('producto', p.items[0].producto || 'Pantalón formal');
+        fp.append('foto', new Blob([IMG], { type: 'image/jpeg' }), 'prod.jpg');
+        const up = await call('POST', '/api/despacho/fotos', undefined, { form: fp });
+        assert.equal(up.status, 200, JSON.stringify(up));
+        const p2 = (await call('GET', `/api/despacho/qr/${qr}`)).pedido;
+        assert.equal(p2.fotos.producto, `/api/despacho/foto/${up.id}`, JSON.stringify(p2.fotos));
+        assert.equal((await call('GET', p2.fotos.producto, undefined, { raw: true })).status, 200);
+        assert.ok((await call('GET', '/api/despacho/fotos')).productos.some((x) => x.foto === up.id));
         const mk = await call('POST', '/api/despacho/marcar', { order_id: oid, store_id: sid, estado: 'salio' });
         assert.equal(mk.pedido.desp, 'salio');
         const d2 = await call('GET', '/api/despacho?modo=prov');

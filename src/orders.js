@@ -297,6 +297,21 @@ export function itemsFromVars(v, cfg, own = []) {
   // Un solo color y la cantidad es mayor («Negro», cantidad 2) → son todos de ese color.
   // Con varios colores NO se inventa a cuál sumarle: queda lo que se escribió y el pedido avisa que no cuadra.
   if (qty > sum && cols.length === 1) cols[0].n += qty - sum;
+  // «Talla: XL, M, S» + «Color: Negro, Negro, Azul noche» = una talla por prenda, en el mismo orden
+  const lista = String(v.talla || '').trim();
+  if (varias && !cols.some((c) => c.talla) && /^[\s,/y·\-]*((?:talla\s+)?(XXL|XL|XS|S|M|L)[\s,/·\-]*(y\s+)?)+$/i.test(lista)) {
+    const ts = (lista.toUpperCase().match(/\b(XXL|XL|XS|S|M|L)\b/g) || []).map((t) => (t === 'XXL' ? 'XL' : t));
+    const uni = cols.flatMap((c) => Array.from({ length: c.n }, () => c));
+    if (ts.length === uni.length) {
+      const m2 = new Map();
+      uni.forEach((c, i) => {
+        const k = `${c.color}|${ts[i]}`;
+        if (!m2.has(k)) m2.set(k, { producto: cfg.producto, talla: ts[i], color: c.color, cantidad: 0 });
+        m2.get(k).cantidad += 1;
+      });
+      return [...m2.values()];
+    }
+  }
   const map = new Map();
   for (const c of cols) {
     const t = c.talla || (varias ? '' : talla);

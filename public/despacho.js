@@ -78,7 +78,7 @@ function draw(content) {
   box.innerHTML = `
     <div class="desphead">
       <div class="seg"><button data-dm="prov" aria-pressed="${!lima}">🚚 Provincia</button><button data-dm="lima" aria-pressed="${lima}">🛵 Lima</button></div>
-      <button class="iconbtn btn-solid despscan" data-dscan>📷 Escanear QR</button>
+      <span class="desphbtns"><button class="iconbtn" data-dfotos>🖼️ Fotos de productos</button><button class="iconbtn btn-solid despscan" data-dscan>📷 Escanear QR</button></span>
     </div>
     <div class="despdays">${dias}</div>
     <div class="despcards">
@@ -155,6 +155,7 @@ function bind(content) {
     }
     if (t.hasAttribute('data-dprint')) return imprimir(content);
     if (t.hasAttribute('data-dscan')) return abrirScanner(content);
+    if (t.hasAttribute('data-dfotos')) return abrirFotos();
     if (t.dataset.dmark) {
       const [order_id, store_id, estado] = t.dataset.dmark.split(':');
       const x = todos().find((y) => y.order_id === Number(order_id));
@@ -319,18 +320,20 @@ async function abrirScanner(content) {
     if (t.hasAttribute('data-sx')) return cerrarScanner();
     if (t.hasAttribute('data-sman')) return buscar(ov.querySelector('.despmanual input').value);
     if (t.hasAttribute('data-sseguir')) {
+      if (!D.scan.stream) return abrirScanner(D.scan.content);
       res.innerHTML = '';
       D.scan.pausa = false;
       D.scan.ultimo = '';
       return;
     }
+    if (t.dataset.szoom) return verGrande(t.dataset.szoom);
     if (t.dataset.smark) {
       const [order_id, store_id, estado] = t.dataset.smark.split(':');
       const marcadas = ov.querySelectorAll('[data-sitem]');
       if (estado === 'salio' && [...marcadas].some((c) => !c.checked) && !confirm('Falta marcar alguna prenda. ¿Igual salió completo?')) return;
       const p = await marcar(D.scan.content, { order_id, store_id, estado });
       if (p) {
-        res.innerHTML = `<div class="despok">${DESP[estado][0]} · #${p.number} ${e(p.nombre)}</div><button class="iconbtn btn-solid" data-sseguir>📷 Escanear el siguiente</button>`;
+        res.innerHTML = `<div class="despok">${DESP[estado][0]} · #${p.number} ${e(p.nombre)}</div><button class="iconbtn btn-solid despnext" data-sseguir>📷 Escanear el siguiente</button>`;
         if (navigator.vibrate) navigator.vibrate(80);
       }
     }
@@ -389,23 +392,137 @@ async function buscar(code) {
   res.innerHTML = '<span class="spin"></span> Buscando…';
   try {
     const { pedido: p } = await H.api('GET', `/despacho/qr/${encodeURIComponent(limpio)}`);
+    apagarCamara();
     const ds = DESP[p.desp];
+    const fo = p.fotos || {};
+    const fotoTop = fo.producto || fo.items?.find(Boolean);
     res.innerHTML = `<div class="despcard">
+        ${fotoTop ? `<button class="despfoto" data-szoom="${e(fotoTop)}"><img src="${e(fotoTop)}" alt=""></button>${fo.ref ? '<small class="muted">Foto de referencia (la de colores del bot). Sube la del producto en «🖼️ Fotos de productos».</small>' : ''}` : ''}
         <div class="desptop"><b>#${p.number} ${e(p.nombre)}</b> <span class="muted">· ${e(p.tienda)}</span></div>
         <div>${e(destino(p))}</div>
         ${ds ? `<div class="dtag" style="background:${ds[1]};color:#fff">Ya marcado: ${ds[0]}${p.desp_nota ? ` · ${e(p.desp_nota)}` : ''}</div>` : ''}
         <div class="despemp">📦 ${e(p.empaque)}</div>
-        <div class="despitems">${p.items.map((it, i) => `<label><input type="checkbox" data-sitem="${i}"> <b>${it.cantidad}×</b> ${e(it.producto)} · talla <b>${e(it.talla || '—')}</b> · <b>${e(it.color || '—')}</b></label>`).join('')}</div>
+        <div class="despitems">${p.items.map((it, i) => `<label><input type="checkbox" data-sitem="${i}">${fo.items?.[i] ? `<img class="despmini" src="${e(fo.items[i])}" alt="">` : `<span class="despsw" style="background:${colorHex(it.color)}"></span>`}<span><b>${it.cantidad}×</b> ${e(it.producto)} · talla <b>${e(it.talla || '—')}</b> · <b>${e(it.color || '—')}</b></span></label>`).join('')}</div>
         <div class="despbtns">
           <button class="iconbtn btn-solid" data-smark="${p.order_id}:${p.store_id}:salio">✅ Salió</button>
           <button class="iconbtn" data-smark="${p.order_id}:${p.store_id}:stock">❌ Falta stock</button>
           <button class="iconbtn" data-smark="${p.order_id}:${p.store_id}:cancelo">🚫 Canceló</button>
           <button class="iconbtn" data-smark="${p.order_id}:${p.store_id}:reprog">📅 Reprogramado</button>
         </div>
-        <button class="linkbtn" data-sseguir>Escanear otro</button>
+        <button class="iconbtn despnext" data-sseguir>📷 Escanear otro</button>
       </div>`;
   } catch (er) {
     res.innerHTML = `<div class="cobup">${e(er.message)}</div><button class="iconbtn sm" data-sseguir>📷 Seguir escaneando</button>`;
+  }
+}
+
+// Al encontrar el pedido se apaga la cámara y se esconde: arriba queda el producto
+function apagarCamara() {
+  if (!D.scan) return;
+  try {
+    D.scan.stream?.getTracks().forEach((t) => t.stop());
+  } catch {}
+  D.scan.stream = null;
+  D.scan.ov.querySelector('.despscanbox')?.classList.add('found');
+}
+function verGrande(src) {
+  const ov = document.createElement('div');
+  ov.className = 'despzoom';
+  ov.innerHTML = `<img src="${e(src)}" alt="">`;
+  ov.onclick = () => ov.remove();
+  document.body.appendChild(ov);
+}
+// Color de la bolita junto a cada prenda (aproximado, por el nombre)
+const HEX = [
+  ['negro', '#151515'], ['blanco', '#f6f4ef'], ['perla', '#efe9dc'], ['hueso', '#eee6d3'], ['gris claro', '#c8c8c8'], ['plomo claro', '#c8c8c8'],
+  ['gris oscuro', '#4b4b4b'], ['plomo', '#8a8a8a'], ['gris', '#8a8a8a'], ['azul noche', '#1c2847'], ['azul petroleo', '#1f4f5c'], ['azul acero', '#4a6a8c'],
+  ['azul electrico', '#2445d6'], ['azul claro', '#8fb4dc'], ['azul medio', '#3d6aa8'], ['azul', '#2b4f8f'], ['celeste', '#9fcbea'], ['vino', '#6a1a2c'],
+  ['guinda', '#6a1a2c'], ['rojo', '#c0392b'], ['beige', '#d9c4a3'], ['camel', '#c19a6b'], ['marron', '#6b4226'], ['cafe', '#6b4226'], ['verde botella', '#1f4a33'],
+  ['verde olivo', '#5d6532'], ['oliva', '#5d6532'], ['verde claro', '#9bc995'], ['verde', '#2f7a45'], ['rosado', '#f2a9c0'], ['rosa', '#f2a9c0'], ['palo rosa', '#d8a0a3'],
+  ['malva', '#b48aa8'], ['lila', '#b9a2dd'], ['fucsia', '#d6268a'], ['magenta', '#c2185b'], ['amarillo', '#f2c230'], ['mostaza', '#cc9a2a'], ['naranja', '#e67e22'],
+];
+function colorHex(c) {
+  const n = String(c || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return (HEX.find(([k]) => n.includes(k)) || [0, 'transparent'])[1];
+}
+
+/* ---------- 🖼️ Fotos de productos (una por producto y, si quieres, una por color) ---------- */
+async function abrirFotos() {
+  const ov = document.createElement('div');
+  ov.className = 'despscanov';
+  ov.innerHTML = `<div class="despscanbox despfotosbox"><div class="desphead"><b>🖼️ Fotos de productos</b><button class="iconbtn sm" data-fx>Cerrar</button></div>
+    <p class="muted" style="margin:4px 0 10px">La empaquetadora ve esta foto arriba al escanear la etiqueta. Sube una por producto; si quieres, también una por color.</p>
+    <div class="despfl"><span class="spin"></span> Cargando…</div></div>`;
+  document.body.appendChild(ov);
+  const list = ov.querySelector('.despfl');
+  const pintar = async () => {
+    try {
+      const { productos } = await H.api('GET', '/despacho/fotos');
+      if (!productos.length) {
+        list.innerHTML = '<p class="muted">No hay productos vendidos en los últimos 30 días.</p>';
+        return;
+      }
+      let tienda = '';
+      list.innerHTML = productos
+        .map((p) => {
+          const sep = p.tienda !== tienda ? `<div class="despsep">${e((tienda = p.tienda))}</div>` : '';
+          const subir = (color, foto) => `<label class="iconbtn sm despup">${foto ? 'Cambiar' : 'Subir foto'}<input type="file" accept="image/*" hidden data-fup="${p.store_id}" data-prod="${e(p.producto)}" data-color="${e(color)}"></label>${foto ? `<button class="linkbtn" data-fdel="${foto}">Quitar</button>` : ''}`;
+          return `${sep}<div class="despfp">
+            <div class="despfpm">${p.foto ? `<img src="/api/despacho/foto/${p.foto}" alt="">` : '<span class="despnof">Sin foto</span>'}<div><b>${e(p.producto)}</b><br><small class="muted">${p.n} prenda${p.n === 1 ? '' : 's'} en 30 días</small><div>${subir('', p.foto)}</div></div></div>
+            ${p.colores.length ? `<details><summary>Fotos por color (opcional)</summary>${p.colores.map((c) => `<div class="despfc">${c.foto ? `<img src="/api/despacho/foto/${c.foto}" alt="">` : `<span class="despsw" style="background:${colorHex(c.color)}"></span>`}<span>${e(c.color)}</span>${subir(c.color, c.foto)}</div>`).join('')}</details>` : ''}
+          </div>`;
+        })
+        .join('');
+    } catch (er) {
+      list.innerHTML = `<div class="cobup">${e(er.message)}</div>`;
+    }
+  };
+  ov.onclick = async (ev) => {
+    const t = ev.target.closest('button');
+    if (!t) return;
+    if (t.hasAttribute('data-fx')) return ov.remove();
+    if (t.dataset.fdel) {
+      if (!confirm('¿Quitar esta foto?')) return;
+      try {
+        await H.api('DELETE', `/despacho/fotos/${t.dataset.fdel}`);
+        pintar();
+      } catch (er) {
+        H.toast(er.message);
+      }
+    }
+  };
+  ov.onchange = async (ev) => {
+    const inp = ev.target.closest('input[data-fup]');
+    if (!inp || !inp.files[0]) return;
+    const fd = new FormData();
+    fd.append('store_id', inp.dataset.fup);
+    fd.append('producto', inp.dataset.prod);
+    fd.append('color', inp.dataset.color || '');
+    fd.append('foto', await achicar(inp.files[0]));
+    inp.closest('label').textContent = '⏳ Subiendo…';
+    try {
+      await H.api('POST', '/despacho/fotos', fd);
+      H.toast('Foto guardada ✅');
+    } catch (er) {
+      H.toast(er.message);
+    }
+    pintar();
+  };
+  pintar();
+}
+// Fotos del celular pesan mucho: se achican a 1200 px en JPG antes de subir
+async function achicar(file) {
+  try {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(bmp.width * k);
+    cv.height = Math.round(bmp.height * k);
+    cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+    const b = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.85));
+    return b ? new File([b], 'foto.jpg', { type: 'image/jpeg' }) : file;
+  } catch {
+    return file;
   }
 }
 

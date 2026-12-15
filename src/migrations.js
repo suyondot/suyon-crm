@@ -1052,6 +1052,24 @@ export const MIGRATIONS = [
       `CREATE UNIQUE INDEX IF NOT EXISTS orders_qr ON orders (qr) WHERE qr IS NOT NULL`,
     ],
   },
+  {
+    id: 63,
+    name: 'despacho_fotos',
+    // 14 dic 2026: foto de referencia de cada producto (y opcional por color) para que la empaquetadora vea qué meter
+    sql: [
+      `CREATE TABLE IF NOT EXISTS desp_fotos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        store_id INTEGER NOT NULL,
+        producto TEXT NOT NULL,
+        color TEXT NOT NULL DEFAULT '',
+        nombre TEXT,
+        r2_key TEXT NOT NULL,
+        mime TEXT,
+        created_at INTEGER
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS desp_fotos_k ON desp_fotos (store_id, producto, color)`,
+    ],
+  },
 ];
 
 let ready = null;

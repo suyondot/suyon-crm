@@ -1846,3 +1846,24 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .despbtns{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .despok{font-size:16px;font-weight:700;color:#2E9E5E;margin:6px 0}
 @media (max-width:700px){.despcards{grid-template-columns:repeat(3,1fr)}.desprow{flex-wrap:wrap}.despacts{max-width:none;justify-content:flex-start}}
+/* Despacho: al encontrar el pedido se esconde la cámara y arriba va la foto del producto */
+.despscanbox.found video,.despscanbox.found .despmanual{display:none}
+.despfoto{display:block;width:100%;padding:0;border:0;background:#fff;border-radius:12px;overflow:hidden;cursor:zoom-in}
+.despfoto img{display:block;width:100%;max-height:44vh;object-fit:contain;background:#fff}
+.despitems label{flex-wrap:nowrap}
+.despmini{width:42px;height:42px;object-fit:cover;border-radius:8px;flex:none}
+.despsw{width:22px;height:22px;border-radius:50%;flex:none;border:1px solid rgba(0,0,0,.25)}
+.despnext{width:100%;justify-content:center;margin-top:4px}
+.desphbtns{display:flex;gap:8px;flex-wrap:wrap}
+.despzoom{position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:320;display:flex;align-items:center;justify-content:center;padding:10px}
+.despzoom img{max-width:100%;max-height:100%;border-radius:10px}
+.despfotosbox{width:min(640px,100%)}
+.despfp{border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:8px;background:var(--surface)}
+.despfpm{display:flex;gap:10px;align-items:center}
+.despfpm img,.despnof{width:84px;height:84px;object-fit:cover;border-radius:10px;flex:none}
+.despnof{display:flex;align-items:center;justify-content:center;background:var(--line);font-size:12px;color:var(--muted)}
+.despfp details{margin-top:8px}.despfp summary{cursor:pointer;font-size:13px;color:var(--muted)}
+.despfc{display:flex;gap:8px;align-items:center;padding:4px 0}
+.despfc img{width:40px;height:40px;object-fit:cover;border-radius:8px}
+.despfc span:not(.despsw){flex:1}
+.despup{cursor:pointer;margin-top:4px}
