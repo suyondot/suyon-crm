@@ -592,7 +592,7 @@ r.post('/guias-pro/datos', async (c) => {
   if (dni && !/^(\d{8}|\d{9,12})$/.test(dni)) fail(400, 'El DNI tiene 8 números (el carnet de extranjería 9 o 12).');
   // De quién es el DNI (solo DNI peruano de 8)
   let reniec = null;
-  if (dni.length === 8 && !b.guardar) {
+  if ((dni.length === 8 || (c.env.FACTILIZA_TOKEN && dni.length >= 9)) && !b.guardar) {
     reniec = await nombreDeDni(c.env, st.company_id, dni);
     if (reniec.nombre) reniec.coinciden = cuantasCoinciden(o.nombre, reniec.nombre);
   }

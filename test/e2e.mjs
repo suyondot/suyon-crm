@@ -143,6 +143,14 @@ const meta = http.createServer(async (req, res) => {
     ];
     return json(200, { success: true, data });
   }
+  if (p.startsWith('factiliza/')) {
+    // Factiliza falso (RENIEC): DNI 43330201 y carnet 001234567
+    if (req.headers.authorization !== 'Bearer fact-test') return json(401, { success: false, message: 'Token inválido' });
+    globalThis.__factN = (globalThis.__factN || 0) + 1;
+    if (p === 'factiliza/dni/info/43330201') return json(200, { success: true, data: { numero: '43330201', nombres: 'CARMEN ROSA', apellido_paterno: 'FLORES', apellido_materno: 'APAZA', nombre_completo: 'FLORES APAZA, CARMEN ROSA' } });
+    if (p === 'factiliza/cee/info/001234567') return json(200, { success: true, data: { numero: '001234567', nombres: 'MARIA JOSE', apellido_paterno: 'PEREZ', apellido_materno: 'GOMEZ' } });
+    return json(404, { success: false, message: 'No encontrado' });
+  }
   if (p.startsWith('shpro/')) {
     // «Shalom API» (shalom-api.lat) falso: instancias de Shalom Pro
     if (req.headers['x-api-key'] !== 'sk_test_shalompro') return json(401, { error: 'API key inválida' });
@@ -330,7 +338,7 @@ const VARS = {
   GRAPH_API: `http://127.0.0.1:${META_PORT}`, ANTHROPIC_API: `http://127.0.0.1:${META_PORT}`, TEST_MODE: '1',
   WA_TOKEN: 'test-token', WA_VERIFY_TOKEN: 'verifica123', META_APP_SECRET: SECRET, SETUP_CODE: 'inicio-prueba', ANTHROPIC_API_KEY: 'ia-test-key', SHOPIFY_SECRET: 'shp-secret',
   OPENAI_API: `http://127.0.0.1:${META_PORT}`, OPENAI_API_KEY: 'oa-test-key', META_APP_ID: 'APP123', META_ES_CONFIG: 'CFG1',
-  SHALOM_API_BASE: `http://127.0.0.1:${META_PORT}/shalom`, SHALOM_PRO_BASE: `http://127.0.0.1:${META_PORT}/shpro`, SHALOM_API_KEY: 'sh-test-key', OLVA_URL: `http://127.0.0.1:${META_PORT}/olva/stores`, OLVA_TRACK_URL: `http://127.0.0.1:${META_PORT}/olvatrack/`,
+  SHALOM_API_BASE: `http://127.0.0.1:${META_PORT}/shalom`, SHALOM_PRO_BASE: `http://127.0.0.1:${META_PORT}/shpro`, FACTILIZA_BASE: `http://127.0.0.1:${META_PORT}/factiliza`, FACTILIZA_TOKEN: 'fact-test', SHALOM_API_KEY: 'sh-test-key', OLVA_URL: `http://127.0.0.1:${META_PORT}/olva/stores`, OLVA_TRACK_URL: `http://127.0.0.1:${META_PORT}/olvatrack/`,
   META_PIXEL_TOKEN: 'px-token', TIKTOK_EVENTS_TOKEN: 'tt-token', TIKTOK_API: `http://127.0.0.1:${META_PORT}/tiktok`,
 };
 const wd = spawn('npx', ['wrangler', 'dev', '--local', '--port', String(PORT), '--persist-to', persist, ...Object.entries(VARS).flatMap(([k, v]) => ['--var', `${k}:${v}`]), '--show-interactive-dev-session=false'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
@@ -3186,6 +3194,16 @@ try {
         const fe2 = tb.filas.find((y) => y.order_id === eid);
         assert.equal(fe2.estado, 'problema');
         assert.match(fe2.motivo, /Documento de identidad no válido/);
+        // 🪪 Factiliza (RENIEC): DNI y carnet → nombre; cada documento se consulta una sola vez
+        {
+          const n0 = globalThis.__factN || 0;
+          const fd2 = await call('POST', '/api/guias-pro/datos', { order_id: eid, store_id: sid, dni: '43330201' });
+          assert.equal(fd2.reniec?.nombre, 'FLORES APAZA CARMEN ROSA', JSON.stringify(fd2));
+          await call('POST', '/api/guias-pro/datos', { order_id: eid, store_id: sid, dni: '43330201' });
+          assert.equal(globalThis.__factN, n0 + 1, 'el mismo DNI no se consulta dos veces');
+          const ce = await call('POST', '/api/guias-pro/datos', { order_id: eid, store_id: sid, dni: '001234567' });
+          assert.equal(ce.reniec?.nombre, 'MARIA JOSE PEREZ GOMEZ', JSON.stringify(ce));
+        }
         // 🔁 DNI parecido: 433300009 tiene un número de más → 43330009 sale a nombre de Rosa Quispe
         const par = await call('POST', '/api/guias-pro/dni-parecido', { order_id: eid, store_id: sid });
         assert.equal(par.hallados[0]?.dni, '43330009', JSON.stringify(par));

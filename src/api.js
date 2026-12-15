@@ -1238,7 +1238,7 @@ api.post('/chats/:id/datos-provincia', async (c) => {
 api.get('/chats/:id/dni/:dni', async (c) => {
   const { store } = await chatFor(c, c.req.param('id'));
   const d = String(c.req.param('dni') || '').replace(/\D/g, '');
-  if (d.length !== 8) fail(400, 'Solo se puede revisar un DNI de 8 números.');
+  if (d.length !== 8 && !(c.env.FACTILIZA_TOKEN && d.length >= 9 && d.length <= 12)) fail(400, 'Solo se puede revisar un DNI de 8 números.');
   const { nombreDeDni } = await import('./crearguias.js');
   const r = await nombreDeDni(c.env, store.company_id, d);
   if (r.error) fail(400, r.error);

@@ -1081,6 +1081,14 @@ export const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS orders_etiqueta_at ON orders (etiqueta_at) WHERE etiqueta_at IS NOT NULL`,
     ],
   },
+  {
+    id: 65,
+    name: 'dni_cache',
+    // 15 dic 2026: nombre de cada DNI/carnet consultado en Factiliza (RENIEC); se consulta una sola vez
+    sql: [
+      `CREATE TABLE IF NOT EXISTS dni_cache (doc TEXT PRIMARY KEY, nombre TEXT, nombres TEXT, paterno TEXT, materno TEXT, at INTEGER NOT NULL)`,
+    ],
+  },
 ];
 
 let ready = null;

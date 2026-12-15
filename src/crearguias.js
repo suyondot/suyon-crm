@@ -5,6 +5,7 @@
 // La clave queda en el pedido (orders.clave) y se ve arriba del chat con un candado.
 // Al crearse: linkGuide (pedido → Enviado, rastreo). El aviso «Guía enviada» con la guía virtual (ticket oficial de Shalom)
 // espera a que el rastreo diga que Shalom recibió el paquete (aviso_espera = 1 → rastreo.js).
+import { reniec } from './factiliza.js';
 import { now, fail, armarSede, sedeCorta, localParts } from './util.js';
 import { strip } from './catalogo.js';
 import { matchAgency } from './shalom.js';
@@ -297,6 +298,10 @@ export async function numerosDelChat(env, chatId, o = {}) {
 
 // ¿De quién es este DNI? Se pregunta a Shalom API (consulta de su plan). Devuelve { nombre } o { error }.
 export async function nombreDeDni(env, companyId, dni) {
+  // Primero Factiliza (RENIEC; también carnet de extranjería). Si no está o falla, Shalom API (solo DNI de 8).
+  const f = await reniec(env, dni).catch(() => null);
+  if (f?.nombre) return { nombre: f.nombre, fuente: 'reniec' };
+  if (!/^\d{8}$/.test(dig(dni))) return { error: f?.error || 'Solo puedo revisar un DNI de 8 números.' };
   const s = await shpInstanceFor(env, companyId);
   if (!s) return { error: 'Falta conectar Shalom Pro para revisar el DNI.' };
   const r = await shpCall(env, s.key, 'GET', `/account/dni/${encodeURIComponent(dni)}?${new URLSearchParams({ instanceId: s.instanceId })}`);
@@ -576,11 +581,11 @@ export async function dniParecidos(env, companyId, o, extra = []) {
     if (r.nombre) {
       const n = cuantasCoinciden(o.nombre, r.nombre);
       if (n >= 1) hallados.push({ dni: d, nombre: r.nombre, coinciden: n });
-    } else if (r.error && /conectar|429|demasiadas/i.test(r.error)) {
+    } else if (r.error && /conectar|429|demasiadas|token|acabaron/i.test(r.error)) {
       error = r.error;
       break;
     }
-    if (!env.TEST_MODE) await new Promise((ok) => setTimeout(ok, 350));
+    if (!env.TEST_MODE && !env.FACTILIZA_TOKEN) await new Promise((ok) => setTimeout(ok, 350));
   }
   hallados.sort((a, b) => b.coinciden - a.coinciden);
   return { probados: prueba.length, hallados, error };
