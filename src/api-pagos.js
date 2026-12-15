@@ -87,7 +87,7 @@ async function pendientes(env, st) {
         AND (EXISTS (SELECT 1 FROM messages m2 WHERE m2.chat_id = c.id AND m2.direction = 'in' AND m2.type IN ('image', 'document') AND m2.created_at > ?)
           OR EXISTS (SELECT 1 FROM orders o2 WHERE o2.chat_id = c.id AND o2.status = 'por_pagar' AND o2.created_at > ?))
       ORDER BY COALESCE(c.last_msg_at, c.created_at) DESC LIMIT 200`
-  ).bind(st.id, desde, desde, desde, desde, desde).all();
+  ).bind(st.id, desde, desde, desde, desde, t - 7 * DAY).all();
   const rows = await Promise.all(chats.map(async (c) => {
     const [o, cap, form, marks] = await env.DB.batch([
       env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND status != 'cancelado' AND created_at > ? ORDER BY id DESC LIMIT 1").bind(c.id, desde),
@@ -107,6 +107,7 @@ async function pendientes(env, st) {
       if (!captura || vista(captura.id, order.id)) return null; // agendado sin captura o ya revisado
     } else if (abierto) {
       if (order.status === 'nuevo' && !captura) return null; // Lima sin captura = paga al recibir
+      if (!captura && order.created_at < t - 7 * DAY) return null; // «Yape por validar» sin captura de hace más de 7 días: no pagó
       if (vista(captura?.id || 0, order.id)) return null;
     } else {
       if (order) return null; // ya agendado
