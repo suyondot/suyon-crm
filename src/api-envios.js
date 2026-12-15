@@ -388,7 +388,8 @@ r.post('/stores/:id/envios/olva/asignar', async (c) => {
 // Crear guías en Shalom Pro desde Control Total (Shalom API). Tiendas = las que ve + las del grupo de guías.
 async function tiendasGuias(c) {
   const { stores } = await loadAccess(c);
-  const st = stores.find((x) => !x.company_blocked && ['dueno', 'tienda', 'asesora', 'despacho_prov'].includes(x.role));
+  // (15 dic) La de despacho también registra en Shalom lo que empacó y arregla lo que no pasó
+  const st = stores.find((x) => !x.company_blocked && ['dueno', 'tienda', 'asesora', 'despacho', 'despacho_prov'].includes(x.role));
   if (!st) fail(404, 'No tienes tiendas.');
   const todas = await guiaStores(c, st);
   // Las tiendas que maneja otra persona (alumnos, p. ej. Nuvora) no entran en el registro masivo de las suyas

@@ -214,6 +214,8 @@ const role = () => store()?.role;
 const owner = () => role() === 'dueno' || role() === 'tienda';
 const jefe = () => role() === 'dueno';
 const canChats = () => role() === 'dueno' || role() === 'asesora' || role() === 'tienda';
+// (15 dic, Jordan) Quien solo es «Despacho» en todas sus tiendas ve únicamente Despacho (Lima y provincia) y Mi cuenta
+const soloDespacho = () => !!S.me?.stores?.length && !S.me.user?.is_admin && S.me.stores.every((s) => ['despacho', 'despacho_prov'].includes(s.role));
 const company = (id) => S.me.companies.find((c) => c.id === id);
 const labelById = (id) => S.labels.find((l) => l.id === id);
 const pref = {
@@ -516,7 +518,7 @@ function startApp(me) {
   setMe(me);
   const saved = pref.get('store');
   S.storeId = me.stores.some((s) => s.id === saved) ? saved : me.stores[0]?.id ?? null;
-  S.view = !store() || canChats() ? 'chats' : 'pedidos';
+  S.view = soloDespacho() ? 'despacho' : !store() || canChats() ? 'chats' : 'pedidos';
   enterStore();
   startPolling();
 }
@@ -570,7 +572,7 @@ function enterStore() {
   resetCarritos();
   resetPagos();
   if (S.storeId) pref.set('store', S.storeId);
-  if (S.view === 'chats' && store() && !canChats()) S.view = 'pedidos';
+  if (S.view === 'chats' && store() && !canChats()) S.view = soloDespacho() ? 'despacho' : 'pedidos';
   const snap = S.storeId && canChats() && !planBlocked() ? snapTake(S.storeId) : null;
   if (snap) {
     S.chats = snap.chats;
@@ -617,6 +619,7 @@ function planBlocked() {
 
 function navItems() {
   const items = [];
+  if (soloDespacho()) return [['despacho', 'Despacho', ICON.box, 0], ['config', 'Mi cuenta', ICON.user, 0]];
   if (canChats() || !store()) items.push(['chats', 'Chats', ICON.chat, S.unread[S.storeId] || 0]);
   if (store() && canChats()) items.push(['clientes', 'Clientes', ICON.users, 0]);
   if (store()) items.push(['pedidos', 'Pedidos', ICON.box, 0]);
@@ -683,6 +686,7 @@ function render() {
   if (S.view === 'asis') S.view = 'chats';
   if (S.view === 'carritos' && store()?.canal !== 'shopify') S.view = 'pedidos';
   if (S.view === 'pagos' && !canChats()) S.view = 'pedidos';
+  if (soloDespacho() && !['despacho', 'config'].includes(S.view)) S.view = 'despacho';
   const st = store();
   document.body.dataset.rubro = st?.rubro || 'ropa';
   const co = currentCompany();
@@ -3333,7 +3337,7 @@ const openProv = async (storeId, chatId, estado) => {
   goChat(chatId);
 };
 initCobranzas({ api, esc, toast, S, sinTildes, setCount: setCobCount, openIn: openProv });
-initDespacho({ api, esc, toast, S, openIn: openProv });
+initDespacho({ api, esc, toast, S, openIn: openProv, puedeChat: () => !soloDespacho() });
 
 /* ---------- 🔑 Aviso flotante: clienta pide su clave (todas tus tiendas) ---------- */
 // (9 dic, Jordan) Queda abajo a la derecha en cualquier pantalla hasta que alguien le escriba o se abra su chat;

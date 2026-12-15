@@ -111,7 +111,7 @@ function filaHtml(x, arreglar) {
       ${x.motivo ? `<div class="empmot">${e(x.motivo)}</div>` : ''}
     </div>
     <div class="empbtns">
-      ${x.chat_id ? `<button class="iconbtn sm" data-echat="${x.store_id}:${x.chat_id}">💬 Abrir chat</button>` : ''}
+      ${x.chat_id && H.puedeChat?.() !== false ? `<button class="iconbtn sm" data-echat="${x.store_id}:${x.chat_id}">💬 Abrir chat</button>` : ''}
       ${x.estado === 'no_empacada' ? ['stock', 'cancelo', 'reprog'].map((k) => `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:${k}">${{ stock: '❌ Falta stock', cancelo: '🚫 Canceló', reprog: '📅 Reprogramado' }[k]}</button>`).join('') + `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:salio">✅ Ya se empacó</button>` : ''}
       ${x.estado === 'no_sale' ? `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:salio">✅ Sí se empacó</button>` : ''}
     </div>
