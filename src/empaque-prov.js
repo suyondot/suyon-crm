@@ -10,6 +10,16 @@ const DAY = 864e5;
 const dig = (s) => String(s || '').replace(/\D/g, '');
 const DESP_TXT = { stock: '❌ Falta stock', cancelo: '🚫 Canceló', reprog: '📅 Reprogramado' };
 const diaIni = (dia) => Date.parse(`${dia}T00:00:00-05:00`);
+const fecha = (t) => (t ? new Date(t).toLocaleDateString('es-PE', { timeZone: 'America/Lima', weekday: 'short', day: 'numeric', month: 'short' }) : '');
+// ¿El paquete ya salió de verdad? (Shalom/Olva ya lo movió o la clienta ya lo recogió). Una guía creada por Control Total
+// que sigue «En agencia de origen» NO salió: es una guía lista esperando que se deje el paquete.
+const SALIDOS = ['en_camino', 'en_agencia', 'falta_abonar', 'recogido', 'no_recogido', 'entregado'];
+export function yaSalio(o, ini = 0) {
+  if (!o.guia) return false;
+  if ((o.enviado_at || o.created_at || 0) >= ini) return false; // guía de hoy: sale hoy, es lo normal
+  if (SALIDOS.includes(o.status)) return true;
+  return /tr[aá]nsito|destino|reparto|entregad|recogi|devuelt/i.test(o.guia_estado || '');
+}
 
 // Pedidos del día: impresos hoy, empacados hoy o impresos ayer que siguen en el almacén
 async function pedidosDelDia(env, stores, dia) {
@@ -32,6 +42,7 @@ export async function tableroProv(env, stores, dia) {
   const byId = Object.fromEntries(stores.map((s) => [s.id, s]));
   const os = await pedidosDelDia(env, stores, dia);
   const t = now();
+  const ini = diaIni(dia);
   const filas = [];
   for (const o of os) {
     const st = byId[o.store_id];
@@ -41,7 +52,13 @@ export async function tableroProv(env, stores, dia) {
       courier: o.courier || 'shalom', status: o.status, etiqueta_at: o.etiqueta_at || null, desp: o.desp || null, desp_at: o.desp_at || null,
       desp_nota: o.desp_nota || '', guia: o.guia_codigo || o.guia || '', motivo: '', falta: [],
     };
-    if (o.guia) r.estado = 'registrada';
+    if (o.guia && yaSalio(o, ini)) {
+      r.estado = 'ya_salio';
+      r.motivo = `Ya salió el ${fecha(o.enviado_at || o.guia_at)}${o.guia_estado ? ` · ${o.guia_estado}` : ''}. Este paquete NO debe enviarse otra vez.`;
+    } else if (o.guia) {
+      r.estado = 'registrada';
+      if (o.guia_ose && (o.enviado_at || 0) < ini) r.motivo = `Guía creada el ${fecha(o.enviado_at)}: Shalom todavía no recibe el paquete. Va hoy con ESA guía (no crees otra).`;
+    }
     else if (o.desp === 'salio') {
       if (r.courier === 'olva') {
         r.estado = 'olva';
@@ -82,6 +99,7 @@ export async function tableroProv(env, stores, dia) {
     cuenta: {
       impresas: filas.filter((x) => x.etiqueta_at).length,
       empacadas: filas.filter((x) => x.desp === 'salio').length,
+      ya_salio: n('ya_salio'),
       no_empacadas: n('no_empacada'),
       no_sale: n('no_sale'),
       por_registrar: n('por_registrar'),
@@ -102,6 +120,14 @@ export async function empacar(env, stores, code, userId, dia) {
   if (!o) return { error: `El código ${qr} no es de un pedido de tus tiendas.` };
   const st = stores.find((s) => s.id === o.store_id);
   const base = { pedido: { order_id: o.id, store_id: o.store_id, number: o.number, nombre: titulo(o.nombre || ''), tienda: st?.name || '', sede: sedeCorta(o.sede || '') || titulo(o.ciudad || ''), lima: o.modo !== 'agencia' } };
+  // Ya salió antes (en camino, en agencia o recogido): no se marca, se avisa para no mandarlo dos veces
+  const ini0 = diaIni(dia);
+  if (o.modo === 'agencia' && yaSalio(o, ini0)) {
+    const c0 = await env.DB.prepare(`SELECT SUM(CASE WHEN desp = 'salio' AND desp_at >= ? AND desp_at < ? THEN 1 ELSE 0 END) AS empacadas, SUM(CASE WHEN etiqueta_at >= ? AND etiqueta_at < ? THEN 1 ELSE 0 END) AS impresas FROM orders WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia' AND (desp_at >= ? OR etiqueta_at >= ?)`)
+      .bind(ini0, ini0 + DAY, ini0, ini0 + DAY, ...ids, ini0 - DAY, ini0 - DAY).first();
+    await addEvent(env, o.id, 'edicion', `⚠️ Se escaneó su etiqueta para empacar, pero ya había salido el ${fecha(o.enviado_at || o.guia_at)}`, userId).catch(() => {});
+    return { ok: true, ya_salio: `Ya salió el ${fecha(o.enviado_at || o.guia_at)}${o.guia_estado ? ` (${o.guia_estado})` : ''}. NO lo envíes otra vez.`, ...base, cuenta: { empacadas: c0?.empacadas || 0, impresas: c0?.impresas || 0 } };
+  }
   let ya = o.desp === 'salio';
   if (!ya) {
     const t = now();

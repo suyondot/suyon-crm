@@ -3220,6 +3220,11 @@ try {
         const ff = (await call('GET', '/api/despacho/tablero')).filas.find((y) => y.order_id === fid);
         assert.equal(ff.estado, 'no_sale');
         assert.match(ff.motivo, /Falta stock · M Negro/);
+        // ⛔ Un paquete cuya guía ya salió (en agencia) no se marca como empacado otra vez: se avisa
+        await call('PATCH', `/api/pedidos/${oid}`, { status: 'en_agencia' });
+        const ys = await call('POST', '/api/despacho/empacar', { code: qr, dia: new Date(Date.now() + 864e5 - 5 * 3600e3).toISOString().slice(0, 10) });
+        assert.ok(ys.ya_salio, JSON.stringify(ys));
+        assert.equal((await call('GET', '/api/despacho/tablero')).filas.find((y) => y.order_id === oid)?.estado, 'registrada', 'guía de hoy que ya va en camino = normal');
       }
       // Agencia que no existe («Belén 102»): se busca la agencia real y se elige desde «Crear guías»
       {

@@ -40,7 +40,8 @@ async function cargar(forzar) {
 }
 
 const ESTADO = {
-  registrada: ['✅ Registrada en Shalom', '#2E9E5E'],
+  registrada: ['✅ Con guía en Shalom', '#2E9E5E'],
+  ya_salio: ['⛔ YA SALIÓ ANTES', '#c0392b'],
   por_registrar: ['📦 Empacada · falta registrar', '#2f6fd0'],
   fila: ['⏳ En fila (Shalom pidió esperar)', '#c78a0a'],
   olva: ['📦 Empacada · va por Olva', '#7a6a58'],
@@ -67,6 +68,7 @@ function draw() {
   const noSale = f('no_sale');
   const porReg = f('por_registrar');
   const empGuia = d.filas.filter((x) => x.desp === 'salio' && x.estado === 'registrada').length;
+  const yaSal = d.filas.filter((x) => x.estado === 'ya_salio');
   const regSinEmp = d.filas.filter((x) => x.desp !== 'salio' && x.estado === 'registrada').length;
   box.innerHTML = `
     <div class="empcards">
@@ -75,7 +77,7 @@ function draw() {
       <div class="${noEmp.length ? 'warn' : ''}"><b>${noEmp.length}</b><span>⏳ Faltan empacar</span></div>
       <div class="${problemas.length + noSale.length ? 'bad' : ''}"><b>${problemas.length + noSale.length}</b><span>⚠️ No salen / no se registraron</span></div>
     </div>
-    <div class="empexpl">De tus <b>${c.empacadas}</b> empacadas: <b class="okt">✅ ${empGuia} ya tienen guía en Shalom</b> · <b class="${porReg.length ? 'warnt' : ''}">🚚 ${porReg.length} falta registrar</b>${problemas.length ? ` · <b class="badt">⚠️ ${problemas.length} con problema</b>` : ''}${regSinEmp ? `<br><span class="muted">Además hay ${regSinEmp} con guía ya creada que todavía no se escanean (están en «Impresas que faltan empacar»).</span>` : ''}</div>
+    <div class="empexpl">De tus <b>${c.empacadas}</b> empacadas: <b class="okt">✅ ${empGuia} ya tienen guía en Shalom</b> · <b class="${porReg.length ? 'warnt' : ''}">🚚 ${porReg.length} falta registrar</b>${problemas.length ? ` · <b class="badt">⚠️ ${problemas.length} con problema</b>` : ''}${yaSal.length ? ` · <b class="badt">⛔ ${yaSal.length} ya habían salido antes</b>` : ''}${regSinEmp ? `<br><span class="muted">Además hay ${regSinEmp} con guía ya creada que todavía no se escanean (están en «Impresas que faltan empacar»).</span>` : ''}</div>
     <div class="empbar"><div style="width:${pct}%"></div><span>${c.empacadas} de ${c.impresas} empacadas${c.impresas ? ` (${pct} %)` : ''}</span></div>
     <div class="empacts">
       <button class="iconbtn btn-solid empbig" data-escan>📷 Escanear paquetes empacados</button>
@@ -83,6 +85,7 @@ function draw() {
     </div>
     <small class="muted">Escanea la etiqueta de cada paquete ya cerrado: queda ✅ Empacado y la cámara sigue prendida para el siguiente. A Shalom solo se registran los empacados: lo que no tiene stock no se registra.</small>
     ${E.reg ? `<div class="empres">${E.reg}</div>` : ''}
+    ${seccion('⛔ Ya habían salido antes: NO los envíes otra vez', yaSal, 'Su guía ya está en camino, en su agencia o ya la recogieron. Si se empacó hoy, revisa: puede ser un paquete repetido.', false)}
     ${seccion('⚠️ No se registró hoy', problemas, 'Estas se empacaron pero Shalom no las aceptó o les falta un dato. Arréglalo aquí y toca «🔄 Registrar».', true)}
     ${seccion('❌ No salen hoy', noSale, 'Se imprimió la etiqueta pero se marcó que no sale (falta stock, canceló o se reprogramó).')}
     ${seccion('⏳ Impresas que faltan empacar', noEmp, 'Tienen etiqueta pero todavía no se escanearon. Si no van a salir, marca el motivo.')}
@@ -415,6 +418,14 @@ async function leido(code) {
   try {
     const r = await H.api('POST', '/despacho/empacar', { code: k, dia: E.dia });
     const p = r.pedido;
+    if (r.ya_salio) {
+      pito(false);
+      ult.insertAdjacentHTML('afterbegin', `<div class="empok mal">⛔ <b>#${p.number} ${e(p.nombre)}</b> · ${e(r.ya_salio)} <span>${e(p.sede)} · ${e(p.tienda)}</span></div>`);
+      s.ov.querySelector('.empcont').innerHTML = `<b>${r.cuenta.empacadas}</b> de ${r.cuenta.impresas} empacadas`;
+      while (ult.children.length > 8) ult.lastElementChild.remove();
+      s.ocupado = false;
+      return;
+    }
     pito(!p.lima);
     ult.insertAdjacentHTML(
       'afterbegin',
