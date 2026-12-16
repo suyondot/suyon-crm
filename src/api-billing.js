@@ -654,6 +654,24 @@ r.get('/admin/errores', async (c) => {
   return c.json({ errores: JSON.parse(row?.value || '[]') });
 });
 
+// Diagnóstico (solo admin): fotos/PDF que mandaron clientas con pedido de provincia y qué hizo el sistema con cada una
+r.get('/admin/capturas', async (c) => {
+  await requireAdmin(c);
+  const horas = Math.min(Number(c.req.query('horas')) || 30, 120);
+  const desde = Date.now() - horas * 3600e3;
+  const { results } = await c.env.DB.prepare(
+    `SELECT m.id, m.chat_id, m.type, m.media_mime, m.media_key IS NOT NULL AS media, json_extract(m.extra, '$.img') AS img, m.created_at,
+       s.id AS store_id, s.name AS tienda, c.name AS chat, c.clave_at, c.clave_dada_at, c.unread,
+       (SELECT o.number || '|' || o.status || '|' || COALESCE(o.enviado_at, 0) FROM orders o WHERE o.chat_id = m.chat_id AND o.modo = 'agencia' ORDER BY o.id DESC LIMIT 1) AS pedido,
+       (SELECT json_extract(x.extra, '$.auto') FROM messages x WHERE x.chat_id = m.chat_id AND x.direction = 'out' AND x.id > m.id AND x.created_at < m.created_at + 300000 ORDER BY x.id LIMIT 1) AS respuesta
+     FROM messages m JOIN chats c ON c.id = m.chat_id JOIN stores s ON s.id = m.store_id
+     WHERE m.direction = 'in' AND m.type IN ('image', 'document') AND m.created_at > ? AND c.sim = 0
+       AND EXISTS (SELECT 1 FROM orders o WHERE o.chat_id = m.chat_id AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar', 'recogido'))
+     ORDER BY m.id DESC LIMIT 300`
+  ).bind(desde).all();
+  return c.json({ capturas: results });
+});
+
 // Diagnóstico de un número con Meta (solo admin): estado de salud del número/cuenta + avisos de cuenta recibidos
 r.get('/admin/tiendas/:id/meta', async (c) => {
   await requireAdmin(c);
