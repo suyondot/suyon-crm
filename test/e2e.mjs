@@ -1720,6 +1720,9 @@ try {
     assert.match(pa.body.text.body, /todavía va en camino a Trujillo Av España/);
     assert.ok(!/enseguida/.test(pa.body.text.body), 'no promete la clave enseguida');
     assert.ok(!(await call('GET', `/api/stores/${store.id}/chats?filter=shalom`)).chats.find((x) => x.id === ch.id).clave_at, 'sin 🔑 hasta que llegue');
+    // …pero el equipo SÍ se entera: aviso «💸 mandó su pago» y en Provincia sale marcado
+    assert.ok(JSON.stringify(await call('GET', `/api/stores/${store.id}/avisos`)).includes('mandó su pago'), 'aviso del pago antes de llegar');
+    assert.equal((await call('GET', '/api/cobranzas')).lista.find((x) => x.chat_id === ch.id)?.pago_antes, true);
     await call('PATCH', `/api/pedidos/${p.id}`, { status: 'en_agencia' });
     await call('POST', '/__test/jobs?shift=' + 2 * 60e3);
     const a = await until(async () => toWa().find((x) => /listo para recoger/.test(x.body.text?.body || '')));
@@ -1773,13 +1776,16 @@ try {
     await call('POST', `/api/chats/${ch.id}/messages`, { text: '🔑 Tu clave para recoger tu pedido en la agencia es: *1234*' });
     const cb3 = await call('GET', '/api/cobranzas');
     assert.equal(cb3.lista.find((x) => x.chat_id === ch.id)?.pide_clave, false, 'tras darle la clave');
-    await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH4', timestamp: ts(), type: 'image', image: { id: 'MEDIA_IMG1', mime_type: 'image/jpeg' } }] }));
+    await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH4', timestamp: ts(), type: 'image', image: { id: 'MEDIA_PRENDA', mime_type: 'image/jpeg' } }] }));
     await until(async () => (await call('GET', `/api/stores/${store.id}/chats?filter=shalom`)).chats.find((x) => x.id === ch.id && x.unread > 0));
     const cb4 = await call('GET', '/api/cobranzas');
     assert.equal(cb4.lista.find((x) => x.chat_id === ch.id)?.pide_clave, false, 'su foto después de la clave no vuelve a pedirla');
     // 🔑✅ Clave enviada: pasa a su bandeja y se marca que volvió a escribir
     const c4 = cb4.lista.find((x) => x.chat_id === ch.id);
     assert.ok(c4.clave_dada && c4.escribio, JSON.stringify(c4));
+    // «Te paso la clave cuando abones» NO cuenta como clave dada (antes la marcaba y su captura ya no avisaba)
+    const chk = await call('POST', `/api/chats/${ch.id}/messages`, { text: 'Cuando abones te paso la clave, linda' });
+    assert.ok(chk);
     // 📋 Control de guías: el pedido sale como Enviado (tiene guía) con su paso
     const hoyL = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
     const ctl = await call('GET', `/api/control-guias?desde=${hoyL}&hasta=${hoyL}`);

@@ -3416,7 +3416,8 @@ function claveLuego() {
 function pintarClaves(lista) {
   const luego = claveLuego();
   const t = Date.now();
-  const L = lista.filter((x) => x.pide_clave && !(luego[x.chat_id] > t) && x.chat_id !== S.openId).sort((a, b) => (b.clave_at || 0) - (a.clave_at || 0));
+  const cuando = (x) => (x.pide_clave ? x.clave_at : x.pago_at) || 0;
+  const L = lista.filter((x) => (x.pide_clave || x.pago_antes) && !(luego[x.chat_id] > t) && x.chat_id !== S.openId).sort((a, b) => cuando(b) - cuando(a));
   let box = document.getElementById('claveAlert');
   if (!L.length) return box?.remove();
   if (!box) {
@@ -3444,10 +3445,10 @@ function pintarClaves(lista) {
   }
   const tienda = (id) => S.me.stores.find((s) => s.id === id)?.name || '';
   const hace = (x) => {
-    const m = Math.max(1, Math.round((t - (x.clave_at || t)) / 60e3));
+    const m = Math.max(1, Math.round((t - (cuando(x) || t)) / 60e3));
     return m < 60 ? `hace ${m} min` : `hace ${Math.round(m / 60)} h`;
   };
-  box.innerHTML = `${L.slice(0, 3).map((x) => `<div class="cacard"><div class="catxt"><b>🔑 ${esc(x.chat_name || x.nombre || fmtPhone(x.wa_id || ''))}</b> pide su clave<small>${esc(tienda(x.store_id))} · ${hace(x)}</small></div><div class="cabtns"><button class="iconbtn btn-solid" data-ca="abrir" data-chat="${x.chat_id}">Abrir chat</button><button class="iconbtn sm" data-ca="luego" data-chat="${x.chat_id}" title="Esconder 10 minutos">Luego</button></div></div>`).join('')}${L.length > 3 ? `<div class="camore">y ${L.length - 3} más en Provincia</div>` : ''}`;
+  box.innerHTML = `${L.slice(0, 3).map((x) => `<div class="cacard"><div class="catxt">${x.pide_clave ? `<b>🔑 ${esc(x.chat_name || x.nombre || fmtPhone(x.wa_id || ''))}</b> pide su clave` : `<b>💸 ${esc(x.chat_name || x.nombre || fmtPhone(x.wa_id || ''))}</b> mandó su pago · su pedido aún va en camino`}<small>${esc(tienda(x.store_id))} · ${hace(x)}</small></div><div class="cabtns"><button class="iconbtn btn-solid" data-ca="abrir" data-chat="${x.chat_id}">Abrir chat</button><button class="iconbtn sm" data-ca="luego" data-chat="${x.chat_id}" title="Esconder 10 minutos">Luego</button></div></div>`).join('')}${L.length > 3 ? `<div class="camore">y ${L.length - 3} más en Provincia</div>` : ''}`;
 }
 async function revisarClaves() {
   if (!S.me || !S.me.stores.some((s) => ['dueno', 'asesora', 'tienda'].includes(s.role))) return;
@@ -3455,17 +3456,18 @@ async function revisarClaves() {
   setCobCount(n);
   const lista = cobranzasLista();
   S.claveLista = lista;
-  const ahora = lista.filter((x) => x.pide_clave).map((x) => `${x.chat_id}:${x.clave_at}`);
+  // 🔑 pide su clave · 💸 mandó su pago (aunque su pedido todavía vaya en camino)
+  const ahora = lista.filter((x) => x.pide_clave || x.pago_antes).map((x) => `${x.chat_id}:${x.pide_clave ? x.clave_at : 'p' + x.pago_at}`);
   const nuevas = claveVistas ? ahora.filter((k) => !claveVistas.has(k)) : [];
   claveVistas = new Set(ahora);
   pintarClaves(lista);
   if (nuevas.length) {
     ding();
-    const x = lista.find((y) => `${y.chat_id}:${y.clave_at}` === nuevas[0]);
+    const x = lista.find((y) => `${y.chat_id}:${y.pide_clave ? y.clave_at : 'p' + y.pago_at}` === nuevas[0]);
     if (document.hidden && x && 'Notification' in window && Notification.permission === 'granted') {
       try {
         const reg = await navigator.serviceWorker?.getRegistration();
-        const title = `🔑 ${x.chat_name || x.nombre || 'Una clienta'} pide su clave`;
+        const title = x.pide_clave ? `🔑 ${x.chat_name || x.nombre || 'Una clienta'} pide su clave` : `💸 ${x.chat_name || x.nombre || 'Una clienta'} mandó su pago`;
         const opt = { body: nuevas.length > 1 ? `y ${nuevas.length - 1} más · Provincia` : 'Toca para abrir Control Total', tag: 'scrm-clave', icon: '/icon-192.png' };
         if (reg) reg.showNotification(title, opt);
         else new Notification(title, opt);

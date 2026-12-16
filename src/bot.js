@@ -2186,13 +2186,18 @@ async function provIaRun(env, j) {
     await botSend(env, store, chat, { kind: 'text', text: texto }, meta);
   }
   const t = now();
-  if (reply.caso === 'clave' && o.status === 'en_agencia' && !claveDada) {
+  if (reply.caso === 'clave' && ['en_agencia', 'falta_abonar'].includes(o.status)) {
+    // Pide su clave con el pedido en la agencia: SIEMPRE se avisa al equipo (16 dic: la IA le decía «ya le avisé a mi
+    // compañera» y no salía nada cuando el pago no se había reconocido o ya figuraba la clave como dada)
     const saldo = Math.max(0, Number(o.total || 0) - Number(o.adelanto || 0));
-    if (saldo <= 0 || pagado) {
-      await env.DB.prepare('UPDATE chats SET clave_at = ?, unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, t, chat.id).run();
-      await addEvent(env, o.id, 'nota', '🔑 Pidió su clave (ya llegó y ya pagó)');
-      await notify(env, store.id, { kind: 'asesora', chatId: chat.id, dedupe: true, title: `🔑 ${titulo(o.nombre || '') || 'Una clienta'} pide su clave (pedido #${o.number})`, body: `Ya llegó a ${titulo(sedeCorta(o.sede || '')) || 'su agencia'} y está pagado. Pásale la clave.` });
-    }
+    const ok = saldo <= 0 || pagado;
+    await env.DB.prepare('UPDATE chats SET clave_at = ?, unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, t, chat.id).run();
+    await addEvent(env, o.id, 'nota', ok ? '🔑 Pidió su clave (ya llegó y ya pagó)' : `🔑 Pidió su clave · revisa si pagó el saldo de S/${saldo}`);
+    await notify(env, store.id, {
+      kind: 'asesora', chatId: chat.id, dedupe: true,
+      title: `🔑 ${titulo(o.nombre || '') || 'Una clienta'} pide su clave (pedido #${o.number})`,
+      body: claveDada ? 'Dice que necesita su clave (ya figuraba como enviada): revísalo.' : ok ? `Ya llegó a ${titulo(sedeCorta(o.sede || '')) || 'su agencia'} y está pagado. Pásale la clave.` : `Ya llegó a su agencia. Revisa si pagó el saldo de S/${saldo} y pásale la clave.`,
+    });
   } else if (reply.caso === 'asesora') {
     await env.DB.prepare('UPDATE chats SET unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, chat.id).run();
     const qtxt = sinResponder(results).map((m) => m.transcript || m.body || '').join(' · ');

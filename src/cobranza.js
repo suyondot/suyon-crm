@@ -39,14 +39,15 @@ export async function tipoImagen(env, store, msgId) {
     const esImg = /^image\/(jpeg|png|webp|gif)$/.test(mime);
     const esPdf = mime === 'application/pdf';
     if (m?.media_key && !esImg && !esPdf) return await guardar('otro'); // Word, Excel, audio…: no es la captura de un pago
-    if (!m?.media_key) return 'pago';
-    if (!(await iaAllowed(env, store.id)).ok) return 'pago';
+    // Sin forma de mirarla (sin archivo, sin IA): se toma como pago y se guarda así, para que el equipo la revise
+    if (!m?.media_key) return await guardar('pago');
+    if (!(await iaAllowed(env, store.id)).ok) return await guardar('pago');
     const key = await anthropicKeyFor(env, store.id);
-    if (!key) return 'pago';
+    if (!key) return await guardar('pago');
     const obj = await env.MEDIA.get(m.media_key);
-    if (!obj) return 'pago';
+    if (!obj) return await guardar('pago');
     const bytes = new Uint8Array(await obj.arrayBuffer());
-    if (bytes.length > 4.5 * 1048576) return 'pago';
+    if (bytes.length > 4.5 * 1048576) return await guardar('pago');
     let b = '';
     for (let i = 0; i < bytes.length; i += 0x8000) b += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     const archivo = esPdf
@@ -62,7 +63,7 @@ export async function tipoImagen(env, store, msgId) {
       }),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) return 'pago';
+    if (!res.ok) return await guardar('pago');
     const cost = ((data.usage?.input_tokens || 0) * 0.1 + (data.usage?.output_tokens || 0) * 0.5) / 1e6;
     await addSpend(env, 'anthropic', cost, store.timezone, store.id).catch(() => {});
     const txt = (data.content || []).map((c) => c.text || '').join('');
@@ -128,9 +129,16 @@ export async function cobranzaInbound(env, store, chat, { type, body, msgId }) {
   // Separado sin guía todavía: solo sus preguntas (las fotos y lo demás siguen como siempre: Pagos, equipo)
   if (o.status === 'validado') return pregunta || dia ? aLaIA() : false;
   if (dia) return await anotarDia(env, store, chat, o, dia);
+  // ¿Es de verdad la captura de un pago? (se mira primero: un pago siempre se avisa al equipo, aunque ya tenga su clave)
+  let tipo = null;
+  if (type === 'image' || type === 'document') {
+    tipo = await tipoImagen(env, store, msgId);
+    if (tipo !== 'pago') captura = false;
+    else await env.DB.prepare('UPDATE chats SET pago_at = ? WHERE id = ?').bind(t, chat.id).run().catch(() => {});
+  }
   // Ya le dieron la clave (botón «Enviar clave» o escrita a mano): su foto del pedido o un «gracias por la clave» no vuelve
   // a ponerla en 🔑 ni salta el aviso; queda sin leer para el equipo (Provincia → 🔑✅ Clave enviada). Si pregunta algo, responde la IA.
-  if (!okSolo && chat.clave_dada_at && chat.clave_dada_at > (o.enviado_at || o.status_at || 0)) {
+  if (!okSolo && !captura && chat.clave_dada_at && chat.clave_dada_at > (o.enviado_at || o.status_at || 0)) {
     if (pregunta) return aLaIA();
     await env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, chat.id).run();
     await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
@@ -145,12 +153,6 @@ export async function cobranzaInbound(env, store, chat, { type, body, msgId }) {
   // En cualquier otro caso (todavía no llega, falta pagar) la que responde es la IA: no promete la clave antes de tiempo.
   const listoClave = clave && llego && o.status === 'en_agencia' && (saldo <= 0 || (await pagoAntes(env, o)));
   if (pregunta && !listoClave) return aLaIA();
-  // ¿Es de verdad la captura de un pago? Si mandó la foto de sus prendas o de otra cosa no es «pide su clave»
-  let tipo = null;
-  if (type === 'image' || type === 'document') {
-    tipo = await tipoImagen(env, store, msgId);
-    if (tipo !== 'pago') captura = false;
-  }
   const noEsPago = (type === 'image' || type === 'document') && tipo !== 'pago';
   // Todavía no llega a la agencia y manda una foto que no es un pago: va para el equipo, sin 🔑
   if (!llego && noEsPago) {
@@ -167,6 +169,12 @@ export async function cobranzaInbound(env, store, chat, { type, body, msgId }) {
     await env.DB.prepare('UPDATE chats SET bot_paused = 1, unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, chat.id).run();
     await cancelJobs(env, chat.id).catch(() => {});
     await addEvent(env, o.id, 'nota', '📸 Mandó la captura del pago antes de que llegue · revisa el pago; al llegar a la agencia sale el 🔑');
+    // Aviso al equipo (pedido de Jordan, 16 dic): cada captura de pago se avisa, aunque el paquete todavía no llegue
+    await notify(env, store.id, {
+      kind: 'asesora', chatId: chat.id, dedupe: true,
+      title: `💸 ${titulo(o.nombre || '') || 'Una clienta'} mandó su pago (pedido #${o.number})`,
+      body: `Revisa el pago${saldo ? ` del saldo de S/${saldo}` : ''}. Su pedido todavía va en camino a ${sede}: cuando llegue sale el 🔑 para pasarle la clave.`,
+    }).catch(() => {});
     await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
     return true;
   }
@@ -254,7 +262,7 @@ export async function listaCobranzas(env, stores) {
   const { results } = await env.DB.prepare(
     `SELECT o.id, o.number, o.store_id, o.chat_id, o.nombre, o.celular, o.dni, o.sede, o.ciudad, o.status, o.status_at, o.enviado_at, o.created_at,
             o.total, o.adelanto, o.guia, o.guia_codigo, o.guia_estado, o.courier, o.clave, o.guia_at, o.aviso_espera,
-            c.name AS chat_name, c.wa_id, c.last_msg_at, c.last_preview, c.last_dir, c.unread, c.clave_at, c.clave_dada_at, c.resolver_at, c.resolver_motivo, c.resolver_txt,
+            c.name AS chat_name, c.wa_id, c.last_msg_at, c.last_preview, c.last_dir, c.unread, c.clave_at, c.clave_dada_at, c.pago_at, c.resolver_at, c.resolver_motivo, c.resolver_txt,
             (SELECT m.sender FROM messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_sender,
             (SELECT MIN(j.run_at) FROM order_jobs j WHERE j.order_id = o.id AND j.kind = 'cobro_dia' AND j.done_at IS NULL AND j.canceled_at IS NULL) AS recoge_at
      FROM orders o LEFT JOIN chats c ON c.id = o.chat_id
@@ -266,6 +274,8 @@ export async function listaCobranzas(env, stores) {
     ...x,
     saldo: Math.max(0, (x.total || 0) - (x.adelanto || 0)),
     pide_clave: EN_CAMINO.includes(x.status) && !!(x.clave_at && x.clave_at > (x.clave_dada_at || 0) && !['ase', 'cel'].includes(x.last_sender) && now() - x.clave_at < 7 * 864e5),
+    // 💸 Mandó la captura de su pago con el pedido todavía en camino: se avisa hasta que alguien del equipo le escriba
+    pago_antes: ['enviado', 'en_camino'].includes(x.status) && !!(x.pago_at && x.pago_at > (x.enviado_at || 0) && !['ase', 'cel'].includes(x.last_sender) && now() - x.pago_at < 4 * 864e5),
     // Guía creada desde Control Total y Shalom todavía no recibe el paquete (el aviso a la clienta espera)
     falta_dejar: !!x.aviso_espera,
     // 🔑✅ Ya se le dio la clave: pasa a su propia bandeja hasta que recoja (pedido de Jordan, 10 dic)
@@ -281,9 +291,11 @@ export async function listaCobranzas(env, stores) {
 export async function claveEntregada(env, store, chat, text) {
   const s = String(text || '');
   if (!chat?.id || !s) return false;
-  const palabra = /\bclaves?\b/i.test(s);
+  // Solo cuenta si de verdad le pasaron la clave: el mensaje trae su clave (4 números) o «clave» junto a 4 números.
+  // «Te paso la clave cuando abones» NO es darle la clave (antes eso la marcaba y su captura ya no avisaba; 16 dic)
   const nums = s.match(/\b\d{4}\b/g);
-  if (!palabra && !nums) return false;
+  if (!nums) return false;
+  const palabra = /\bclaves?\b[^\n]{0,70}\b\d{4}\b|\b\d{4}\b[^\n]{0,20}\bclaves?\b/i.test(s);
   const o = await env.DB.prepare(
     `SELECT id, clave, enviado_at, status_at FROM orders WHERE chat_id = ? AND modo = 'agencia' AND status IN (${EN_CAMINO.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT 1`
   ).bind(chat.id, ...EN_CAMINO).first();

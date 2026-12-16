@@ -1115,6 +1115,12 @@ export const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS chats_resolver ON chats (store_id, resolver_at) WHERE resolver_at IS NOT NULL`,
     ],
   },
+  {
+    id: 68,
+    name: 'captura de pago en provincia',
+    // 16 dic 2026: cuándo mandó su última captura de pago (para avisar aunque su pedido todavía vaya en camino)
+    sql: [`ALTER TABLE chats ADD COLUMN pago_at INTEGER`],
+  },
 ];
 
 let ready = null;
