@@ -14,6 +14,8 @@ const DAY = 864e5;
 const TZ = 'America/Lima';
 const AGENDADO = ['confirmado', 'en_ruta', 'reprogramado', 'entregado', 'rechazado'];
 const PENDIENTE = ['confirmado', 'en_ruta', 'reprogramado'];
+// Desde este día se empacan y reparten los pedidos de Lima con este control
+export const LIMA_DESDE = '2026-12-16';
 export const RESULTADO = { entregado: '✔ Entregado', no_entregado: '✖ No entregado', reprogramado: '↻ Reprogramado' };
 const ph = (xs) => xs.map(() => '?').join(',');
 const okDia = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
@@ -155,7 +157,9 @@ export async function loteLima(env, stores, dia) {
     let tipo = null;
     if (v) tipo = d < dia ? 'atrasado' : 'hoy';
     else if (d === dia) tipo = 'hoy';
-    else if (d < dia && d >= localDay(ini - 5 * DAY, TZ) && PENDIENTE.includes(o.status) && o.desp !== 'cancelo') tipo = 'atrasado';
+    // De días anteriores: solo los que siguen pendientes desde que se usa este control (16 dic) o que se empacaron
+    // desde entonces. Los de antes salieron sin escanear ni marcar: no se cuentan como pendientes.
+    else if (d < dia && d >= localDay(ini - 5 * DAY, TZ) && PENDIENTE.includes(o.status) && o.desp !== 'cancelo' && (d >= LIMA_DESDE || (o.desp_at && o.desp_at >= Date.parse(`${LIMA_DESDE}T00:00:00-05:00`)))) tipo = 'atrasado';
     if (!tipo) continue;
     filas.push(filaLima(o, byId[o.store_id], {
       tipo,
