@@ -28,7 +28,7 @@ import respuestasApi, { tplShape } from './api-respuestas.js';
 import { fixSpelling } from './ortografia.js';
 import { loadSaldo, estadoIA } from './saldo.js';
 import { loadPlan } from './billing.js';
-import { mailReady, sendCode, checkCode, sendReset } from './correo.js';
+import { mailReady, sendCode, checkCode, sendReset, sendInvite } from './correo.js';
 import { signupInfo, connectSignup, coexSync, parseCoex } from './signup.js';
 import { cfgEfectivo, claveDelDia } from './crearguias.js';
 import { provVigente, PROV_DESDE, claveEntregada } from './cobranza.js';
@@ -413,7 +413,33 @@ api.post('/companies/:id/invites', async (c) => {
   await c.env.DB.prepare(
     'INSERT INTO invites (token_hash, company_id, email, role, all_stores, store_ids, created_by, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
   ).bind(await sha256hex(token), co.id, email, role, all ? 1 : 0, JSON.stringify(storeIds), u.id, now() + 7 * 864e5, now()).run();
-  return c.json({ link: `${new URL(c.req.url).origin}/invitacion/${token}`, email, company: co.name });
+  const link = `${new URL(c.req.url).origin}/invitacion/${token}`;
+  const correo = await mandarInvitacion(c.env, { email, link, company: co.name, role, from: u.name });
+  return c.json({ link, email, company: co.name, ...correo });
+});
+
+// Le llega el enlace también por correo (si Resend está configurado); si falla, igual queda el enlace para WhatsApp
+async function mandarInvitacion(env, { email, link, company, role, from }) {
+  if (!mailReady(env)) return { correo: false };
+  try {
+    await sendInvite(env, { email, link, company, rol: ROLES[role] || role, from });
+    return { correo: true };
+  } catch (er) {
+    return { correo: false, correo_error: er.message };
+  }
+}
+
+// Reenviar: enlace nuevo (el anterior deja de valer), 7 días más y otra vez al correo
+api.post('/companies/:id/invites/:inviteId/reenviar', async (c) => {
+  const co = await companyFor(c, c.req.param('id'));
+  const u = await requireUser(c);
+  const inv = await c.env.DB.prepare('SELECT * FROM invites WHERE id = ? AND company_id = ? AND used_at IS NULL').bind(Number(c.req.param('inviteId')), co.id).first();
+  if (!inv) fail(404, 'Esa invitación ya se usó o se anuló.');
+  const token = randomToken(24);
+  await c.env.DB.prepare('UPDATE invites SET token_hash = ?, expires_at = ? WHERE id = ?').bind(await sha256hex(token), now() + 7 * 864e5, inv.id).run();
+  const link = `${new URL(c.req.url).origin}/invitacion/${token}`;
+  const correo = await mandarInvitacion(c.env, { email: inv.email, link, company: co.name, role: inv.role, from: u.name });
+  return c.json({ link, email: inv.email, company: co.name, ...correo });
 });
 
 api.delete('/companies/:id/invites/:inviteId', async (c) => {

@@ -2773,8 +2773,8 @@ async function cfgEquipo() {
       ${T.members.map((m) => `<tr><td><b>${esc(m.name)}</b><br><span class="note">${esc(m.email)}</span></td><td>${esc(S.me.roles[m.role])}</td><td style="white-space:normal">${esc(sees(m))}</td>
         <td class="r"><div style="display:flex;gap:6px;justify-content:flex-end">${m.id === S.me.user.id ? '<span class="note">Tú</span>' : `<button class="iconbtn" data-medit="${m.id}">Cambiar</button><button class="iconbtn" data-mreset="${m.id}" title="Enlace para cambiar contraseña">Clave</button><button class="iconbtn" data-mdel="${m.id}" aria-label="Quitar del equipo">${ICON.trash}</button>`}</div></td></tr>`).join('')}
     </tbody></table></div></div>
-    ${T.invites.length ? `<div class="card" style="margin-bottom:14px"><h3>Invitaciones sin aceptar</h3><div class="tbl"><table><tbody>${T.invites.map((i) => `<tr><td>${esc(i.email)}</td><td>${esc(S.me.roles[i.role])}</td><td class="note">vence ${esc(new Date(i.expires_at).toLocaleDateString('es-PE'))}</td><td class="r"><button class="iconbtn" data-idel="${i.id}">Anular</button></td></tr>`).join('')}</tbody></table></div></div>` : ''}
-    <div class="card"><h3>Invitar</h3><p class="sub">Se crea un enlace que le mandas por WhatsApp. Vence en 7 días.</p>
+    ${T.invites.length ? `<div class="card" style="margin-bottom:14px"><h3>Invitaciones sin aceptar</h3><div class="tbl"><table><tbody>${T.invites.map((i) => `<tr><td>${esc(i.email)}</td><td>${esc(S.me.roles[i.role])}</td><td class="note">vence ${esc(new Date(i.expires_at).toLocaleDateString('es-PE'))}</td><td class="r"><button class="iconbtn" data-ireenv="${i.id}">📧 Reenviar</button> <button class="iconbtn" data-idel="${i.id}">Anular</button></td></tr>`).join('')}</tbody></table></div></div>` : ''}
+    <div class="card"><h3>Invitar</h3><p class="sub">Le llega un correo con el enlace para crear su contraseña. También puedes copiar el enlace y mandárselo por WhatsApp. Vence en 7 días.</p>
       <form id="if" class="grid" style="gap:12px">
         <div class="fields"><div class="field"><label for="i-email">Correo</label><input id="i-email" name="email" type="email" required placeholder="correo@ejemplo.com"></div>
         <div class="field"><label for="i-role">Rol</label><select id="i-role" name="role">${roleOpts('asesora')}</select></div></div>
@@ -2786,8 +2786,14 @@ async function cfgEquipo() {
     const r = await api('POST', `/companies/${co.id}/invites`, pickerValues($('#if'), d));
     S.team = null;
     cfgEquipo();
-    linkModal('Invitación lista', `Mándale este enlace a ${r.email}. Al abrirlo crea su contraseña y entra.`, r.link);
+    linkModal('Invitación lista', avisoInvitacion(r), r.link);
   });
+}
+
+function avisoInvitacion(r) {
+  return r.correo
+    ? `📧 Le mandamos un correo a ${r.email} (que revise también Spam o Promociones). Si no le llega, mándale este enlace por WhatsApp. Al abrirlo crea su contraseña y entra.`
+    : `No se pudo mandar el correo${r.correo_error ? ` (${r.correo_error})` : ''}. Mándale este enlace a ${r.email} por WhatsApp. Al abrirlo crea su contraseña y entra.`;
 }
 
 function storePicker(stores, all, selected) {
@@ -3093,6 +3099,17 @@ document.addEventListener('click', async (e) => {
       await api('DELETE', `/companies/${store().company_id}/members/${m.id}`);
       S.team = null;
       cfgEquipo();
+    } catch (er) {
+      toast(er.message);
+    }
+    return;
+  }
+  if (d.ireenv) {
+    try {
+      const r = await api('POST', `/companies/${store().company_id}/invites/${d.ireenv}/reenviar`);
+      S.team = null;
+      cfgEquipo();
+      linkModal('Invitación reenviada', avisoInvitacion(r) + ' El enlace anterior ya no sirve.', r.link);
     } catch (er) {
       toast(er.message);
     }

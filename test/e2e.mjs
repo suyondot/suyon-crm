@@ -742,8 +742,13 @@ try {
   await step('despacho no ve chats', async () => {
     cookie = ownerCookie;
     const me = await call('GET', '/api/me');
-    const r = await call('POST', `/api/companies/${me.companies[0].id}/invites`, { email: 'nicole@test.pe', role: 'despacho', all_stores: true });
+    const r0 = await call('POST', `/api/companies/${me.companies[0].id}/invites`, { email: 'nicole@test.pe', role: 'despacho', all_stores: true });
+    assert.equal(r0.correo, false, 'sin Resend no se manda correo, queda el enlace');
+    const inv = (await call('GET', `/api/companies/${me.companies[0].id}/team`)).invites.find((i) => i.email === 'nicole@test.pe');
+    const r = await call('POST', `/api/companies/${me.companies[0].id}/invites/${inv.id}/reenviar`);
+    assert.ok(r.link && r.link !== r0.link, JSON.stringify(r));
     cookie = '';
+    assert.equal((await call('GET', `/api/invites/${r0.link.split('/invitacion/')[1]}`)).status, 404, 'el enlace viejo ya no sirve');
     await call('POST', `/api/invites/${r.link.split('/invitacion/')[1]}/accept`, { name: 'Nicole', password: 'nicole-clave' });
     assert.equal((await call('GET', `/api/stores/${store.id}/chats`)).status, 403);
   });

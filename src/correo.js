@@ -64,6 +64,16 @@ export async function sendReset(env, origin, email) {
   });
 }
 
+// Invitación al equipo (15 dic 2026): antes solo se creaba el enlace y había que mandarlo por WhatsApp
+export async function sendInvite(env, { email, link, company, rol, from }) {
+  await sendMail(env, {
+    to: email,
+    subject: `Te invitaron a ${company} en Control Total`,
+    html: wrap(`Te invitaron a ${company}`, `<p>${from ? `${from} te invitó` : 'Te invitaron'} a trabajar en <b>${company}</b> como <b>${rol}</b>.</p><p>Toca el botón, crea tu contraseña y entra. Vale 7 días.</p><p><a href="${link}" style="display:inline-block;background:#7A1F35;color:#fff;padding:12px 18px;border-radius:10px;text-decoration:none;font-weight:700">Aceptar invitación</a></p><p style="font-size:12px;color:#666">O copia este enlace: ${link}</p><p style="font-size:12px;color:#666">Si no te llega en tu bandeja, revisa Spam o Promociones.</p>`),
+    text: `Te invitaron a ${company} en Control Total. Crea tu contraseña aquí (vale 7 días): ${link}`,
+  });
+}
+
 // Aviso de seguridad (7 dic 2026): alguien entró a la cuenta desde un equipo nuevo
 export async function avisoNuevoEquipo(env, user, { equipo, lugar }) {
   if (!mailReady(env) || !user?.email) return;
