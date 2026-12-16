@@ -1103,6 +1103,18 @@ export const MIGRATIONS = [
       `ALTER TABLE orders ADD COLUMN moto_id INTEGER`,
     ],
   },
+  {
+    id: 67,
+    name: 'por resolver',
+    // 16 dic 2026: quejas, problemas y clientas que necesitan a una asesora quedan 🆘 arriba hasta que se resuelven
+    sql: [
+      `ALTER TABLE chats ADD COLUMN resolver_at INTEGER`,
+      `ALTER TABLE chats ADD COLUMN resolver_motivo TEXT`,
+      `ALTER TABLE chats ADD COLUMN resolver_txt TEXT`,
+      `ALTER TABLE chats ADD COLUMN resuelto_at INTEGER`,
+      `CREATE INDEX IF NOT EXISTS chats_resolver ON chats (store_id, resolver_at) WHERE resolver_at IS NOT NULL`,
+    ],
+  },
 ];
 
 let ready = null;

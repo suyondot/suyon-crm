@@ -1,4 +1,5 @@
 // API de la app web
+import { marcarResolver, resolver } from './resolver.js';
 import { autoCapi, capiStep } from './capi.js';
 import { Hono } from 'hono';
 import {
@@ -1034,7 +1035,7 @@ async function conClave(env, st, rows) {
 }
 
 const CHAT_COLS = `id, store_id, wa_id, name, profile_name, handler, unread, last_msg_at, last_preview, last_dir, last_inbound_at,
-  ad_id, ad_headline, ad_source_url, referral_at, first_reply_at, notes, created_at, updated_at, bot_flow_id, bot_node, bot_wait, bot_paused, bot_vars, listo_at, pin_visto, clave_at, clave_dada_at,
+  ad_id, ad_headline, ad_source_url, referral_at, first_reply_at, notes, created_at, updated_at, bot_flow_id, bot_node, bot_wait, bot_paused, bot_vars, listo_at, pin_visto, clave_at, clave_dada_at, resolver_at, resolver_motivo, resolver_txt,
   (SELECT o.status FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') AND ${provVigente('o')} ORDER BY o.id DESC LIMIT 1) AS shalom,
   (SELECT o.status FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar', 'recogido', 'no_recogido') AND ${provVigente('o')} ORDER BY o.id DESC LIMIT 1) AS prov,
   (SELECT o.created_at FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar') AND ${provVigente('o')} ORDER BY o.id DESC LIMIT 1) AS prov_desde,
@@ -1093,6 +1094,7 @@ api.get('/stores/:id/chats', async (c) => {
         OR id IN (SELECT chat_id FROM orders WHERE store_id = chats.store_id AND chat_id IS NOT NULL AND modo = 'agencia' AND status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar', 'recogido', 'no_recogido') AND ${provVigente('')}))`);
     }
     if (q.filter === 'shalom') where.push(`id IN (SELECT chat_id FROM orders WHERE store_id = chats.store_id AND chat_id IS NOT NULL AND modo = 'agencia' AND status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') AND ${provVigente('')})`);
+    if (q.filter === 'resolver') where.push('resolver_at IS NOT NULL');
     if (q.filter === 'confirmar') where.push("id IN (SELECT chat_id FROM orders WHERE store_id = chats.store_id AND chat_id IS NOT NULL AND status IN ('nuevo', 'por_pagar'))");
     const lab = ids(String(q.labels || '').split(','));
     if (lab.length) {
@@ -1111,20 +1113,33 @@ api.get('/stores/:id/chats', async (c) => {
     // el bot en pausa llenaban el cupo y los 🟡 por terminar de agendar no aparecían (14 dic, Jean Sirena)
     const base = `SELECT ${CHAT_COLS} FROM chats WHERE store_id = ? AND sim = 0 AND COALESCE(last_msg_at, created_at) > ?`;
     const ord = 'ORDER BY COALESCE(last_msg_at, created_at) DESC';
-    const [g1, g2, g3] = await Promise.all([
+    const [g1, g2, g3, g4] = await Promise.all([
       db.prepare(`${base} AND id IN (SELECT chat_id FROM orders WHERE store_id = ? AND chat_id IS NOT NULL AND status IN ('nuevo', 'por_pagar')) ${ord} LIMIT 150`)
         .bind(st.id, t - 7 * 864e5, st.id).all(),
       db.prepare(`${base} AND ((listo_at > COALESCE(pin_visto, 0) AND listo_at > ?) OR (clave_at > ? AND clave_at > COALESCE(clave_dada_at, 0))) ${ord} LIMIT 100`)
         .bind(st.id, t - 7 * 864e5, t - 3 * 864e5, t - 3 * 864e5).all(),
       db.prepare(`${base} AND bot_paused = 1 ${ord} LIMIT 60`).bind(st.id, t - 3 * 864e5).all(),
+      // 🆘 Por resolver: todas (sin importar la fecha) hasta que alguien las resuelva
+      db.prepare(`SELECT ${CHAT_COLS} FROM chats WHERE store_id = ? AND sim = 0 AND resolver_at IS NOT NULL ORDER BY resolver_at DESC LIMIT 150`).bind(st.id).all(),
     ]);
-    const pin = [...g1.results, ...g2.results, ...g3.results];
+    const pin = [...g4.results, ...g1.results, ...g2.results, ...g3.results];
     for (const x of pin) if (!have.has(x.id)) {
       have.add(x.id);
       results.push(x);
     }
   }
   return c.json({ t, chats: await conClave(c.env, st, await attachLabels(db, results)), more });
+});
+
+// 🆘 Por resolver: «✅ Ya lo resolví» (o volver a marcarlo a mano)
+api.post('/chats/:id/resolver', async (c) => {
+  const { chat, store } = await chatFor(c, c.req.param('id'));
+  const b = await body(c);
+  if (b.marcar) {
+    await marcarResolver(c.env, store, chat.id, { motivo: String(b.motivo || 'asesora'), txt: b.txt ? String(b.txt).slice(0, 200) : null, nota: 'Marcado a mano' });
+  } else await resolver(c.env, store, chat.id, (await loadAccess(c)).user.id);
+  const ch = await c.env.DB.prepare('SELECT resolver_at, resolver_motivo, resolver_txt, resuelto_at FROM chats WHERE id = ?').bind(chat.id).first();
+  return c.json({ ok: true, ...ch });
 });
 
 // 🔒 Cambiar la clave de recojo de su guía (p. ej. 2525 cuando un día no se pudo registrar y se usó otra clave)

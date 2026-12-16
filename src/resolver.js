@@ -1,0 +1,79 @@
+// 🆘 Por resolver (16 dic 2026, pedido de Jordan): quejas, problemas y clientas que necesitan a una asesora
+// (cambio de agencia o dirección, no le llegó, llegó mal, cambio de talla, quiere cancelar, reclamo, pide una persona).
+// Se marcan solas y quedan arriba de la lista hasta que alguien del equipo toca «✅ Ya lo resolví».
+import { addEvent } from './orders.js';
+import { notify } from './bot.js';
+
+const now = () => Date.now();
+const sinTildes = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+// [clave, texto que ve el equipo, palabras] — el orden importa: gana el primero que coincide
+export const MOTIVOS = [
+  ['sede', '🔁 Cambio de agencia o dirección', /cambi\w* (de |la |mi |el |su )?(sede|agencia|direccion|distrito|destino|ciudad)|otra (sede|agencia|direccion)|(sede|agencia|direccion) (equivocad|incorrect|mal puest)|me equivoque de (sede|agencia|direccion)/],
+  ['mal', '⚠️ Llegó mal o incompleto', /llego (mal|rot[oa]|danad|sucio|manchad|incomplet|otr[oa]|equivocad|fallad)|me (mandaron|enviaron|llego) (otr[oa]|un[oa]? distint|el color equivocad|la talla equivocad|mal)|(me )?falt(a|o|aba) (una|un|prenda|pantalon|jean|polo)|no es (el|la) (color|talla|modelo|que pedi)|vino (rot[oa]|fallad|con falla|manchad|descosid)|tiene (una )?falla|esta descosid|esta rot[oa]/],
+  ['no_llego', '📦 No le llegó', /no (me )?(ha )?llegad?o|nunca (me )?llego|todavia no (me )?llega|aun no (me )?llega|no (vino|llego) (el )?(motorizado|pedido|delivery)|el motorizado no (vino|llego|aparece)|nadie (vino|llego)/],
+  ['cambio', '👕 Cambio de talla o color', /cambi\w* (de |la |el |por )?(talla|color|prenda|modelo)|no me queda|me queda (chic|grand|apretad|ajustad|suelt|pequen)|(es|esta|estan|son) (muy )?(chic|grand|pequen|apretad)|quiero (otra|otro) (talla|color)/],
+  ['cancelar', '❌ Quiere cancelar o devolver', /cancel|anula|ya no (lo |la |los |las )?quiero|devolucion|devolver|reembols|devuelvan|devuelve mi|mi dinero|mi plata/],
+  ['reclamo', '😡 Reclamo o queja', /reclam|queja|estaf|engan|pesim|mal servicio|denunci|indecopi|me robaron|nadie (me )?responde|no me responden|no contestan|que falta de|irresponsab|ladron/],
+  ['persona', '🙋 Pide hablar con una persona', /(hablar|comunicar|atender)\w* con (una |alguien|la |el |un )?(persona|asesor|human|encargad|duen)|quiero (una |un |hablar con )?(persona|asesor|human)|eres (un )?(bot|robot|maquina)|me atiende (un )?(bot|robot)/],
+];
+const TXT = Object.fromEntries(MOTIVOS.map(([k, t]) => [k, t]));
+export const motivoTexto = (k) => TXT[k] || '🙋 Necesita una asesora';
+
+export function motivoDe(text) {
+  const s = sinTildes(text).replace(/\s+/g, ' ');
+  if (s.length < 4) return null;
+  for (const [k, , re] of MOTIVOS) if (re.test(s)) return k;
+  return null;
+}
+
+// Marca el chat (si ya estaba por resolver, se queda la primera marca y se actualiza el texto)
+export async function marcarResolver(env, store, chatId, { motivo, txt, orderId, nota }) {
+  const t = now();
+  const k = TXT[motivo] ? motivo : 'asesora';
+  const ch = await env.DB.prepare('SELECT id, name, profile_name, wa_id, resolver_at, sim FROM chats WHERE id = ?').bind(chatId).first();
+  if (!ch || ch.sim) return false;
+  const frase = String(txt || '').replace(/\s+/g, ' ').trim().slice(0, 200) || null;
+  if (ch.resolver_at) {
+    await env.DB.prepare('UPDATE chats SET resolver_txt = COALESCE(?, resolver_txt), unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(frase, t, chatId).run();
+  } else {
+    await env.DB.prepare('UPDATE chats SET resolver_at = ?, resolver_motivo = ?, resolver_txt = ?, unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, k, frase, t, chatId).run();
+    if (orderId) await addEvent(env, orderId, 'nota', `🆘 Por resolver: ${motivoTexto(k)}${frase ? ` · «${frase.slice(0, 120)}»` : ''}${nota ? ` · ${nota}` : ''}`).catch(() => {});
+    const quien = ch.name || ch.profile_name || `+${ch.wa_id}`;
+    await notify(env, store.id, { kind: 'asesora', chatId, dedupe: true, title: `🆘 ${quien}: ${motivoTexto(k)}`, body: frase || nota || 'Revisa el chat y resuélvelo.' }).catch(() => {});
+  }
+  await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+  return true;
+}
+
+// Mensaje de una clienta que YA compró (pedido agendado): si suena a queja o problema, queda 🆘 Por resolver.
+// Antes de comprar no se marca (cambiar color, preguntar por la agencia… es parte de la venta y lo atiende el bot).
+const AGENDADOS = ['confirmado', 'en_ruta', 'reprogramado', 'entregado', 'rechazado', 'validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar', 'recogido', 'no_recogido'];
+export async function revisarQueja(env, store, chat, { type, body }) {
+  if (!chat || chat.sim || !['text', 'audio', 'interactive', 'button'].includes(type)) return null;
+  const k = motivoDe(body);
+  if (!k) return null;
+  const o = await env.DB.prepare(
+    `SELECT id, modo, status, status_at, enviado_at, entrega, created_at FROM orders WHERE chat_id = ? AND status IN (${AGENDADOS.map(() => '?').join(',')}) AND created_at > ? ORDER BY id DESC LIMIT 1`
+  ).bind(chat.id, ...AGENDADOS, now() - 30 * 864e5).first();
+  if (!o) return null;
+  // «¿Todavía no llega?» con la guía recién salida es una pregunta normal (la IA de provincia le dice dónde va)
+  if (k === 'no_llego') {
+    if (['enviado', 'en_camino'].includes(o.status) && now() - (o.enviado_at || o.status_at || 0) < 4 * 864e5) return null;
+    if (o.status === 'validado' && now() - (o.status_at || 0) < 3 * 864e5) return null;
+    if (o.modo === 'lima' && ['confirmado', 'reprogramado'].includes(o.status) && now() - (o.status_at || 0) < 20 * 3600e3) return null;
+  }
+  await marcarResolver(env, store, chat.id, { motivo: k, txt: body, orderId: o.id });
+  return k;
+}
+
+export async function resolver(env, store, chatId, userId) {
+  const t = now();
+  const ch = await env.DB.prepare('SELECT resolver_at, resolver_motivo FROM chats WHERE id = ?').bind(chatId).first();
+  if (!ch?.resolver_at) return false;
+  await env.DB.prepare('UPDATE chats SET resolver_at = NULL, resuelto_at = ?, updated_at = ? WHERE id = ?').bind(t, t, chatId).run();
+  const o = await env.DB.prepare('SELECT id FROM orders WHERE chat_id = ? ORDER BY id DESC LIMIT 1').bind(chatId).first();
+  if (o) await addEvent(env, o.id, 'nota', `✅ Resuelto: ${motivoTexto(ch.resolver_motivo)}`, userId).catch(() => {});
+  await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+  return true;
+}

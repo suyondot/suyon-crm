@@ -41,12 +41,25 @@ export function leerOlva(html) {
   const td = o.trackingData;
   const cur = td?.currentStatus;
   if (!cur) return { ok: false, error: o.errorMsg || 'Olva no encuentra esa guía (revisa el número y el año).' };
-  const key = pasoDe(cur.code, cur.name);
-  const devuelto = /DEVUEL|RETORN/i.test(`${cur.code} ${cur.name}`);
+  let key = pasoDe(cur.code, cur.name);
+  let nombre = cur.name;
+  let devuelto = /DEVUEL|RETORN/i.test(`${cur.code} ${cur.name}`);
+  // Olva deja currentStatus en «En tránsito» aunque el paquete ya esté en la tienda: el último evento dice
+  // «Listo para recojo en TIENDA …» (caso real 16 dic: guías de Pucallpa en tienda desde el 11 sin aviso)
+  const evs = (Array.isArray(td.groups) ? td.groups : []).flatMap((g) => (Array.isArray(g?.events) ? g.events : []));
+  const txt = (e) => `${e?.statusCode || ''} ${e?.title || ''} ${e?.description || ''}`;
+  if (key !== 'entregado' && !devuelto) {
+    if (evs.some((e) => /DEVUEL|RETORN/i.test(txt(e)))) devuelto = true;
+    else if (evs.some((e) => /entregad[oa] (a|al) |recogid|ENTREGADO/i.test(`${e?.statusCode || ''} ${e?.description || ''}`) && !/en camino/i.test(e?.title || ''))) key = 'entregado';
+    else if (evs.some((e) => /listo para recojo|disponible para recojo|listo para recoger|disponible en tienda/i.test(txt(e)))) {
+      key = 'destino';
+      nombre = 'Listo para recoger en su tienda';
+    }
+  }
   const fecha = cur.date ? new Date(cur.date).toLocaleString('es-PE', { timeZone: 'America/Lima' }) : null;
   const orden = PASOS.map((p) => p[0]);
   const pasos = PASOS.map(([k, label]) => ({ k, label, fecha: null, ok: key ? orden.indexOf(k) <= orden.indexOf(key) && k !== 'reparto' : false }));
-  return { ok: true, summary: { key: devuelto ? null : key, estado: devuelto ? 'Devuelto' : `Olva: ${cur.name}`, fecha, demora: null, pasos, numero: td.tracking?.number || null } };
+  return { ok: true, summary: { key: devuelto ? null : key, estado: devuelto ? 'Devuelto' : `Olva: ${nombre}`, fecha, demora: null, pasos, numero: td.tracking?.number || null } };
 }
 
 export async function trackOlva(env, guia, t) {

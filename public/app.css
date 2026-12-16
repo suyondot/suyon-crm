@@ -1992,3 +1992,22 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .emofoot{display:flex;gap:6px;flex-wrap:wrap;padding:8px;border-top:1px solid var(--line)}
 .emofoot .btn-solid{flex:1}
 @media (max-width:700px){.emojipanel{left:4px;right:4px;width:auto}.emogrid{grid-template-columns:repeat(7,1fr)}}
+
+/* 🆘 Por resolver (16 dic): quejas y problemas arriba de todo */
+.item.res{box-shadow:inset 4px 0 0 #C62828;background:color-mix(in srgb,#E53935 10%,transparent)}
+.resb{font-size:11px;font-weight:700;color:#fff;background:#C62828;border-radius:10px;padding:1px 7px;white-space:nowrap}
+.resstrip{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;width:calc(100% - 16px);margin:8px;padding:9px 12px;border:1px solid #E5A3A3;border-radius:12px;background:#FDECEC;color:#7A1212;text-align:left;cursor:pointer;font:inherit}
+.resstrip b{font-size:14px}
+.resstrip span{font-size:12px;flex:1;min-width:180px}
+.resstrip em{font-style:normal;font-weight:700;font-size:12px}
+.resstrip:hover{background:#FADCDC}
+.chip.reschip[aria-pressed="true"]{background:#C62828;color:#fff;border-color:#C62828}
+.resfull{flex-basis:100%;display:flex;align-items:center;gap:10px;margin-top:6px;padding:8px 10px;border-radius:10px;background:#FDECEC;border:1px solid #E5A3A3;color:#7A1212}
+.resfull .grow{display:flex;flex-direction:column;gap:2px;min-width:0}
+.resfull span{font-size:12px;overflow:hidden;text-overflow:ellipsis}
+.resfull small{font-size:11px;opacity:.8}
+.resok{border:0;border-radius:10px;padding:8px 12px;background:#2E7D32;color:#fff;font-weight:700;cursor:pointer;white-space:nowrap}
+[data-theme="dark"] .resstrip,[data-theme="dark"] .resfull{background:#3a1616;border-color:#7a2a2a;color:#ffcdcd}
+@media (max-width:760px){.conv-head:has(.resfull){flex-wrap:wrap}}
+.cobtile.res{background:#FDECEC;border-color:#E5A3A3;color:#7A1212}
+.cobitem.res{box-shadow:inset 4px 0 0 #C62828;background:color-mix(in srgb,#E53935 9%,var(--surface))}

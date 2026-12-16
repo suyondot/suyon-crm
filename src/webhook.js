@@ -6,6 +6,7 @@ import { transcribe } from './voz.js';
 import { handleOrderReply } from './automations.js';
 import { handleProvinciaStep } from './provincia.js';
 import { cobranzaInbound, claveEntregada } from './cobranza.js';
+import { revisarQueja } from './resolver.js';
 import { guiaPendiente, respuestaVentana } from './guias.js';
 
 const MEDIA_TYPES = ['image', 'audio', 'video', 'document', 'sticker'];
@@ -196,6 +197,8 @@ async function handleInbound(env, ctx, store, msg, profileName) {
       if (msg.type === 'image' || msg.type === 'document') await marcarListo(env, chat.id).catch((e) => console.error('listo', e));
       // Pedido de Shopify por Shalom: DNI → agencia → adelanto
       if (await handleProvinciaStep(env, store, chat, { type: msg.type, body: said, payload })) return;
+      // 🆘 Clienta que ya compró y escribe una queja o un problema (cambio de agencia, no le llegó, llegó mal…)
+      await revisarQueja(env, store, chat, { type: msg.type, body: said }).catch((e) => console.error('resolver', e));
       // Su guía ya salió pero el aviso fue plantilla (ventana cerrada): ahora que escribió, va la foto de la guía gratis
       await guiaPendiente(env, store, chat).catch((e) => console.error('guia', e));
       // Respondió «hola» a «escríbeme algo para mandarte tu guía»: se le agradece y no molesta a la asesora

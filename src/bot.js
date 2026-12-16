@@ -1,5 +1,6 @@
 // Bot Suyon AI: corre los flujos (bloques), los seguimientos y la IA Suyon.
 // Todo es por tienda. Se activa desde el webhook (mensaje entrante) y desde el cron de cada minuto.
+import { marcarResolver, motivoDe } from './resolver.js';
 import { now, clip, windowOpen, DEFAULT_TZ, localParts, tzOffset, localDay, HttpError, titulo, sedeCorta } from './util.js';
 import { sendText, uploadMedia, sendMediaById, kindForMime, sendButtons, sendList } from './whatsapp.js';
 import { PROMPT_PANTALON, KNOWLEDGE_PANTALON, PROMPT_GENERICO } from './bot-template.js';
@@ -613,7 +614,14 @@ export async function runFrom(env, ctx, store, chatId, flow, nodeId, vars, trigg
         await saveState(env, chat.id, { bot_flow_id: flow.id, bot_node: node.id, bot_wait: 0, bot_vars: vars, bot_paused: 1, handler: 'asesora' });
         await env.DB.prepare('UPDATE chats SET unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(now(), chat.id).run();
         // Compró: la IA deja el pedido armado con lo que guardó (la asesora lo revisa y lo valida)
-        if ((node.labels || []).some((l) => /COMPR[OÓ]/i.test(l)) && !node.no_order) await orderFromBot(env, store, chat.id, vars);
+        const compro = (node.labels || []).some((l) => /COMPR[OÓ]/i.test(l));
+        if (compro && !node.no_order) await orderFromBot(env, store, chat.id, vars);
+        // 🆘 Pasó a la asesora por algo que no es una venta (pidió persona, reclamo, caso especial): queda Por resolver
+        if (!compro && node.id !== 'error_ia' && !chat.sim) {
+          const ult = await env.DB.prepare("SELECT body, transcript FROM messages WHERE chat_id = ? AND direction = 'in' ORDER BY id DESC LIMIT 3").bind(chat.id).all();
+          const txt = (ult.results || []).reverse().map((m) => m.transcript || m.body || '').filter(Boolean).join(' · ');
+          await marcarResolver(env, store, chat.id, { motivo: motivoDe(txt) || 'asesora', txt, nota: fill(node.reason || '', vars) }).catch((e) => console.error('resolver', e));
+        }
         await alertFor(env, store, chat, { kind: 'asesora', title: chat.sim ? `Pasó a asesora: ${fill(node.reason || '', vars)}` : `${chat.name || chat.profile_name || '+' + chat.wa_id}: ${fill(node.reason || 'Pasó a asesora', vars)}` });
         return;
       }
@@ -1337,8 +1345,11 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   const ocfg = cfgOf(store);
   const suyos = preciosDeChat(ocfg, chat);
   if (suyos) {
+    const tc = cfgForChat(store, chat);
     const tabla = Object.entries(suyos).sort((a, b) => a[0] - b[0]).map(([u, p]) => `${u}: S/${p}`).join(' · ');
-    system += `\n\n## PRECIOS DE ESTA CLIENTA (manda sobre cualquier otro precio)\nEsta clienta ya conversaba con nosotras antes del cambio de precios: respétale SIEMPRE estos precios en tus mensajes y en el formulario: ${tabla}. No le menciones otros precios.`;
+    const mayor = tc.mayor_desde && tc.mayor_unit ? ` · desde ${tc.mayor_desde}: S/${tc.mayor_unit} cada uno` : '';
+    const adelT = tc.adelanto !== ocfg.adelanto && tc.adelanto ? ` Si es de provincia, su adelanto es S/${tc.adelanto} (no otro monto).` : '';
+    system += `\n\n## PRECIOS DE ESTA CLIENTA (manda sobre cualquier otro precio)\nEsta clienta ya conversaba con nosotras antes del cambio de precios: respétale SIEMPRE estos precios en tus mensajes y en el formulario: ${tabla}${mayor}. No le menciones otros precios.${adelT}`;
   }
   // Provincias del departamento de Lima (Huarochirí, Cañete, Huaral…): van por agencia, no por motorizado
   const zonaTxt = [vars.distrito, vars.destino, ...nuevos.slice(-3)].filter(Boolean).join(' ');
@@ -1368,7 +1379,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   }
   // Saldo al recoger ya calculado (caso real Salvia: «3 jumpers S/159 … resto S/123» en vez de S/129)
   const pc = cfgForChat(store, chat);
-  const adel = Number(ocfg.adelanto) || 30;
+  const adel = Number(pc.adelanto) || 30;
   const maxU = Math.max(0, ...Object.keys(pc.precios || {}).map(Number).filter(Boolean), pc.mayor_desde || 0);
   const saldos = [];
   for (let u = 1; u <= Math.min(maxU, 12); u++) {
@@ -1557,7 +1568,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
     const tieneYape = (t) => String(t || '').replace(/\D/g, '').includes(yapeDig);
     const yaSeMando = results.some((m) => m.direction === 'out' && tieneYape(m.body));
     if (!yaSeMando && !reply.mensajes.some((m) => tieneYape(m.texto))) {
-      const adel = cfgOf(store).adelanto || 30;
+      const adel = cfgForChat(store, chat).adelanto || 30;
       reply.mensajes.push({
         texto: `Separa solo con S/${adel} y enviamos tu pedido 🚚💕\n\n👉 Yape / Plin: ${settings.pay_yape}${settings.pay_titular ? `\nA nombre de: ${settings.pay_titular}` : ''}\n\nEnvíame la captura para separarlo 📦`,
       });
@@ -2184,6 +2195,8 @@ async function provIaRun(env, j) {
     }
   } else if (reply.caso === 'asesora') {
     await env.DB.prepare('UPDATE chats SET unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, chat.id).run();
+    const qtxt = sinResponder(results).map((m) => m.transcript || m.body || '').join(' · ');
+    await marcarResolver(env, store, chat.id, { motivo: motivoDe(qtxt) || 'asesora', txt: qtxt, orderId: o.id }).catch((e) => console.error('resolver', e));
     await addEvent(env, o.id, 'nota', 'La clienta necesita a su asesora (respondió la IA de provincia): revisa el chat.');
     await alertFor(env, store, chat, { kind: 'aviso', title: `Pedido #${o.number}: la clienta necesita a su asesora`, body: clip(sinResponder(results).map((m) => m.transcript || m.body || '').join(' · '), 300) });
   } else {

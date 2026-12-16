@@ -10,9 +10,10 @@ export function initCobranzas(ctx) {
 const CB = { data: null, f: 'todo', tienda: 0, q: '', up: null, subiendo: false, sig: '', cg: null, modo: 'bandeja', ct: null, ctf: 'todo', ctday: '', ctr: 'desde', ctd: '2026-12-06', cth: '', pick: false, pd: null, pde: 'pendiente', pdN: 0 };
 export function resetCobranzas() {}
 // Firma de la lista: si no cambió nada, no se redibuja (así no salta la pantalla)
-const firma = (d) => d.lista.map((x) => `${x.id}.${x.status}.${x.unread}.${x.last_msg_at}.${x.pide_clave ? 1 : 0}${x.clave_dada ? 1 : 0}.${x.guia_codigo || ''}`).join('|');
+const firma = (d) => d.lista.map((x) => `${x.id}.${x.status}.${x.unread}.${x.last_msg_at}.${x.pide_clave ? 1 : 0}${x.clave_dada ? 1 : 0}.${x.guia_codigo || ''}.${x.resolver_at || 0}`).join('|');
 const e = (s) => H.esc(s ?? '');
 const DAY = 864e5;
+const RESM = { sede: '🔁 Cambio de agencia o dirección', mal: '⚠️ Llegó mal o incompleto', no_llego: '📦 No le llegó', cambio: '👕 Cambio de talla o color', cancelar: '❌ Quiere cancelar o devolver', reclamo: '😡 Reclamo o queja', persona: '🙋 Pide hablar con una persona', asesora: '🙋 Necesita una asesora' };
 // Estado de cada clienta (mismo nombre que en el filtro 🟢 Provincia de Chats)
 const ST = {
   clave: ['🔑 Pide su clave', '#b07d00'],
@@ -676,13 +677,14 @@ function filtrar(l, f = CB.f) {
     const s = estado(x);
     if (f === 'todo' && (cerrado(x) || estado(x) === 'dada')) return false;
     if (f === 'siete' && !(x.status === 'en_agencia' && dias(x.status_at) >= 7)) return false;
-    if (!['todo', 'siete'].includes(f) && s !== f) return false;
+    if (f === 'res' && !x.resolver_at) return false;
+    if (!['todo', 'siete', 'res'].includes(f) && s !== f) return false;
     if (q && !H.sinTildes(`${x.nombre} ${x.chat_name} ${x.celular} ${x.dni} ${x.sede} ${x.guia_codigo} ${x.guia}`).includes(q)) return false;
     return true;
   });
 }
 
-const modoBar = () => `<div class="seg cobmodo" role="tablist"><button data-cobmodo="bandeja" aria-pressed="${CB.modo === 'bandeja'}">📥 Bandeja</button><button data-cobmodo="control" aria-pressed="${CB.modo === 'control'}">📋 Control de guías</button><button data-cobmodo="pend" aria-pressed="${CB.modo === 'pend'}">⚠️ Por resolver${CB.pdN ? ` <span class="n pdn">${CB.pdN}</span>` : ''}</button></div>`;
+const modoBar = () => `<div class="seg cobmodo" role="tablist"><button data-cobmodo="bandeja" aria-pressed="${CB.modo === 'bandeja'}">📥 Bandeja</button><button data-cobmodo="control" aria-pressed="${CB.modo === 'control'}">📋 Control de guías</button><button data-cobmodo="pend" aria-pressed="${CB.modo === 'pend'}">⚠️ Guías por resolver${CB.pdN ? ` <span class="n pdn">${CB.pdN}</span>` : ''}</button></div>`;
 
 /* ---------- ⚠️ Guías por resolver: las que no se cruzaron solas, guardadas hasta resolverlas (con su historial) ---------- */
 async function contarPend(content) {
@@ -1070,12 +1072,13 @@ function draw(content) {
   const tname = Object.fromEntries(d.tiendas.map((t) => [t.id, t]));
   const L = porClienta(d.lista);
   const cnt = (f) => filtrar(L, f).length;
-  const lista = filtrar(L).sort((a, b) => (b.pide_clave - a.pide_clave) || (b.escribio - a.escribio) || ((b.unread > 0) - (a.unread > 0)) || ((b.last_msg_at || 0) - (a.last_msg_at || 0)));
+  const lista = filtrar(L).sort((a, b) => ((!!b.resolver_at) - (!!a.resolver_at)) || (b.pide_clave - a.pide_clave) || (b.escribio - a.escribio) || ((b.unread > 0) - (a.unread > 0)) || ((b.last_msg_at || 0) - (a.last_msg_at || 0)));
   const porCobrar = filtrar(L, 'todo').reduce((s, x) => s + (['en_agencia', 'falta_abonar'].includes(x.status) ? x.saldo : 0), 0);
-  const chips = [['todo', 'En proceso'], ['clave', '🔑 Piden su clave'], ['guia', '📝 Por enviar guía'], ['camino', '🚚 En camino'], ['agencia', '📦 En agencia'], ['abonar', '💰 Falta abonar'], ['siete', '📞 7+ días en agencia'], ['dada', '🔑✅ Clave enviada'], ['recogido', '✅ Recogieron'], ['no_recogido', '↩️ No recogieron']];
+  const chips = [['todo', 'En proceso'], ['res', '🆘 Quejas y problemas'], ['clave', '🔑 Piden su clave'], ['guia', '📝 Por enviar guía'], ['camino', '🚚 En camino'], ['agencia', '📦 En agencia'], ['abonar', '💰 Falta abonar'], ['siete', '📞 7+ días en agencia'], ['dada', '🔑✅ Clave enviada'], ['recogido', '✅ Recogieron'], ['no_recogido', '↩️ No recogieron']];
   content.innerHTML = `<div class="cobwrap">${modoBar()}
     <p class="rsub" style="margin:8px 0 10px">Todas tus tiendas juntas, como una bandeja: las clientas de provincia desde que las agendas hasta que recogen. Toca una para abrir su chat y pasarle la clave.</p>
     <div class="cobtiles">
+      ${cnt('res') ? `<button class="cobtile res" data-cobf="res"><b>${cnt('res')}</b><span>🆘 Quejas y problemas</span></button>` : ''}
       <button class="cobtile key" data-cobf="clave"><b>${cnt('clave')}</b><span>🔑 Piden su clave</span></button>
       <button class="cobtile" data-cobf="guia"><b>${cnt('guia')}</b><span>📝 Por enviar guía</span></button>
       <button class="cobtile" data-cobf="agencia"><b>${cnt('agencia')}</b><span>📦 En agencia</span></button>
@@ -1102,12 +1105,12 @@ function draw(content) {
       const [stx, col] = ST[s];
       const dd = x.status === 'en_agencia' ? dias(x.status_at) : null;
       const nombre = x.nombre || x.chat_name || x.celular || 'Sin nombre';
-      return `<button class="cobitem${x.pide_clave ? ' key' : ''}" ${x.chat_id ? `data-cobchat="${x.chat_id}" data-cobstore="${x.store_id}" data-cobst="${s}"` : 'disabled'}>
+      return `<button class="cobitem${x.pide_clave ? ' key' : ''}${x.resolver_at ? ' res' : ''}" ${x.chat_id ? `data-cobchat="${x.chat_id}" data-cobstore="${x.store_id}" data-cobst="${s}"` : 'disabled'}>
         <span class="av" style="background:${AV[(x.chat_id || x.id) % AV.length]}">${e(iniciales(nombre))}</span>
         <span class="cobmid">
           <span class="cobtop"><b>${e(nombre)}</b>${d.tiendas.length > 1 ? `<span class="cobst" style="--c:${e(t?.color || '#888')}">${e(t?.name || '')}</span>` : ''}</span>
           <span class="coblm">${x.last_preview ? `${x.last_dir === 'out' ? 'Tú: ' : ''}${e(String(x.last_preview).slice(0, 90))}` : `${e(x.sede || x.ciudad || '')}`}</span>
-          <span class="cobinfo"><span class="cobpill" style="--c:${col}">${stx}${x.pide_clave ? ` · ${hace(x.clave_at)}` : dd != null ? ` · ${dd === 0 ? 'hoy' : `${dd} día${dd === 1 ? '' : 's'}`}` : ''}</span>${x.falta_dejar ? '<span class="needb">📦 Falta que Shalom reciba el paquete</span>' : ''}${x.recoge_at ? `<span class="shb">📅 Recoge ${new Date(x.recoge_at).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric' })}</span>` : ''}${dd >= 7 && !x.recoge_at ? '<span class="needb">📞 Llamar</span>' : ''}${s === 'dada' ? `<span class="${x.escribio ? 'needb' : 'shb'}">${x.escribio ? '💬 Escribió después de la clave' : `🔑 Clave dada hace ${hace(x.clave_dada_at)}`}</span>` : ''}${x.guia_codigo ? `<span class="cobcode">${e(x.guia_codigo)}</span>` : ''}${x.clave_recojo ? `<span class="cobcode">🔒 ${e(x.clave_recojo)}</span>` : ''}</span>
+          <span class="cobinfo">${x.resolver_at ? `<span class="resb" title="${e(x.resolver_txt || '')}">🆘 ${e(RESM[x.resolver_motivo] || RESM.asesora)}</span>` : ''}<span class="cobpill" style="--c:${col}">${stx}${x.pide_clave ? ` · ${hace(x.clave_at)}` : dd != null ? ` · ${dd === 0 ? 'hoy' : `${dd} día${dd === 1 ? '' : 's'}`}` : ''}</span>${x.falta_dejar ? '<span class="needb">📦 Falta que Shalom reciba el paquete</span>' : ''}${x.recoge_at ? `<span class="shb">📅 Recoge ${new Date(x.recoge_at).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric' })}</span>` : ''}${dd >= 7 && !x.recoge_at ? '<span class="needb">📞 Llamar</span>' : ''}${s === 'dada' ? `<span class="${x.escribio ? 'needb' : 'shb'}">${x.escribio ? '💬 Escribió después de la clave' : `🔑 Clave dada hace ${hace(x.clave_dada_at)}`}</span>` : ''}${x.guia_codigo ? `<span class="cobcode">${e(x.guia_codigo)}</span>` : ''}${x.clave_recojo ? `<span class="cobcode">🔒 ${e(x.clave_recojo)}</span>` : ''}</span>
         </span>
         <span class="cobend"><small>${hora(x.last_msg_at)}</small>${x.unread ? `<span class="unread">${x.unread}</span>` : ''}<b class="${x.saldo ? '' : 'gpos'}">${x.saldo ? soles(x.saldo) : 'Pagado'}</b></span>
       </button>`;

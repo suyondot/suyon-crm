@@ -137,6 +137,9 @@ const meta = http.createServer(async (req, res) => {
     const q = url.searchParams.get('q');
     const data = q === '26-42614211'
       ? { hasQuery: '1', queryType: 'remito', errorMsg: '', trackingData: { tracking: { number: q }, currentStatus: { code: 'EN_AGENCIA', name: 'Disponible para recoger en agencia', date: '2026-12-10T15:00:00+00:00' } } }
+      : q === '26-42614212'
+      // Caso real: Olva deja «En tránsito» aunque el último evento ya diga «Listo para recojo en TIENDA …»
+      ? { hasQuery: '1', queryType: 'remito', errorMsg: '', trackingData: { tracking: { number: q }, currentStatus: { code: 'EN_TRANSITO', name: 'En tránsito', date: '2026-12-11T12:30:19+00:00' }, groups: [{ name: 'Entrega', events: [{ statusCode: 'REPARTO', title: 'En camino a tu domicilio', description: 'Listo para recojo en TIENDA OFICINA TIENDA JR TACNA NRO 727 TIENDA PUCALLPA CENTRO', date: '11/12/2026' }] }] } }
       : { hasQuery: '1', queryType: 'remito', errorMsg: 'No se encontró información para el criterio proporcionado.', trackingData: null };
     res.writeHead(200, { 'content-type': 'text/html' });
     return res.end(`<html><script>\nvar OlvaTracking = ${JSON.stringify(data)};\n</script></html>`);
@@ -1700,6 +1703,16 @@ try {
     const cbp = await call('GET', '/api/cobranzas');
     assert.equal(cbp.lista.find((x) => x.chat_id === ch.id)?.pide_clave, false, 'una foto de prendas no pide clave');
     assert.ok(!(await call('GET', `/api/stores/${store.id}/chats?filter=shalom`)).chats.find((x) => x.id === ch.id).clave_at, 'sin 🔑');
+    // 🆘 Por resolver: ya compró y pide cambiar de agencia → queda arriba hasta que alguien toque «Ya lo resolví»
+    await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SHres', timestamp: ts(), type: 'text', text: { body: 'Disculpa, quiero cambiar mi agencia a la de Mansiche' } }] }));
+    const rs = await until(async () => (await call('GET', `/api/stores/${store.id}/chats?filter=resolver`)).chats.find((x) => x.id === ch.id));
+    assert.equal(rs.resolver_motivo, 'sede', JSON.stringify(rs));
+    assert.match(rs.resolver_txt || '', /Mansiche/);
+    assert.ok((await call('GET', `/api/stores/${store.id}/chats`)).chats.some((x) => x.id === ch.id && x.resolver_at), 'sale en la primera carga');
+    assert.ok((await call('GET', '/api/cobranzas')).lista.find((x) => x.chat_id === ch.id)?.resolver_at, 'y en Provincia');
+    const rok = await call('POST', `/api/chats/${ch.id}/resolver`, {});
+    assert.ok(!rok.resolver_at && rok.resuelto_at, JSON.stringify(rok));
+    assert.ok(!(await call('GET', `/api/stores/${store.id}/chats?filter=resolver`)).chats.some((x) => x.id === ch.id));
     // Paga el saldo ANTES de que llegue: se le agradece, no se le promete la clave «enseguida» y no sale el 🔑 todavía
     const nPa = toWa().length;
     await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SHpa', timestamp: ts(), type: 'image', image: { id: 'MEDIA_IMG1', mime_type: 'image/jpeg' } }] }));
@@ -3371,6 +3384,12 @@ try {
       assert.equal(ro.ok, true, JSON.stringify(ro));
       assert.equal(ro.pedido.status, 'en_agencia', JSON.stringify(ro.pedido));
       assert.match(ro.pedido.guia_estado || '', /Olva: Disponible/);
+      const fo4 = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Olva: Ilave Centro\nNombre: Olinda Tienda Pucallpa\nDNI: 43330013\nCel: 913 333 313' });
+      const oo4 = fo4.resultados[0].id;
+      await call('PATCH', `/api/pedidos/${oo4}`, { courier: 'olva', guia: '42614212-26', status: 'enviado' });
+      const ro4 = await call('POST', `/api/pedidos/${oo4}/rastrear`);
+      assert.equal(ro4.pedido.status, 'en_agencia', JSON.stringify(ro4.pedido));
+      assert.match(ro4.pedido.guia_estado || '', /Listo para recoger/);
       // Boleta de Olva con varios envíos: cada uno se cruza por nombre recortado + destino y lleva SOLO su recorte
       const fb = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Olva: Ilave Centro\nNombre: Olga Rasmussen Quispe\nDNI: 43330004\nCel: 914 444 444' });
       const ob = fb.resultados[0].id;

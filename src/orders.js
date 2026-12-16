@@ -84,9 +84,13 @@ function tramosDe(cfg) {
   if (!t.length && cfg?.precios_desde && cfg.precios_antes && Object.keys(cfg.precios_antes).length) t.push({ hasta: cfg.precios_desde, precios: cfg.precios_antes });
   return t.sort((a, b) => a.hasta - b.hasta);
 }
-export function preciosDeChat(cfg, chat) {
+// El tramo puede traer también su `adelanto` y su por mayor (`mayor_desde`/`mayor_unit`; 0 = sin por mayor)
+export function tramoDeChat(cfg, chat) {
   if (!chat || chat.sim) return null;
-  const t = tramosDe(cfg).find((x) => (chat.created_at || 0) < x.hasta);
+  return tramosDe(cfg).find((x) => (chat.created_at || 0) < x.hasta) || null;
+}
+export function preciosDeChat(cfg, chat) {
+  const t = tramoDeChat(cfg, chat);
   return t ? { ...t.precios } : null;
 }
 export function preciosAntiguos(cfg, chat) {
@@ -94,8 +98,12 @@ export function preciosAntiguos(cfg, chat) {
 }
 export function cfgForChat(store, chat) {
   const cfg = cfgOf(store);
-  const p = preciosDeChat(cfg, chat);
-  if (p) cfg.precios = p;
+  const t = tramoDeChat(cfg, chat);
+  if (t) {
+    cfg.precios = { ...t.precios };
+    if (t.adelanto != null) cfg.adelanto = Number(t.adelanto) || 0;
+    if (t.mayor_desde != null) { cfg.mayor_desde = Number(t.mayor_desde) || 0; cfg.mayor_unit = Number(t.mayor_unit) || 0; }
+  }
   return cfg;
 }
 

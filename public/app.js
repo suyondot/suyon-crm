@@ -913,8 +913,8 @@ const soloProvincia = (c) => {
   return !(c.referral_at && c.prov_desde && c.referral_at > c.prov_desde);
 };
 const matchChat = (c) =>
-  (S.filter === 'provincia' || S.filter === 'shalom' || !!S.q || S.tagf.length > 0 || !soloProvincia(c)) &&
-  (S.filter === 'todos' || (S.filter === 'unread' && c.unread > 0) || (S.filter === 'pending' && c.last_dir === 'in') || (S.filter === 'confirmar' && c.por_confirmar > 0) || (S.filter === 'shalom' && !!c.shalom) || (S.filter === 'provincia' && provDe(c) && (S.provf === 'todo' ? !['recogido', 'no_recogido'].includes(provDe(c)) : provDe(c) === S.provf))) &&
+  (S.filter === 'provincia' || S.filter === 'shalom' || S.filter === 'resolver' || !!S.q || S.tagf.length > 0 || porResolver(c) || !soloProvincia(c)) &&
+  (S.filter === 'todos' || (S.filter === 'resolver' && porResolver(c)) || (S.filter === 'unread' && c.unread > 0) || (S.filter === 'pending' && c.last_dir === 'in') || (S.filter === 'confirmar' && c.por_confirmar > 0) || (S.filter === 'shalom' && !!c.shalom) || (S.filter === 'provincia' && provDe(c) && (S.provf === 'todo' ? !['recogido', 'no_recogido'].includes(provDe(c)) : provDe(c) === S.provf))) &&
   S.tagf.every((t) => c.labels.includes(t)) &&
   (!S.q || matchQ(c));
 // Sin tildes ni mayúsculas, palabra por palabra; lo que encontró el servidor (nombre del formulario o del pedido) también vale
@@ -948,13 +948,14 @@ const teNecesita = (c) => {
   if (!c || !c.bot_paused || store()?.canal === 'shopify') return false;
   if (['ase', 'cel'].includes(c.last_sender)) return false;
   if (Date.now() - (c.last_msg_at || c.created_at) > 3 * 864e5) return false;
-  if (porAgendar(c) || c.por_confirmar > 0 || pideClave(c)) return false; // esas ya tienen su marca (📌 / 🟡 / 🔑)
+  if (porAgendar(c) || c.por_confirmar > 0 || pideClave(c) || porResolver(c)) return false; // esas ya tienen su marca (📌 / 🟡 / 🔑 / 🆘)
   // «OK» / «gracias» a la guía o al aviso de llegada: no necesita respuesta
   if (c.shalom && /^(ok+|okey|okay|oki|gracias|muchas gracias|listo|perfecto|genial|ya|s[ií]|dale|de acuerdo|entendido|bendiciones|👍|👌|🙏|❤️|😊|🥰|🙌|✅|💕)[\s.!👍🙏❤️😊🥰🙌✨💕]*$/i.test(String(c.last_preview || '').trim())) return false;
   return !c.labels.some((id) => /✅\s*(LIMA|PROVINCIA)/i.test(labelById(id)?.name || ''));
 };
 // 🔑 Pide su clave (7 dic): guía en camino o en agencia, mandó su captura o pidió la clave y el equipo todavía no le escribió.
 // Va arriba de todo, en amarillo, hasta que alguien del equipo le responda.
+const porResolver = (c) => !!(c && c.resolver_at);
 const pideClave = (c) => !!(c && c.clave_at && c.clave_at > (c.clave_dada_at || 0) && !['ase', 'cel'].includes(c.last_sender) && Date.now() - c.clave_at < 7 * 864e5);
 // Se le dio la clave (botón o escrita a mano): se quita al toque de 🔑 y del aviso flotante (el servidor ya lo guardó)
 function claveDadaLocal(chatId, text) {
@@ -981,8 +982,12 @@ const hace = (t) => {
   const m = Math.max(0, Math.round((Date.now() - t) / 60000));
   return m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`;
 };
-// Orden: 🙋 Te necesita → 📌 Por agendar → el resto por fecha
-const prio = (c) => (pideClave(c) ? 3 : teNecesita(c) ? 2 : porAgendar(c) ? 1 : 0);
+// 🆘 Por resolver (16 dic): queja, problema o necesita a una asesora (cambio de agencia, no le llegó, llegó mal, cambio de
+// talla, cancelar, reclamo, pide persona). Arriba de todo hasta que alguien toca «✅ Ya lo resolví».
+const RES_TXT = { sede: '🔁 Cambio de agencia o dirección', mal: '⚠️ Llegó mal o incompleto', no_llego: '📦 No le llegó', cambio: '👕 Cambio de talla o color', cancelar: '❌ Quiere cancelar o devolver', reclamo: '😡 Reclamo o queja', persona: '🙋 Pide hablar con una persona', asesora: '🙋 Necesita una asesora' };
+const resTxt = (k) => RES_TXT[k] || RES_TXT.asesora;
+// Orden: 🆘 Por resolver → 🔑 Pide su clave → 🙋 Te necesita → 📌 Por agendar → el resto por fecha
+const prio = (c) => (porResolver(c) ? 4 : pideClave(c) ? 3 : teNecesita(c) ? 2 : porAgendar(c) ? 1 : 0);
 function visibleChats() {
   return [...S.chats.values()].filter(matchChat).sort((a, b) => (prio(b) - prio(a)) || (sortKey(b) - sortKey(a)));
 }
@@ -993,11 +998,21 @@ function storeBanner() {
   return `<div class="storebar"><span class="grow">${owner() ? 'Este número todavía no está conectado a WhatsApp.' : 'El dueño todavía no conecta este número.'}</span>${owner() ? '<button data-nav="config" data-tab="numero">Conectar</button>' : ''}</div>`;
 }
 
+// Franja arriba de la lista: cuántas quejas o problemas hay por resolver
+function resBar(all) {
+  const n = all.filter(porResolver).length;
+  if (!n || S.filter === 'resolver') return '';
+  const tipos = {};
+  for (const c of all.filter(porResolver)) tipos[c.resolver_motivo || 'asesora'] = (tipos[c.resolver_motivo || 'asesora'] || 0) + 1;
+  const det = Object.entries(tipos).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${resTxt(k)} ${v}`).join(' · ');
+  return `<button class="resstrip" data-filter="resolver"><b>🆘 ${n} por resolver</b><span>Quejas, problemas o necesitan a una asesora · ${esc(det)}</span><em>Ver →</em></button>`;
+}
+
 function renderListHead() {
   const list = $('#list');
   if (!list) return;
   const all = [...S.chats.values()];
-  list.innerHTML = `${storeBanner()}${S.fromProv && S.filter === 'provincia' ? '<div class="provbacks"><button class="provback" data-nav="cobranzas">← Volver a Provincia</button><button class="provback mine" data-filter="todos">💬 Mis chats</button></div>' : ''}<div id="kpibar"></div><div id="wabar"></div><div id="callbar"></div><div class="list-head">
+  list.innerHTML = `${storeBanner()}${S.fromProv && S.filter === 'provincia' ? '<div class="provbacks"><button class="provback" data-nav="cobranzas">← Volver a Provincia</button><button class="provback mine" data-filter="todos">💬 Mis chats</button></div>' : ''}<div id="resbar">${resBar(all)}</div><div id="kpibar"></div><div id="wabar"></div><div id="callbar"></div><div class="list-head">
       <div class="searchrow">
         <div class="search"><span aria-hidden="true">⌕</span><input id="q" type="search" placeholder="Buscar nombre o número" value="${esc(S.q)}" aria-label="Buscar chats" autocomplete="off"></div>
         <button class="filterbtn ${S.tagf.length ? 'on' : ''}" data-act="tagmenu" aria-expanded="${S.tagMenu}">${ICON.filter}Etiqueta${S.tagf.length ? ` · ${S.tagf.length}` : ''}</button>
@@ -1010,7 +1025,7 @@ function renderListHead() {
       })() : ''}
       ${S.tagf.length ? `<div class="activef">${S.tagf.map((id) => `<button data-tagf="${id}" aria-label="Quitar filtro">${esc(labelById(id)?.name || '')} ×</button>`).join('')}</div>` : ''}
       <div class="chips" role="group" aria-label="Estado">
-        ${[['todos', 'Todos'], ['unread', 'Sin leer'], ['pending', 'Por responder'], ['confirmar', '🟡 Terminar de agendar'], ['provincia', '🟢 Provincia']].map(([k, l]) => `<button class="chip${k === 'confirmar' ? ' pcchip' : k === 'provincia' ? ' shchip' : ''}" data-filter="${k}" aria-pressed="${S.filter === k}">${l}${k === 'unread' ? `<span class="n" id="unreadchip">${S.unread[S.storeId] || ''}</span>` : k === 'confirmar' ? `<span class="n" id="pcchip">${all.filter((x) => x.por_confirmar > 0).length || ''}</span>` : k === 'provincia' ? `<span class="n" id="shchip">${all.filter(pideClave).length ? `🔑 ${all.filter(pideClave).length}` : ''}</span>` : ''}</button>`).join('')}
+        ${[['todos', 'Todos'], ['unread', 'Sin leer'], ['pending', 'Por responder'], ['confirmar', '🟡 Terminar de agendar'], ['provincia', '🟢 Provincia'], ['resolver', '🆘 Por resolver']].map(([k, l]) => `<button class="chip${k === 'confirmar' ? ' pcchip' : k === 'provincia' ? ' shchip' : k === 'resolver' ? ' reschip' : ''}" data-filter="${k}" aria-pressed="${S.filter === k}">${l}${k === 'resolver' ? `<span class="n" id="reschip">${all.filter(porResolver).length || ''}</span>` : k === 'unread' ? `<span class="n" id="unreadchip">${S.unread[S.storeId] || ''}</span>` : k === 'confirmar' ? `<span class="n" id="pcchip">${all.filter((x) => x.por_confirmar > 0).length || ''}</span>` : k === 'provincia' ? `<span class="n" id="shchip">${all.filter(pideClave).length ? `🔑 ${all.filter(pideClave).length}` : ''}</span>` : ''}</button>`).join('')}
       </div>
       ${S.filter === 'provincia' ? `<div class="chips provchips" role="group" aria-label="Provincia" id="provchips">${provChips(all)}</div>` : ''}
     </div>
@@ -1042,6 +1057,11 @@ function renderItems() {
   const sc = box.scrollTop;
   const pcc = $('#pcchip');
   if (pcc) pcc.textContent = [...S.chats.values()].filter((x) => x.por_confirmar > 0).length || '';
+  const rsc = $('#reschip');
+  const nres = [...S.chats.values()].filter(porResolver);
+  if (rsc) rsc.textContent = nres.length || '';
+  const rsb = $('#resbar');
+  if (rsb) rsb.innerHTML = resBar(nres);
   const shc = $('#shchip');
   if (shc) {
     const n = [...S.chats.values()].filter(pideClave).length;
@@ -1064,10 +1084,12 @@ function renderItems() {
     const pin = porAgendar(x);
     const need = teNecesita(x);
     const key = pideClave(x);
+    const res = porResolver(x);
     // Lead de Shopify (pedido de la web): etiqueta amarilla fija + bolsita a la derecha. Agendado = solo con ✅ LIMA / ✅ PROVINCIA
     const shop = !!x.shop_lead;
     const si = !!x.dijo_si && !done;
     const chips = [
+      res ? `<span class="resb" title="${esc(x.resolver_txt || '')}">🆘 ${esc(resTxt(x.resolver_motivo))} · ${hace(x.resolver_at)}</span>` : '',
       key ? `<span class="keyb">🔑 Pide su clave · ${hace(x.clave_at)}</span>` : '',
       x.shalom && !key ? `<span class="shb">${SHALOM_TXT[x.shalom] || '🚚 Shalom'}</span>` : '',
       !x.shalom && !key && S.filter === 'provincia' && provDe(x) ? `<span class="shb">${PROV_TXT[provDe(x)]}</span>` : '',
@@ -1079,7 +1101,7 @@ function renderItems() {
       !need && x.bot_paused && x.last_dir !== 'out' && store()?.canal !== 'shopify' ? '<span class="bpz">⏸️ Bot en pausa</span>' : '',
       ...labs.map(tagHTML),
     ].filter(Boolean).join('');
-    return `<button class="item${pc ? ' pc' : ''}${done ? ' done' : ''}${pin ? ' pin' : ''}${need ? ' need' : ''}${key ? ' key' : ''}" data-open="${x.id}" aria-current="${x.id === S.openId}">${pc ? '<i class="pcdot" aria-hidden="true"></i>' : ''}
+    return `<button class="item${pc ? ' pc' : ''}${done ? ' done' : ''}${pin ? ' pin' : ''}${need ? ' need' : ''}${key ? ' key' : ''}${res ? ' res' : ''}" data-open="${x.id}" aria-current="${x.id === S.openId}">${pc ? '<i class="pcdot" aria-hidden="true"></i>' : ''}
       <span class="av" style="background:${avColor(x.id)}">${esc(initials(chatName(x)))}</span>
       <span style="min-width:0"><span class="nm">${esc(chatName(x))}</span>
         <span class="lm">${x.last_dir === 'out' ? 'Tú: ' : ''}${esc(x.last_preview || '')}</span>
@@ -1268,7 +1290,8 @@ function renderConvHead() {
     ${c.clave_recojo ? `<button class="clavepill" data-copy="${esc(c.clave_recojo)}" title="Clave de recojo de su guía de Shalom. Tócala para copiarla.">🔒 ${esc(c.clave_recojo)}</button><button class="iconbtn sm" data-act="clave" title="Cambiar la clave de esta guía (por ejemplo 2525 si ese día se usó otra)" aria-label="Cambiar clave de recojo" style="padding:2px 6px">✎</button><button class="iconbtn sm clavesend" data-act="clave-enviar" title="Le manda su clave de recojo y le pide una foto de su pedido para tus redes">📤 Enviar clave</button>` : ''}
     <span class="window ${w.canSend ? '' : 'off'}" title="${esc(w.title)}">${esc(w.label)}</span>
     ${store()?.canal === 'shopify' ? '' : c.bot_paused ? '<button class="botpill off" data-cbot="resume" title="El bot está en pausa: tócalo para que retome y conteste lo pendiente">⏸️ Bot en pausa · Seguir</button>' : c.bot_flow_id ? '<button class="botpill" data-cbot="pause" title="El bot atiende este chat. Toca para pausarlo">🤖 Bot</button>' : ''}
-    <button class="iconbtn" data-act="ficha">${S.ficha ? 'Ocultar ficha' : 'Ficha'}</button>`;
+    <button class="iconbtn" data-act="ficha">${S.ficha ? 'Ocultar ficha' : 'Ficha'}</button>
+    ${porResolver(c) ? `<div class="resfull"><span class="grow"><b>🆘 Por resolver: ${esc(resTxt(c.resolver_motivo))}</b>${c.resolver_txt ? `<span>«${esc(c.resolver_txt)}»</span>` : ''}<small>Marcado hace ${hace(c.resolver_at)}. Atiéndela y toca «Ya lo resolví» para quitarlo de arriba.</small></span><button class="resok" data-act="resolver-ok">✅ Ya lo resolví</button></div>` : ''}`;
 }
 
 function quoteText(m) {
@@ -3182,6 +3205,17 @@ document.addEventListener('click', async (e) => {
       } catch (er) {
         toast(er.message);
       }
+      return;
+    }
+    case 'resolver-ok': {
+      const c = S.chats.get(S.openId);
+      if (!c) return;
+      api('POST', `/chats/${c.id}/resolver`, {}).then(() => {
+        c.resolver_at = null;
+        renderConvHead();
+        renderItems();
+        toast('✅ Listo, marcado como resuelto');
+      }).catch((e) => toast(e.message));
       return;
     }
     case 'clave-enviar': {

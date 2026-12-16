@@ -1,6 +1,7 @@
 // Pedido de Shopify que va por Shalom: después de que la clienta toca «Sí, confirmo» se le piden, con mensajes
 // normales (ventana de 24 h abierta, no plantillas): DNI (si falta) → agencia Shalom (lista para tocar) → adelanto por Yape.
 // La captura cae en Pagos para que el equipo la confirme. El paso va en chats.bot_vars.__shp.
+import { marcarResolver, motivoDe } from './resolver.js';
 import { now, clip, windowOpen, titulo } from './util.js';
 import { sendText, sendList, sendButtons } from './whatsapp.js';
 import { notify, loadSettings, addLabel, botSend, fitWindow, sedeValida } from './bot.js';
@@ -63,6 +64,10 @@ export async function aAsesora(env, store, chat, order, why) {
   await addLabel(env, store.id, chat.id, 'ATENDER PENDIENTE');
   await env.DB.prepare('UPDATE chats SET unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(now(), chat.id).run();
   await notify(env, store.id, { kind: 'asesora', chatId: chat.id, title: `${order?.nombre || 'Una clienta'} (pedido #${order?.number || '?'}) necesita respuesta`, body: why });
+  const ult = await env.DB.prepare("SELECT body, transcript FROM messages WHERE chat_id = ? AND direction = 'in' ORDER BY id DESC LIMIT 1").bind(chat.id).first();
+  const qtxt = ult?.transcript || ult?.body || '';
+  const k = motivoDe(qtxt);
+  if (k) await marcarResolver(env, store, chat.id, { motivo: k, txt: qtxt, orderId: order?.id, nota: why }).catch((e) => console.error('resolver', e));
 }
 
 // Solo Shalom (es más barato; no se le ofrece Olva). Si ELLA escribe «Olva», se le manda la lista de Olva.
