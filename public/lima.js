@@ -1,0 +1,551 @@
+// 🛵 Lima (16 dic 2026, pedido de Jordan)
+// 1) Despacho → Lima → «📦 Empacar»: cada paquete se escanea UNA vez (✅ Empacado). Si lo vuelven a pasar sale la alerta
+//    con el día y la hora en que se empacó (y quién), para no armar dos veces el mismo pedido.
+// 2) «🛵 Motorizados» (solo dueños): los pedidos de hoy (desde el corte de ayer hasta el de hoy), se escanea cada paquete
+//    con el motorizado elegido, se ve qué lleva cada uno y cuánto cobra, se marca Entregado / No entregado / Reprogramado
+//    y sale la tasa de entrega de cada motorizado. Lo que no se empacó (sin stock) sale aparte para avisar a la clienta.
+let H;
+export function initLima(ctx) {
+  H = ctx;
+}
+const e = (s) => H.esc(s ?? '');
+const DAY = 864e5;
+const hoyK = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
+const diaK = (t) => new Date(t - 5 * 3600e3).toISOString().slice(0, 10);
+const sol = (n) => `S/${(Math.round((Number(n) || 0) * 100) / 100).toLocaleString('es-PE', { maximumFractionDigits: 2 })}`;
+const fh = (t) => (t ? new Date(t).toLocaleString('es-PE', { timeZone: 'America/Lima', weekday: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
+const nomDia = (k) => {
+  if (k === hoyK()) return 'Hoy';
+  if (k === diaK(Date.now() - DAY)) return 'Ayer';
+  if (k === diaK(Date.now() + DAY)) return 'Mañana';
+  const s = new Date(`${k}T12:00:00-05:00`).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric', timeZone: 'America/Lima' });
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
+const NO_SALE = { stock: '❌ Falta stock', cancelo: '🚫 Canceló', reprog: '📅 Reprogramado' };
+const RES = { entregado: ['✔ Entregado', '#2E9E5E'], no_entregado: ['✖ No entregado', '#c0392b'], reprogramado: ['↻ Reprogramado', '#c78a0a'] };
+
+/* ---------- Escáner seguido (cámara prendida: escanear, escanear, escanear) ---------- */
+let audio = null;
+function pito(bien = true) {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator();
+    const g = audio.createGain();
+    o.frequency.value = bien ? 880 : 220;
+    g.gain.value = 0.15;
+    o.connect(g).connect(audio.destination);
+    o.start();
+    o.stop(audio.currentTime + (bien ? 0.12 : 0.35));
+  } catch {}
+  if (navigator.vibrate) navigator.vibrate(bien ? 60 : [80, 60, 80]);
+}
+function cargarJS(url, global) {
+  if (window[global]) return Promise.resolve();
+  return new Promise((ok, ko) => {
+    const s = document.createElement('script');
+    s.src = url;
+    s.onload = ok;
+    s.onerror = () => ko(new Error('No se pudo cargar el lector.'));
+    document.head.appendChild(s);
+  });
+}
+let SC = null;
+async function abrirCamara({ titulo, arriba = '', onCode, onClick, alCerrar }) {
+  cerrarCamara();
+  const ov = document.createElement('div');
+  ov.className = 'despscanov';
+  ov.innerHTML = `<div class="despscanbox empscan">
+      <div class="desphead"><b>${titulo}</b><button class="iconbtn sm" data-sx>Listo, cerrar</button></div>
+      <div class="limatop">${arriba}</div>
+      <video playsinline muted></video>
+      <div class="despmanual"><input placeholder="O escribe el código (ej. M9EPXB)" maxlength="12"><button class="iconbtn sm" data-sman>Marcar</button></div>
+      <div class="empult"></div>
+    </div>`;
+  document.body.appendChild(ov);
+  const video = ov.querySelector('video');
+  SC = { ov, video, stream: null, vistos: new Map(), ocupado: false, alCerrar };
+  const leer = async (code) => {
+    const k = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (k.length < 4 || !SC || SC.ocupado) return;
+    if (SC.vistos.get(k) > Date.now() - 4000) return; // el mismo código frente a la cámara no se repite en 4 s
+    SC.vistos.set(k, Date.now());
+    SC.ocupado = true;
+    try {
+      await onCode(k, ov);
+    } finally {
+      if (SC) SC.ocupado = false;
+    }
+  };
+  ov.onclick = (ev) => {
+    const t = ev.target.closest('button');
+    if (!t) return;
+    if (t.hasAttribute('data-sx')) return cerrarCamara();
+    if (t.hasAttribute('data-sman')) {
+      const i = ov.querySelector('.despmanual input');
+      leer(i.value);
+      i.value = '';
+      return;
+    }
+    onClick?.(t, ov);
+  };
+  ov.querySelector('.despmanual input').onkeydown = (ev) => {
+    if (ev.key === 'Enter') {
+      leer(ev.target.value);
+      ev.target.value = '';
+    }
+  };
+  try {
+    SC.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    video.srcObject = SC.stream;
+    await video.play();
+  } catch {
+    ov.querySelector('.empult').innerHTML = '<div class="cobup">No se pudo abrir la cámara. Da permiso de cámara, o escribe el código de la etiqueta.</div>';
+    return;
+  }
+  let det = null;
+  if ('BarcodeDetector' in window) {
+    try {
+      det = new window.BarcodeDetector({ formats: ['qr_code'] });
+    } catch {}
+  }
+  if (!det) await cargarJS('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js', 'jsQR').catch(() => {});
+  const cv = document.createElement('canvas');
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  const loop = async () => {
+    if (!SC || SC.video !== video) return;
+    if (!SC.ocupado && video.readyState >= 2) {
+      let code = '';
+      try {
+        if (det) code = (await det.detect(video))[0]?.rawValue || '';
+        else if (window.jsQR) {
+          cv.width = video.videoWidth;
+          cv.height = video.videoHeight;
+          ctx.drawImage(video, 0, 0);
+          code = window.jsQR(ctx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height)?.data || '';
+        }
+      } catch {}
+      if (code) await leer(code);
+    }
+    setTimeout(loop, 200);
+  };
+  loop();
+}
+function nota(ov, html) {
+  const ult = ov.querySelector('.empult');
+  ult.insertAdjacentHTML('afterbegin', html);
+  while (ult.children.length > 8) ult.lastElementChild.remove();
+}
+export function cerrarCamara() {
+  if (!SC) return;
+  try {
+    SC.stream?.getTracks().forEach((t) => t.stop());
+  } catch {}
+  SC.ov.remove();
+  const cb = SC.alCerrar;
+  SC = null;
+  cb?.();
+}
+
+/* ---------- 1) 📦 Empacar Lima (Despacho) ---------- */
+const EL = { box: null, dia: '', data: null, firma: '' };
+export async function renderEmpaqueLima(box, dia) {
+  EL.box = box;
+  if (EL.dia !== dia) EL.data = null;
+  EL.dia = dia;
+  if (!EL.data) box.innerHTML = '<div class="cobup"><span class="spin"></span> Armando los pedidos de Lima…</div>';
+  else drawEL();
+  await cargarEL(true);
+}
+export async function refrescarEmpaqueLima() {
+  if (!EL.box?.isConnected || SC) return;
+  await cargarEL(false);
+}
+async function cargarEL(forzar) {
+  try {
+    const d = await H.api('GET', `/despacho/lima-empaque?dia=${EL.dia}`);
+    const firma = JSON.stringify(d.filas.map((x) => [x.order_id, x.desp, x.etiqueta_at, x.status]));
+    if (!forzar && firma === EL.firma) return;
+    EL.firma = firma;
+    EL.data = d;
+  } catch (er) {
+    EL.data = { error: er.message };
+  }
+  drawEL();
+}
+const ventana = (d) => (d.desde ? `Pedidos agendados desde el <b>${e(fh(d.desde))}</b> hasta el <b>${e(fh(d.hasta))}</b> (corte), los que pidieron para este día y los que quedaron pendientes.` : '');
+function filaEmp(x, botones) {
+  const atr = x.tipo === 'atrasado' ? ' <span class="dtag">⏰ de antes</span>' : '';
+  return `<div class="desprow ${x.desp === 'salio' ? 'ok' : x.desp ? 'bad' : ''}">
+    <div class="despinfo"><b>#${x.number} ${e(x.nombre)} ${e(x.apellido)}</b>${atr}
+      <span>${e(x.distrito || '—')} · <span class="despprend">${e(x.pedido)}</span></span>
+      <small class="muted">${e(x.tienda)}${x.empaque ? ` · 📦 ${e(x.empaque)}` : ''}${x.desp === 'salio' ? ` · ✅ empacado ${e(fh(x.desp_at))}` : x.desp ? ` · ${NO_SALE[x.desp] || ''}${x.desp_nota ? ` (${e(x.desp_nota)})` : ''}` : ''}${!x.etiqueta_at ? ' · 🏷️ sin etiqueta' : ''}</small>
+    </div>
+    <div class="despacts">${botones}</div>
+  </div>`;
+}
+function drawEL() {
+  const d = EL.data;
+  const box = EL.box;
+  if (!box) return;
+  if (d?.error) {
+    box.innerHTML = `<div class="cobup">${e(d.error)}</div>`;
+    return;
+  }
+  const xs = d.filas.filter((x) => x.status !== 'cancelado');
+  const emp = xs.filter((x) => x.desp === 'salio');
+  const no = xs.filter((x) => x.desp && x.desp !== 'salio');
+  const falta = xs.filter((x) => !x.desp);
+  const k = (x) => `data-o="${x.order_id}" data-s="${x.store_id}"`;
+  box.innerHTML = `
+    <div class="empexpl">${ventana(d)}<br>Pasa cada paquete <b>una sola vez</b> por la cámara. Si lo vuelven a pasar, sale la alerta con el día y la hora en que ya se empacó.</div>
+    <div class="despcards">
+      <div><b>${xs.length}</b><span>Pedidos de Lima</span></div>
+      <div><b>${xs.filter((x) => x.etiqueta_at).length}</b><span>🏷️ Impresos</span></div>
+      <div class="ok"><b>${emp.length}</b><span>✅ Empacados</span></div>
+      <div><b>${falta.length}</b><span>⏳ Faltan empacar</span></div>
+      <div class="bad"><b>${no.length}</b><span>❌ No salen</span></div>
+    </div>
+    <div class="despprint"><button class="iconbtn btn-solid despscan" data-lemp>📷 Escanear paquetes empacados (Lima)</button>
+      <small>Si un pedido no se puede armar (no hay stock, canceló), márcalo abajo en «Faltan empacar»: así el dueño lo ve y se le avisa a la clienta.</small></div>
+    ${falta.length ? `<div class="despsep">⏳ Faltan empacar (${falta.length})</div><div class="desplist">${falta.map((x) => filaEmp(x, `<button class="iconbtn sm" data-lno="stock" ${k(x)}>❌ Falta stock</button><button class="iconbtn sm" data-lno="cancelo" ${k(x)}>🚫 Canceló</button><button class="iconbtn sm" data-lno="reprog" ${k(x)}>📅 Reprogramado</button>`)).join('')}</div>` : ''}
+    ${no.length ? `<div class="despsep">❌ No salen (${no.length})</div><div class="desplist">${no.map((x) => filaEmp(x, `<button class="iconbtn sm" data-lno="" ${k(x)}>↺ Quitar marca</button>`)).join('')}</div>` : ''}
+    ${emp.length ? `<div class="despsep" style="color:#2E9E5E">✅ Empacados (${emp.length})</div><div class="desplist">${emp.map((x) => filaEmp(x, `<button class="iconbtn sm" data-lno="" ${k(x)}>↺ Quitar empacado</button>`)).join('')}</div>` : ''}
+    ${!xs.length ? '<p class="muted">No hay pedidos de Lima para este día.</p>' : ''}`;
+  box.onclick = async (ev) => {
+    const t = ev.target.closest('button');
+    if (!t) return;
+    if (t.hasAttribute('data-lemp')) return escanearEmpaque();
+    if (t.dataset.lno != null && t.dataset.o) {
+      const estado = t.dataset.lno;
+      let nota2 = '';
+      if (estado === '' && !confirm('¿Quitar la marca? Ese pedido vuelve a «Faltan empacar».')) return;
+      if (estado === 'stock') nota2 = prompt('¿Qué falta? (opcional, ej. «M Negro»)') || '';
+      t.disabled = true;
+      try {
+        await H.api('POST', '/despacho/marcar', { order_id: t.dataset.o, store_id: t.dataset.s, estado, nota: nota2 });
+      } catch (er) {
+        H.toast(er.message);
+      }
+      cargarEL(true);
+    }
+  };
+}
+function escanearEmpaque() {
+  const d = EL.data || { filas: [] };
+  const cuenta = () => {
+    const n = (d.filas || []).filter((x) => x.desp === 'salio').length;
+    return `📦 Empacados Lima: <b>${n}</b> de ${(d.filas || []).length}`;
+  };
+  abrirCamara({
+    titulo: '📦 Empacar Lima',
+    arriba: `<div class="empcont">${cuenta()}</div>`,
+    alCerrar: () => cargarEL(true),
+    onCode: async (code, ov) => {
+      try {
+        const r = await H.api('POST', '/despacho/empacar', { code, dia: EL.dia });
+        const p = r.pedido || {};
+        const quien = `<b>#${p.number} ${e(p.nombre)}</b> <span>${e(p.lima ? '' : `Provincia · ${p.sede}`)} ${e(p.tienda)}</span>`;
+        if (r.ya_salio) {
+          pito(false);
+          nota(ov, `<div class="empok mal">⛔ ${quien} · ${e(r.ya_salio)}</div>`);
+        } else if (r.ya) {
+          pito(false);
+          nota(ov, `<div class="empok mal">⚠️ ${quien} · ${e(r.ya_txt || 'Ya estaba empacado')}. No lo armes otra vez.</div>`);
+        } else {
+          pito(true);
+          nota(ov, `<div class="empok ${p.lima ? '' : 'lima'}">✅ Empacado · ${quien}${p.lima ? '' : ' · ⚠️ es de PROVINCIA'}</div>`);
+          const f = (d.filas || []).find((x) => x.order_id === p.order_id);
+          if (f) f.desp = 'salio';
+          if (r.cuenta && p.lima) ov.querySelector('.empcont').innerHTML = `📦 Empacados Lima hoy: <b>${r.cuenta.empacadas}</b>`;
+        }
+      } catch (er) {
+        pito(false);
+        nota(ov, `<div class="empok mal">⚠️ ${e(er.message)}</div>`);
+      }
+    },
+  });
+}
+
+/* ---------- 2) 🛵 Motorizados (solo dueños) ---------- */
+const M = { dia: '', data: null, sel: null, dias: 7, timer: null, firma: '', abiertos: new Set(), content: null };
+const selKey = 'scrm:moto-sel';
+export async function renderMotos(content) {
+  M.content = content;
+  if (!M.dia) M.dia = hoyK();
+  try {
+    M.sel = Number(localStorage.getItem(selKey)) || null;
+  } catch {}
+  content.innerHTML = '<div class="desp" id="motobox"><div class="cobup"><span class="spin"></span> Cargando pedidos de Lima…</div></div>';
+  await cargarM(true);
+  clearInterval(M.timer);
+  M.timer = setInterval(() => {
+    if (!document.body.contains(content.querySelector('#motobox'))) return clearInterval(M.timer);
+    if (document.hidden || SC || document.activeElement?.matches?.('input,select,textarea')) return;
+    cargarM(false);
+  }, 30e3);
+}
+async function cargarM(forzar) {
+  try {
+    const d = await H.api('GET', `/motos/tablero?dia=${M.dia}&dias=${M.dias}`);
+    const firma = JSON.stringify([d.filas.map((x) => [x.order_id, x.desp, x.moto_id, x.resultado, x.status]), d.motos, d.tasa]);
+    if (!forzar && firma === M.firma) return;
+    M.firma = firma;
+    M.data = d;
+    const activos = d.motos.filter((m) => m.activo);
+    if (!activos.some((m) => m.id === M.sel)) M.sel = activos[0]?.id || null;
+  } catch (er) {
+    M.data = { error: er.message };
+  }
+  drawM();
+}
+const motoDe = (id) => M.data?.motos.find((m) => m.id === id);
+function botonesRes(x) {
+  const k = `data-o="${x.order_id}" data-s="${x.store_id}"`;
+  if (x.resultado) return `<span class="dtag" style="border-color:${RES[x.resultado][1]};color:${RES[x.resultado][1]}">${RES[x.resultado][0]}</span><button class="iconbtn sm" data-mres="" ${k}>↺</button>`;
+  return Object.entries(RES).map(([r, [l]]) => `<button class="iconbtn sm" data-mres="${r}" ${k}>${l}</button>`).join('');
+}
+function filaM(x, conMoto = true) {
+  const k = `data-o="${x.order_id}" data-s="${x.store_id}"`;
+  return `<tr class="${x.resultado ? `r-${x.resultado}` : ''}">
+    <td>#${x.number}${x.tipo === 'atrasado' ? '<br><span class="dtag">⏰ de antes</span>' : ''}</td>
+    <td><b>${e(x.nombre)}</b></td><td>${e(x.apellido)}</td><td>${e(x.distrito || '—')}</td>
+    <td class="despprend">${e(x.pedido)}<br><small class="muted">${e(x.tienda)}</small></td>
+    <td><b>${sol(x.cobrar)}</b>${x.adelanto ? `<br><small class="muted">total ${sol(x.total)}</small>` : ''}</td>
+    ${conMoto ? `<td>${x.desp === 'salio' ? '✅' : x.desp ? NO_SALE[x.desp] || '' : '⏳'}</td><td>${x.moto ? `🛵 ${e(x.moto)}` : '—'}</td>` : ''}
+    <td class="limares">${x.moto_id || x.resultado ? botonesRes(x) : ''}${!conMoto ? ` <button class="iconbtn sm" data-mquita ${k} title="Quitar de este motorizado">✕</button>` : ''}</td>
+  </tr>`;
+}
+function tabla(xs, conMoto = true) {
+  if (!xs.length) return '';
+  return `<div class="limatbl"><table><thead><tr><th>#</th><th>Nombre</th><th>Apellido</th><th>Distrito</th><th>Pedido</th><th>Cobrar</th>${conMoto ? '<th>Empaque</th><th>Motorizado</th>' : ''}<th>Entrega</th></tr></thead><tbody>${xs.map((x) => filaM(x, conMoto)).join('')}</tbody></table></div>`;
+}
+function drawM() {
+  const box = M.content?.querySelector('#motobox');
+  if (!box) return;
+  const d = M.data;
+  if (d?.error) {
+    box.innerHTML = `<div class="cobup">${e(d.error)}</div>`;
+    return;
+  }
+  const xs = d.filas.filter((x) => x.status !== 'cancelado');
+  const emp = xs.filter((x) => x.desp === 'salio');
+  const sin = xs.filter((x) => x.desp !== 'salio' && !x.moto_id && x.status !== 'entregado');
+  const asig = xs.filter((x) => x.moto_id);
+  const porAsignar = emp.filter((x) => !x.moto_id && !x.resultado);
+  const n = (r) => xs.filter((x) => x.resultado === r).length;
+  const activos = d.motos.filter((m) => m.activo);
+  const dias = [];
+  for (let i = 6; i >= -1; i--) dias.push(diaK(Date.now() - i * DAY));
+  const sel = motoDe(M.sel);
+  const porMoto = activos.concat(d.motos.filter((m) => !m.activo && asig.some((x) => x.moto_id === m.id))).map((m) => {
+    const ys = asig.filter((x) => x.moto_id === m.id);
+    if (!ys.length) return '';
+    const cob = ys.reduce((s, x) => s + x.cobrar, 0);
+    const ok = ys.filter((x) => x.resultado === 'entregado').length;
+    const fin = ys.filter((x) => x.resultado).length;
+    return `<details class="limamoto" ${M.abiertos.has(m.id) ? 'open' : ''} data-mid="${m.id}"><summary><b>🛵 ${e(m.nombre)}</b> · ${ys.length} pedido${ys.length === 1 ? '' : 's'} · cobrar <b>${sol(cob)}</b> · ✔ ${ok} de ${ys.length}${fin < ys.length ? ` · ⏳ ${ys.length - fin} sin resultado` : ''}</summary>
+      <div class="limamotobtns"><button class="iconbtn sm" data-mcopy="${m.id}">📋 Copiar lista para ${e(m.nombre)}</button></div>
+      ${tabla(ys, false)}</details>`;
+  }).join('');
+  const tasa = (d.tasa || []).map((t) => `<tr><td><b>${e(t.nombre)}</b>${t.activo ? '' : ' <small class="muted">(inactivo)</small>'}</td><td>${t.llevo}</td><td style="color:#2E9E5E">${t.entregados}</td><td style="color:#c0392b">${t.no_entregados}</td><td style="color:#c78a0a">${t.reprogramados}</td><td>${t.pendientes}</td>
+    <td><b style="color:${t.tasa == null ? 'inherit' : t.tasa >= 85 ? '#2E9E5E' : t.tasa >= 70 ? '#c78a0a' : '#c0392b'}">${t.tasa == null ? '—' : `${t.tasa}%`}</b></td><td>${sol(t.cobrado)}</td></tr>`).join('');
+  box.innerHTML = `
+    <div class="desphead"><b>Pedidos de Lima del ${e(nomDia(M.dia).toLowerCase() === 'hoy' ? 'día de hoy' : nomDia(M.dia))}</b><span class="desphbtns"><button class="iconbtn sm" data-mmotos>⚙️ Motorizados</button></span></div>
+    <div class="despdays">${dias.map((k) => `<button class="despday ${k === M.dia ? 'on' : ''}" data-mdia="${k}"><b>${nomDia(k)}</b></button>`).join('')}</div>
+    <div class="empexpl">${ventana(d)}</div>
+    <div class="despcards">
+      <div><b>${xs.length}</b><span>Pedidos de hoy</span></div>
+      <div class="ok"><b>${emp.length}</b><span>✅ Empacados</span></div>
+      <div class="bad"><b>${sin.length}</b><span>⚠️ Sin empacar</span></div>
+      <div><b>${asig.length}</b><span>🛵 Con motorizado</span></div>
+      <div class="ok"><b>${n('entregado')}</b><span>✔ Entregados</span></div>
+    </div>
+    <div class="limasel">
+      <div class="limachips">${activos.length ? activos.map((m) => `<button class="chip ${m.id === M.sel ? 'on' : ''}" data-msel="${m.id}">🛵 ${e(m.nombre)} <span class="n">${asig.filter((x) => x.moto_id === m.id).length}</span></button>`).join('') : '<span class="muted">Primero agrega tus motorizados →</span>'}
+        <button class="chip" data-madd>+ Agregar motorizado</button></div>
+      <button class="iconbtn btn-solid despscan" data-mscan ${sel ? '' : 'disabled'}>📷 Escanear paquetes para ${sel ? e(sel.nombre) : '…'}</button>
+      <small class="muted">Elige el motorizado y pasa sus paquetes por la cámara: cada QR queda para él. Puedes cambiar de motorizado sin cerrar la cámara. ${porAsignar.length ? `<b>${porAsignar.length} empacado${porAsignar.length === 1 ? '' : 's'} todavía sin motorizado.</b>` : ''}</small>
+    </div>
+    ${sin.length ? `<div class="despsep">⚠️ No se empacaron (${sin.length}) · no salen hoy: avisa a la clienta</div><div class="limatbl"><table><tbody>${sin.map((x) => `<tr><td>#${x.number}</td><td><b>${e(x.nombre)} ${e(x.apellido)}</b><br><small class="muted">${e(x.tienda)}</small></td><td>${e(x.distrito || '—')}</td><td class="despprend">${e(x.pedido)}</td><td>${x.desp ? `${NO_SALE[x.desp] || ''}${x.desp_nota ? ` · ${e(x.desp_nota)}` : ''}` : x.etiqueta_at ? '⏳ Impreso, sin empacar' : '🏷️ Sin etiqueta'}</td><td>${x.chat_id && H.openIn ? `<button class="iconbtn sm" data-mchat="${x.store_id}:${x.chat_id}">💬 Abrir chat</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${porMoto ? `<div class="despsep" style="color:inherit">🛵 Lo que lleva cada motorizado</div>${porMoto}` : ''}
+    <div class="despsep" style="color:inherit">📋 Todos los pedidos de hoy (${xs.length})</div>
+    ${tabla(xs) || '<p class="muted">No hay pedidos de Lima para este día.</p>'}
+    <div class="despsep" style="color:inherit">📊 Tasa de entrega por motorizado · <select data-mdias>${[7, 15, 30].map((x) => `<option value="${x}" ${x === M.dias ? 'selected' : ''}>últimos ${x} días</option>`).join('')}</select></div>
+    ${tasa ? `<div class="limatbl"><table><thead><tr><th>Motorizado</th><th>Llevó</th><th>✔ Entregó</th><th>✖ No entregó</th><th>↻ Reprogramó</th><th>⏳ Sin resultado</th><th>Tasa</th><th>Cobró</th></tr></thead><tbody>${tasa}</tbody></table></div><small class="muted">Tasa = entregados ÷ (entregados + no entregados + reprogramados). Cada día que un pedido sale con un motorizado cuenta como un viaje.</small>` : '<p class="muted">Todavía no hay viajes con motorizado.</p>'}`;
+  box.ontoggle = null;
+  box.querySelectorAll('details.limamoto').forEach((dt) => {
+    dt.ontoggle = () => (dt.open ? M.abiertos.add(Number(dt.dataset.mid)) : M.abiertos.delete(Number(dt.dataset.mid)));
+  });
+  box.onchange = (ev) => {
+    if (ev.target.matches('[data-mdias]')) {
+      M.dias = Number(ev.target.value) || 7;
+      cargarM(true);
+    }
+  };
+  box.onclick = async (ev) => {
+    const t = ev.target.closest('button');
+    if (!t) return;
+    if (t.dataset.mdia) {
+      M.dia = t.dataset.mdia;
+      return cargarM(true);
+    }
+    if (t.dataset.msel) {
+      M.sel = Number(t.dataset.msel);
+      try {
+        localStorage.setItem(selKey, String(M.sel));
+      } catch {}
+      return drawM();
+    }
+    if (t.hasAttribute('data-madd')) return agregarMoto();
+    if (t.hasAttribute('data-mmotos')) return editarMotos();
+    if (t.hasAttribute('data-mscan')) return escanearMoto();
+    if (t.dataset.mcopy) return copiarLista(Number(t.dataset.mcopy));
+    if (t.dataset.mchat) {
+      const [s, c] = t.dataset.mchat.split(':').map(Number);
+      return H.openIn(s, c);
+    }
+    if (t.dataset.mres != null && t.dataset.o) return resultado(t);
+    if (t.hasAttribute('data-mquita') && t.dataset.o) {
+      if (!confirm('¿Quitar este pedido de ese motorizado?')) return;
+      try {
+        await H.api('POST', '/motos/quitar', { order_id: t.dataset.o, dia: M.dia });
+      } catch (er) {
+        H.toast(er.message);
+      }
+      return cargarM(true);
+    }
+  };
+}
+async function resultado(t) {
+  const estado = t.dataset.mres;
+  const x = M.data.filas.find((y) => y.order_id === Number(t.dataset.o));
+  let nota2 = '';
+  if (estado === 'no_entregado') {
+    nota2 = prompt(`¿Por qué no se entregó el pedido de ${x?.nombre || ''}? (no contestó, no estaba, rechazó…)`);
+    if (nota2 == null) return;
+  }
+  if (estado === 'reprogramado') {
+    nota2 = prompt('¿Para cuándo? (opcional; si no escribes nada pasa al siguiente día de reparto)') || '';
+  }
+  if (estado === '' && !confirm('¿Deshacer el resultado? El pedido vuelve a Confirmado.')) return;
+  t.disabled = true;
+  try {
+    const r = await H.api('POST', '/motos/resultado', { order_id: t.dataset.o, store_id: t.dataset.s, estado, nota: nota2, dia: M.dia });
+    if (r.para) H.toast(`↻ Pasa al ${nomDia(r.para).toLowerCase()} (${r.para.split('-').reverse().slice(0, 2).join('/')})`);
+  } catch (er) {
+    H.toast(er.message);
+  }
+  cargarM(true);
+}
+async function agregarMoto() {
+  const nombre = prompt('Nombre del motorizado (ej. Smith):');
+  if (!nombre?.trim()) return;
+  const celular = prompt('Su celular (opcional):') || '';
+  try {
+    const r = await H.api('POST', '/motos', { nombre, celular });
+    M.sel = r.id;
+    try {
+      localStorage.setItem(selKey, String(r.id));
+    } catch {}
+  } catch (er) {
+    H.toast(er.message);
+  }
+  cargarM(true);
+}
+function editarMotos() {
+  const ov = document.createElement('div');
+  ov.className = 'despscanov';
+  const pintar = () => {
+    ov.innerHTML = `<div class="despscanbox"><div class="desphead"><b>⚙️ Tus motorizados</b><button class="iconbtn sm" data-x>Cerrar</button></div>
+      ${M.data.motos.map((m) => `<div class="desprow ${m.activo ? '' : 'bad'}"><div class="despinfo"><b>${e(m.nombre)}</b><small class="muted">${m.celular ? e(m.celular) : 'sin celular'}${m.activo ? '' : ' · ya no reparte'}</small></div>
+        <div class="despacts"><button class="iconbtn sm" data-ed="${m.id}">✏️ Editar</button><button class="iconbtn sm" data-act="${m.id}">${m.activo ? '⏸ Ya no reparte' : '▶️ Vuelve a repartir'}</button></div></div>`).join('') || '<p class="muted">Todavía no agregas motorizados.</p>'}
+      <button class="iconbtn btn-solid" data-add style="margin-top:8px">+ Agregar motorizado</button></div>`;
+  };
+  pintar();
+  document.body.appendChild(ov);
+  ov.onclick = async (ev) => {
+    const t = ev.target.closest('button');
+    if (!t) return;
+    if (t.hasAttribute('data-x')) {
+      ov.remove();
+      return cargarM(true);
+    }
+    try {
+      if (t.hasAttribute('data-add')) {
+        const nombre = prompt('Nombre del motorizado:');
+        if (!nombre?.trim()) return;
+        await H.api('POST', '/motos', { nombre, celular: prompt('Su celular (opcional):') || '' });
+      }
+      if (t.dataset.ed) {
+        const m = motoDe(Number(t.dataset.ed));
+        const nombre = prompt('Nombre:', m.nombre);
+        if (nombre == null) return;
+        const celular = prompt('Celular:', m.celular || '');
+        await H.api('POST', '/motos', { id: m.id, nombre, celular: celular ?? m.celular });
+      }
+      if (t.dataset.act) {
+        const m = motoDe(Number(t.dataset.act));
+        await H.api('POST', '/motos', { id: m.id, activo: !m.activo });
+      }
+      M.data.motos = (await H.api('GET', '/motos')).motos;
+      pintar();
+    } catch (er) {
+      H.toast(er.message);
+    }
+  };
+}
+function copiarLista(motoId) {
+  const m = motoDe(motoId);
+  const ys = M.data.filas.filter((x) => x.moto_id === motoId && x.status !== 'cancelado');
+  const total = ys.reduce((s, x) => s + x.cobrar, 0);
+  const txt = [`🛵 ${m?.nombre || ''} · ${nomDia(M.dia)} · ${ys.length} pedidos · cobrar ${sol(total)}`, '']
+    .concat(ys.map((x, i) => [`${i + 1}) #${x.number} ${x.nombre} ${x.apellido}`.trim(), `📍 ${x.distrito}${x.direccion ? ` · ${x.direccion}` : ''}${x.referencia ? ` (${x.referencia})` : ''}`, x.celular ? `📱 ${x.celular}` : '', `🛍️ ${x.pedido}`, `💰 Cobrar ${sol(x.cobrar)}`, ''].filter((l, j) => l || j === 5).join('\n')))
+    .join('\n');
+  navigator.clipboard?.writeText(txt).then(() => H.toast(`📋 Lista de ${m?.nombre || ''} copiada`), () => prompt('Copia la lista:', txt));
+}
+function escanearMoto() {
+  const chips = () => M.data.motos.filter((m) => m.activo).map((m) => `<button class="chip ${m.id === M.sel ? 'on' : ''}" data-csel="${m.id}">🛵 ${e(m.nombre)} <span class="n">${M.data.filas.filter((x) => x.moto_id === m.id).length}</span></button>`).join('');
+  const arriba = () => `<div class="limachips">${chips()}</div><div class="empcont">Escaneando para <b>${e(motoDe(M.sel)?.nombre || '')}</b></div>`;
+  abrirCamara({
+    titulo: '🛵 Escanear para motorizado',
+    arriba: arriba(),
+    alCerrar: () => cargarM(true),
+    onClick: (t, ov) => {
+      if (t.dataset.csel) {
+        M.sel = Number(t.dataset.csel);
+        try {
+          localStorage.setItem(selKey, String(M.sel));
+        } catch {}
+        ov.querySelector('.limatop').innerHTML = arriba();
+        SC?.vistos.clear();
+      }
+    },
+    onCode: async (code, ov) => {
+      const moto = motoDe(M.sel);
+      try {
+        const r = await H.api('POST', '/motos/asignar', { code, moto_id: M.sel, dia: M.dia });
+        const p = r.pedido || {};
+        const quien = `<b>#${p.number} ${e(p.nombre)} ${e(p.apellido)}</b> <span>${e(p.distrito || '')} · ${e(p.tienda)}</span>`;
+        if (r.aviso) {
+          pito(false);
+          nota(ov, `<div class="empok mal">⚠️ ${quien} · ${e(r.aviso)}</div>`);
+        } else if (r.ya) {
+          pito(false);
+          nota(ov, `<div class="empok ya">↺ ${quien} · ya era de ${e(r.moto)}</div>`);
+        } else {
+          pito(true);
+          nota(ov, `<div class="empok">🛵 Para <b>${e(r.moto)}</b> · ${quien}${r.antes ? ` · <b>antes era de ${e(r.antes)}</b>` : ''}</div>`);
+          const f = M.data.filas.find((x) => x.order_id === p.order_id);
+          if (f) {
+            f.moto_id = moto?.id;
+            f.moto = moto?.nombre;
+          }
+          ov.querySelector('.limatop .limachips').innerHTML = chips();
+        }
+      } catch (er) {
+        pito(false);
+        nota(ov, `<div class="empok mal">⚠️ ${e(er.message)}</div>`);
+      }
+    },
+  });
+}

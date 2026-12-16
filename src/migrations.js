@@ -1089,6 +1089,20 @@ export const MIGRATIONS = [
       `CREATE TABLE IF NOT EXISTS dni_cache (doc TEXT PRIMARY KEY, nombre TEXT, nombres TEXT, paterno TEXT, materno TEXT, at INTEGER NOT NULL)`,
     ],
   },
+  {
+    id: 66,
+    name: 'motorizados de Lima',
+    // 16 dic 2026: cada pedido de Lima se asigna a un motorizado escaneando su QR (un viaje por pedido y día),
+    // para saber la tasa de entrega de cada motorizado
+    sql: [
+      `CREATE TABLE IF NOT EXISTS motorizados (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL, nombre TEXT NOT NULL, celular TEXT, activo INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL)`,
+      `CREATE TABLE IF NOT EXISTS moto_viajes (id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, store_id INTEGER NOT NULL, moto_id INTEGER NOT NULL, dia TEXT NOT NULL,
+        resultado TEXT, nota TEXT, created_at INTEGER NOT NULL, created_by INTEGER, res_at INTEGER, res_by INTEGER, UNIQUE (order_id, dia))`,
+      `CREATE INDEX IF NOT EXISTS moto_viajes_dia ON moto_viajes (dia, moto_id)`,
+      `CREATE INDEX IF NOT EXISTS moto_viajes_moto ON moto_viajes (moto_id, dia)`,
+      `ALTER TABLE orders ADD COLUMN moto_id INTEGER`,
+    ],
+  },
 ];
 
 let ready = null;

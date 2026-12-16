@@ -7,6 +7,7 @@ let H;
 export function initDespacho(ctx) {
   H = ctx;
   initEmpaque(ctx);
+  initLima(ctx);
 }
 const D = { modo: 'prov', desde: '', hasta: '', data: null, sel: new Set(), f: 'todo', cargando: false, atras: true, scan: null, nuevos: new Set(), timer: null, imprimiendo: false, vista: 'etiquetas', q: '', busca: null, cesta: new Map(), buscando: false };
 const e = (s) => H.esc(s ?? '');
@@ -35,6 +36,7 @@ export async function renderDespacho(content) {
     if (!document.body.contains(content.querySelector('#despbody'))) return clearInterval(D.timer);
     if (document.hidden || D.imprimiendo || document.querySelector('.despscanov') || document.activeElement?.matches?.('[data-dq]')) return;
     if (D.modo === 'prov' && D.vista === 'empaque') refrescarEmpaque();
+    else if (D.modo === 'lima' && D.vista === 'empaque') refrescarEmpaqueLima();
     else refrescar(content);
   }, 30e3);
 }
@@ -162,12 +164,13 @@ function draw(content) {
       <div class="seg"><button data-dm="prov" aria-pressed="${!lima}">🚚 Provincia${d.por_imprimir?.prov ? ` <span class="despnb">${d.por_imprimir.prov} por imprimir</span>` : ''}</button><button data-dm="lima" aria-pressed="${lima}">🛵 Lima${d.por_imprimir?.lima ? ` <span class="despnb">${d.por_imprimir.lima} por imprimir</span>` : ''}</button></div>
       <span class="desphbtns"><button class="iconbtn" data-dfotos>🖼️ Fotos de productos</button><button class="iconbtn btn-solid despscan" data-dscan>📷 Escanear QR</button></span>
     </div>
-    ${lima ? '' : `<div class="seg despvista"><button data-dv="etiquetas" aria-pressed="${D.vista !== 'empaque'}">🏷️ Etiquetas</button><button data-dv="empaque" aria-pressed="${D.vista === 'empaque'}">📦 Empaque y registro en Shalom</button></div>`}
+    <div class="seg despvista"><button data-dv="etiquetas" aria-pressed="${D.vista !== 'empaque'}">🏷️ Etiquetas</button><button data-dv="empaque" aria-pressed="${D.vista === 'empaque'}">${lima ? '📦 Empacar Lima' : '📦 Empaque y registro en Shalom'}</button></div>
     <div class="despdays">${dias}</div>`;
-  if (!lima && D.vista === 'empaque') {
+  if (D.vista === 'empaque') {
     box.innerHTML = `${head}<div id="empbox"></div>`;
     bind(content);
-    renderEmpaque(box.querySelector('#empbox'), D.desde);
+    if (lima) renderEmpaqueLima(box.querySelector('#empbox'), D.desde);
+    else renderEmpaque(box.querySelector('#empbox'), D.desde);
     return;
   }
   box.innerHTML = `

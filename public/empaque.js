@@ -557,10 +557,10 @@ async function leido(code) {
       s.ocupado = false;
       return;
     }
-    pito(!p.lima);
+    pito(!p.lima && !r.ya);
     ult.insertAdjacentHTML(
       'afterbegin',
-      `<div class="empok ${r.ya ? 'ya' : ''} ${p.lima ? 'lima' : ''}">${p.lima ? '⚠️ Es de LIMA' : r.ya ? '↺ Ya estaba empacado (no cuenta dos veces)' : '✅ Empacado'} · <b>#${p.number} ${e(p.nombre)}</b> <span>${e(p.sede)} · ${e(p.tienda)}</span>${p.lima ? '' : ` <button class="iconbtn sm" data-edes="${p.order_id}:${p.store_id}">↺ Deshacer</button>`}</div>`
+      `<div class="empok ${r.ya ? 'ya' : ''} ${p.lima ? 'lima' : ''}">${p.lima ? '⚠️ Es de LIMA' : r.ya ? `↺ ${e(r.ya_txt || 'Ya estaba empacado')} (no cuenta dos veces)` : '✅ Empacado'} · <b>#${p.number} ${e(p.nombre)}</b> <span>${e(p.sede)} · ${e(p.tienda)}</span>${p.lima ? '' : ` <button class="iconbtn sm" data-edes="${p.order_id}:${p.store_id}">↺ Deshacer</button>`}</div>`
     );
     s.ov.querySelector('.empcont').innerHTML = `<b>${r.cuenta.empacadas}</b> empacados (Shalom y Olva) de ${r.cuenta.impresas} impresas`;
   } catch (er) {

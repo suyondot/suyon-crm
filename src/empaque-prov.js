@@ -128,21 +128,31 @@ export async function empacar(env, stores, code, userId, dia) {
     await addEvent(env, o.id, 'edicion', `⚠️ Se escaneó su etiqueta para empacar, pero ya había salido el ${fecha(o.enviado_at || o.guia_at)}`, userId).catch(() => {});
     return { ok: true, ya_salio: `Ya salió el ${fecha(o.enviado_at || o.guia_at)}${o.guia_estado ? ` (${o.guia_estado})` : ''}. NO lo envíes otra vez.`, ...base, cuenta: { empacadas: c0?.empacadas || 0, impresas: c0?.impresas || 0 } };
   }
+  // Lima (16 dic): un pedido entregado, cancelado o marcado «no sale» no se empaca otra vez
+  if (o.modo !== 'agencia' && ['entregado', 'cancelado'].includes(o.status)) {
+    return { ok: true, ya_salio: o.status === 'entregado' ? 'Este pedido YA FUE ENTREGADO. NO lo empaques otra vez.' : 'Este pedido está CANCELADO: no se empaca.', ...base, cuenta: await cuentaDia(env, ids, diaIni(dia), 'lima') };
+  }
   let ya = o.desp === 'salio';
+  const antes = ya ? { at: o.desp_at, por: o.desp_by ? (await env.DB.prepare('SELECT name FROM users WHERE id = ?').bind(o.desp_by).first())?.name || '' : '' } : null;
   if (!ya) {
     const t = now();
     const r = await env.DB.prepare("UPDATE orders SET desp = 'salio', desp_at = ?, desp_by = ?, desp_nota = NULL, updated_at = ? WHERE id = ? AND COALESCE(desp, '') != 'salio'").bind(t, userId, t, o.id).run();
     if (r.meta?.changes) await addEvent(env, o.id, 'edicion', `📦 Empacado (escaneado)${o.desp ? ` · antes: ${DESP_TXT[o.desp] || o.desp}` : ''}`, userId).catch(() => {});
     else ya = true;
   }
-  const ini = diaIni(dia);
+  // Ya estaba empacado: se dice cuándo y quién (si fue hoy, puede que hayan agarrado el mismo QR dos veces)
+  const ya_txt = ya && antes?.at ? `Ya fue empacado el ${fechaHora(antes.at)}${antes.por ? ` por ${antes.por}` : ''}` : '';
+  return { ok: true, ya, ya_txt, ...base, cuenta: await cuentaDia(env, ids, diaIni(dia), o.modo === 'agencia' ? 'agencia' : 'lima') };
+}
+const fechaHora = (t) => new Date(t).toLocaleString('es-PE', { timeZone: 'America/Lima', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+async function cuentaDia(env, ids, ini, modo) {
   const ph = ids.map(() => '?').join(',');
   const c = await env.DB.prepare(
     `SELECT SUM(CASE WHEN desp = 'salio' AND desp_at >= ? AND desp_at < ? THEN 1 ELSE 0 END) AS empacadas,
             SUM(CASE WHEN etiqueta_at >= ? AND etiqueta_at < ? THEN 1 ELSE 0 END) AS impresas
-       FROM orders WHERE store_id IN (${ph}) AND modo = 'agencia' AND (desp_at >= ? OR etiqueta_at >= ?)`
-  ).bind(ini, ini + DAY, ini, ini + DAY, ...ids, ini - DAY, ini - DAY).first();
-  return { ok: true, ya, ...base, cuenta: { empacadas: c?.empacadas || 0, impresas: c?.impresas || 0 } };
+       FROM orders WHERE store_id IN (${ph}) AND modo = ? AND (desp_at >= ? OR etiqueta_at >= ?)`
+  ).bind(ini, ini + DAY, ini, ini + DAY, ...ids, modo, ini - DAY, ini - DAY).first();
+  return { empacadas: c?.empacadas || 0, impresas: c?.impresas || 0 };
 }
 
 // ↺ Borrar los empacados de un día para empezar de nuevo (15 dic, pedido de Jordan). Solo los que todavía no tienen

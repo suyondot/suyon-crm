@@ -17,6 +17,7 @@ import { shpInstanceFor, shpKeyFor } from './shalompro.js';
 import { leerBoleta, cruzarOlva } from './olva-boleta.js';
 import { guardarPend, resolverPend, marcarPend, listaPend } from './guias-pend.js';
 import { tableroProv, empacar, quitarEmpacados, paraRegistrar } from './empaque-prov.js';
+import { loteLima, tasaMotos, listaMotos, guardarMoto, asignarMoto, quitarMoto, marcarResultado, empaqueLima } from './motorizados.js';
 import { buscarDespacho, listarDespacho, porImprimir, prepararEtiquetas, pedidoPorQR, marcarDespacho, diasDespacho, listaFotos, guardarFoto } from './despacho.js';
 import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, linkGuide, candidatosGuia, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
 
@@ -581,6 +582,61 @@ r.post('/despacho/entrega', async (c) => {
   if (o.status !== destino) await setOrderStatus(c.env, st, o, destino, u.id, nota || 'Desde Despacho');
   else if (nota) await addEvent(c.env, o.id, 'edicion', nota, u.id);
   return c.json({ ok: true, status: destino });
+});
+/* ---------- 🛵 Motorizados de Lima (16 dic): solo dueños (Jordan, Angelo) ---------- */
+async function tiendasMotos(c) {
+  const u = await requireUser(c);
+  const { stores: todas } = await loadAccess(c);
+  const { stores } = await tiendasDespacho(c);
+  const duenas = todas.filter((x) => x.role === 'dueno' && !x.company_blocked);
+  if (!duenas.length && !u.is_admin) fail(403, 'Solo el dueño ve la gestión de motorizados.');
+  const companyId = (duenas.find((x) => !x.ia_ajena) || duenas[0] || stores[0])?.company_id;
+  return { u, stores, companyId };
+}
+const diaQ = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s || '') ? s : hoyLima());
+r.get('/motos', async (c) => {
+  const { stores } = await tiendasMotos(c);
+  return c.json({ motos: await listaMotos(c.env, stores, true) });
+});
+r.post('/motos', async (c) => {
+  const { stores, companyId } = await tiendasMotos(c);
+  const res = await guardarMoto(c.env, stores, await body(c), companyId);
+  if (res.error) fail(400, res.error);
+  return c.json(res);
+});
+r.get('/motos/tablero', async (c) => {
+  const { stores } = await tiendasMotos(c);
+  const dia = diaQ(c.req.query('dia'));
+  const hasta = dia;
+  const desde = localDay(Date.parse(`${dia}T12:00:00-05:00`) - (Number(c.req.query('dias')) || 7) * 864e5 + 864e5, 'America/Lima');
+  const [lote, motos, tasa] = await Promise.all([loteLima(c.env, stores, dia), listaMotos(c.env, stores, true), tasaMotos(c.env, stores, desde, hasta)]);
+  return c.json({ ...lote, motos, tasa, tasa_desde: desde });
+});
+r.post('/motos/asignar', async (c) => {
+  const { stores, u } = await tiendasMotos(c);
+  const b = await body(c);
+  const res = await asignarMoto(c.env, stores, { ...b, dia: diaQ(b.dia) }, u.id);
+  if (res.error) fail(404, res.error);
+  return c.json(res);
+});
+r.post('/motos/quitar', async (c) => {
+  const { stores, u } = await tiendasMotos(c);
+  const b = await body(c);
+  const res = await quitarMoto(c.env, stores, { order_id: b.order_id, dia: diaQ(b.dia) }, u.id);
+  if (res.error) fail(400, res.error);
+  return c.json(res);
+});
+r.post('/motos/resultado', async (c) => {
+  const { stores, u } = await tiendasMotos(c);
+  const res = await marcarResultado(c.env, stores, await body(c), u.id);
+  if (res.error) fail(400, res.error);
+  return c.json(res);
+});
+// Empaque de Lima (lo ve también la de despacho): el lote del día con lo empacado y lo que falta
+r.get('/despacho/lima-empaque', async (c) => {
+  await requireUser(c);
+  const { stores } = await tiendasDespacho(c);
+  return c.json(await empaqueLima(c.env, stores, diaQ(c.req.query('dia'))));
 });
 r.get('/guias-pro', async (c) => {
   const todas = await tiendasGuias(c);

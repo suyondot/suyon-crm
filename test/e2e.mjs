@@ -751,6 +751,7 @@ try {
     assert.equal((await call('GET', `/api/invites/${r0.link.split('/invitacion/')[1]}`)).status, 404, 'el enlace viejo ya no sirve');
     await call('POST', `/api/invites/${r.link.split('/invitacion/')[1]}/accept`, { name: 'Nicole', password: 'nicole-clave' });
     assert.equal((await call('GET', `/api/stores/${store.id}/chats`)).status, 403);
+    assert.equal((await call('GET', '/api/motos')).status, 403, 'la de despacho no ve los motorizados');
   });
   await step('dueño: cambia rol, genera enlace de clave y quita del equipo', async () => {
     cookie = ownerCookie;
@@ -3278,6 +3279,58 @@ try {
         const ys = await call('POST', '/api/despacho/empacar', { code: qr, dia: new Date(Date.now() + 864e5 - 5 * 3600e3).toISOString().slice(0, 10) });
         assert.ok(ys.ya_salio, JSON.stringify(ys));
         assert.equal((await call('GET', '/api/despacho/tablero')).filas.find((y) => y.order_id === oid)?.estado, 'registrada', 'guía de hoy que ya va en camino = normal');
+      }
+      // 🛵 Lima: empacar una sola vez (con fecha si lo vuelven a pasar) y repartir a motorizados con tasa de entrega
+      {
+        const lp = await call('POST', `/api/stores/${sid}/pedidos`, { modo: 'lima', nombre: 'Lucia Moto Prueba', celular: '911222444', distrito: 'Los Olivos', direccion: 'Av. Lima 1', total: 139, items: [{ producto: 'Pantalón formal', talla: 'M', color: 'Negro', cantidad: 2 }] });
+        const lid = lp.pedido?.id || lp.id;
+        assert.ok(lid, JSON.stringify(lp).slice(0, 300));
+        await call('PATCH', `/api/pedidos/${lid}`, { status: 'confirmado' });
+        const qrL = (await call('POST', '/api/despacho/etiquetas', { pedidos: [{ order_id: lid, store_id: sid }] })).pedidos[0].qr;
+        const smith = await call('POST', '/api/motos', { nombre: 'smith' });
+        const victor = await call('POST', '/api/motos', { nombre: 'Víctor', celular: '999 111 222' });
+        assert.ok(smith.id && victor.id && smith.id !== victor.id);
+        let dia = null;
+        let tb = null;
+        for (let k = 0; k < 4 && !dia; k++) {
+          const dk = new Date(Date.now() + k * 864e5 - 5 * 3600e3).toISOString().slice(0, 10);
+          tb = await call('GET', `/api/motos/tablero?dia=${dk}`);
+          if (tb.filas?.some((x) => x.order_id === lid)) dia = dk;
+        }
+        assert.ok(dia, 'el pedido de Lima sale en su día de reparto ' + JSON.stringify(tb).slice(0, 300));
+        const fl = tb.filas.find((x) => x.order_id === lid);
+        assert.equal(fl.nombre, 'Lucia');
+        assert.equal(fl.apellido, 'Moto Prueba');
+        assert.match(fl.pedido, /2 Pantalón formal: 2 M Negro/);
+        assert.ok(tb.motos.some((m) => m.nombre === 'Smith'), 'nombre con mayúscula');
+        assert.match((await call('POST', '/api/motos/asignar', { code: qrL, moto_id: smith.id, dia })).aviso || '', /NO está empacado/);
+        assert.ok((await call('GET', `/api/despacho/lima-empaque?dia=${dia}`)).filas.some((x) => x.order_id === lid));
+        const e1 = await call('POST', '/api/despacho/empacar', { code: qrL });
+        assert.ok(e1.ok && !e1.ya && e1.pedido.lima, JSON.stringify(e1));
+        const e2 = await call('POST', '/api/despacho/empacar', { code: qrL });
+        assert.equal(e2.ya, true);
+        assert.match(e2.ya_txt, /Ya fue empacado el /);
+        const a1 = await call('POST', '/api/motos/asignar', { code: qrL, moto_id: smith.id, dia });
+        assert.equal(a1.moto, 'Smith', JSON.stringify(a1));
+        assert.equal((await call('POST', '/api/motos/asignar', { code: qrL, moto_id: smith.id, dia })).ya, true);
+        const a2 = await call('POST', '/api/motos/asignar', { code: qrL, moto_id: victor.id, dia });
+        assert.equal(a2.antes, 'Smith');
+        let t2 = await call('GET', `/api/motos/tablero?dia=${dia}`);
+        assert.equal(t2.filas.find((x) => x.order_id === lid).moto, 'Víctor');
+        assert.equal(t2.tasa.find((x) => x.nombre === 'Víctor').pendientes, 1);
+        await call('POST', '/api/motos/resultado', { order_id: lid, store_id: sid, estado: 'no_entregado', nota: 'No contestó', dia });
+        assert.equal((await call('GET', `/api/pedidos/${lid}`)).pedido.status, 'rechazado');
+        t2 = await call('GET', `/api/motos/tablero?dia=${dia}`);
+        assert.equal(t2.tasa.find((x) => x.nombre === 'Víctor').tasa, 0);
+        await call('POST', '/api/motos/resultado', { order_id: lid, store_id: sid, estado: 'entregado', dia });
+        assert.equal((await call('GET', `/api/pedidos/${lid}`)).pedido.status, 'entregado');
+        t2 = await call('GET', `/api/motos/tablero?dia=${dia}`);
+        const tv = t2.tasa.find((x) => x.nombre === 'Víctor');
+        assert.equal(tv.tasa, 100);
+        assert.equal(tv.cobrado, 139);
+        assert.match((await call('POST', '/api/motos/asignar', { code: qrL, moto_id: smith.id, dia })).aviso || '', /YA FUE ENTREGADO/);
+        await call('POST', '/api/motos', { id: victor.id, activo: false });
+        assert.equal((await call('GET', '/api/motos')).motos.find((m) => m.id === victor.id).activo, 0);
       }
       // Agencia que no existe («Belén 102»): se busca la agencia real y se elige desde «Crear guías»
       {
