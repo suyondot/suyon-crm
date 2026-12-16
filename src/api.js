@@ -25,7 +25,7 @@ import enviosApi from './api-envios.js';
 import asistenteApi from './api-asistente.js';
 import carritosApi from './api-carritos.js';
 import respuestasApi, { tplShape } from './api-respuestas.js';
-import { fixSpelling } from './ortografia.js';
+import { fixSpelling, ponerEmojis } from './ortografia.js';
 import { loadSaldo, estadoIA } from './saldo.js';
 import { loadPlan } from './billing.js';
 import { mailReady, sendCode, checkCode, sendReset, sendInvite } from './correo.js';
@@ -1521,6 +1521,14 @@ function checkCanSend(store, chat) {
   if (store.status !== 'activo') fail(409, 'Este número todavía no está conectado. El dueño debe conectarlo en Configuración → Número.');
   if (!windowOpen(chat)) fail(409, 'Pasaron más de 24 h desde el último mensaje de la clienta. Solo se le puede escribir con una plantilla aprobada (botón «Enviar plantilla»).');
 }
+
+// ✨ Ponerle emojis y calidez al mensaje que escribió la asesora (no lo manda: lo devuelve para revisarlo)
+api.post('/chats/:id/calido', async (c) => {
+  const { store } = await chatFor(c, c.req.param('id'));
+  const r = await ponerEmojis(c.env, store, (await body(c)).text);
+  if (r.error) fail(400, r.error);
+  return c.json(r);
+});
 
 api.post('/chats/:id/messages', async (c) => {
   const { chat, store } = await chatFor(c, c.req.param('id'));

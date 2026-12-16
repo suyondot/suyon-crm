@@ -43,6 +43,12 @@ const meta = http.createServer(async (req, res) => {
       const fixed = /cambia palabra/.test(raw) ? 'Otra cosa distinta' : raw.charAt(0).toUpperCase() + raw.slice(1).replace(/\besta listo\b/, 'está listo').replace(/\bque color\b/, '¿qué color') + (/que color/.test(raw) ? '?' : '');
       return json(200, { content: [{ type: 'text', text: fixed }], usage: { input_tokens: 80, output_tokens: 20 } });
     }
+    // ✨ Ponerle emojis: «cambia número» devuelve otro precio (debe rechazarse)
+    if (/Devuélvelo más cálido/.test(body.system || '')) {
+      const raw = String(body.messages[0].content).replace(/<\/?mensaje>/g, '').trim();
+      const out = /cambia número/.test(raw) ? raw.replace(/\d+/, '999') + ' 😍' : '¡Claro que sí, preciosa! 😍 ' + raw + ' 💕✨';
+      return json(200, { content: [{ type: 'text', text: out }], usage: { input_tokens: 90, output_tokens: 30 } });
+    }
     // Clave de un alumno sin saldo en Anthropic
     if (String(req.headers['x-api-key']).startsWith('sk-ant-sinsaldo')) return json(400, { error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.' } });
     // Prueba de la clave al conectarla (1 token)
@@ -3693,6 +3699,12 @@ try {
     r = await call('POST', `/api/chats/${ch.id}/messages`, { text: 'hola amiga, esta listo' });
     assert.equal(r.message.body, 'hola amiga, esta listo', 'apagado: tal cual');
     await call('PATCH', `/api/stores/${st.id}`, { autocorrect: true });
+    // ✨ Ponerle emojis al mensaje (no lo manda; los números no cambian)
+    const ca = await call('POST', `/api/chats/${ch.id}/calido`, { text: 'tu pedido de S/139 llega mañana' });
+    assert.match(ca.text, /S\/139/);
+    assert.match(ca.text, /😍/);
+    assert.equal((await call('POST', `/api/chats/${ch.id}/calido`, { text: 'cambia número 139' })).status, 400, 'si cambia un número no se usa');
+    assert.equal((await call('POST', `/api/chats/${ch.id}/calido`, { text: '' })).status, 400);
     // Nota de voz grabada en la app: sale como nota de voz (voice: true), no como archivo
     const fd = new FormData();
     fd.append('file', new Blob([Buffer.from('OggS fake')], { type: 'audio/ogg' }), 'nota-de-voz.ogg');

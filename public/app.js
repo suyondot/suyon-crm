@@ -19,6 +19,7 @@ import { initPagos, renderPagos, resetPagos } from './pagos.js';
 import { initPanel, renderMiPlan, renderPaywall, renderPanel } from './panel.js';
 import { initAlumnos, renderAlumnos } from './alumnos.js';
 import { initShalomPro, renderShalomPro } from './shalompro.js';
+import { initEmojis, abrirEmojis, cerrarEmojis, olvidarDeshacer } from './emojis.js';
 import { initRespuestas, attachSlash, openPicker, openPlantilla, renderRapidasCfg, renderPlantillasCfg } from './respuestas.js';
 // Bolsita de compras (ícono genérico) para los chats que llegaron por un pedido de la web de Shopify
 const SHOP_ICON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M3 5h10l-.8 9H3.8L3 5zm2.5 0V4a2.5 2.5 0 0 1 5 0v1H9.3V4a1.3 1.3 0 0 0-2.6 0v1H5.5z"/></svg>';
@@ -1442,10 +1443,12 @@ function renderComposer() {
       <button class="send" data-act="recsend">Enviar</button></div>`;
     return;
   }
+  cerrarEmojis();
   box.innerHTML = `<div class="composer">
     <button class="iconbtn" data-act="attach" aria-label="Enviar foto, video, audio o documento" title="Foto, video, audio o documento">${ICON.clip}</button>
     <button class="iconbtn" data-act="mic" aria-label="Grabar nota de voz" title="Grabar nota de voz">${ICON.mic}</button>
     <button class="iconbtn zap" data-act="rapidas" aria-label="Respuestas rápidas, stickers y plantillas" title="Respuestas rápidas, stickers y plantillas">⚡</button>
+    <button class="iconbtn zap" data-act="emojis" aria-label="Emojis" title="Emojis">😊</button>
     <textarea id="draft" rows="1" placeholder="Escribe un mensaje · / para respuestas rápidas" aria-label="Mensaje">${esc(S.drafts.get(c.id) || '')}</textarea>
     <button class="send" data-act="send">Enviar</button>
   </div>`;
@@ -1512,6 +1515,8 @@ async function sendText() {
   const ctx = replyTo ? msgState(chatId).list.find((x) => x.id === replyTo)?.wamid : null;
   ta.value = '';
   autosize(ta);
+  cerrarEmojis();
+  olvidarDeshacer();
   S.drafts.delete(chatId);
   S.replyTo = null;
   renderReply();
@@ -3205,6 +3210,8 @@ document.addEventListener('click', async (e) => {
       return fileInput.click();
     case 'rapidas':
       return openPicker();
+    case 'emojis':
+      return abrirEmojis(S.openId);
     case 'plantilla':
       return openPlantilla();
     case 'cfgrapidas':
@@ -3459,6 +3466,7 @@ initPagos({ api, esc, toast, $, $$, S, store, owner, goChat, fmtPhone, canChats,
   if (!c) b.insertAdjacentHTML('beforeend', '<span class="cnt"></span>'), (c = b.querySelector('.cnt'));
   c.textContent = n > 99 ? '99+' : n;
 } });
+initEmojis({ api, toast });
 initRespuestas({ api, esc, toast, S, store, owner, canChats, modal, closeModal, chatName, windowInfo, touchChatAfterSend, replaceLocal, toJpeg, ICON, isTouch });
 initAsistente({ api, esc, toast, LOGO });
 initCarritos({ api, esc, toast, $, $$, S, store, owner, goChat, fmtPhone, goConfig(tab) {

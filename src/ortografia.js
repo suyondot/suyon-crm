@@ -51,3 +51,53 @@ export async function fixSpelling(env, store, text) {
   if ((out.match(/\n/g) || []).length !== (text.match(/\n/g) || []).length) return text;
   return out;
 }
+
+// ✨ «Ponerle emojis» (16 dic 2026, pedido de Jordan: que los mensajes del equipo no salgan secos).
+// La IA agrega emojis y un tono cálido SIN cambiar ningún dato: todos los números del mensaje deben seguir iguales.
+const PROMPT_CALIDO = `Eres la asesora de ventas de una tienda de ropa en Perú que escribe por WhatsApp a sus clientas.
+Te paso un mensaje que escribió una vendedora. Devuélvelo más cálido y cercano, con emojis que encajen (entre 2 y 6, al final de frases o junto a lo que nombran: 😍💕✨🙌🛍️📦🚚😊🤗🔥👇).
+Reglas:
+- Mantén el mismo sentido, el mismo orden y la misma información. Puedes agregar palabras cortas y cariñosas (ej. «preciosa», «con mucho gusto», «¡claro que sí!») y mejorar la puntuación.
+- NO cambies ni inventes números, precios, montos, fechas, horas, tallas, colores, direcciones, nombres, códigos, claves ni enlaces.
+- No lo alargues demasiado: como máximo un 50 % más largo. Respeta los saltos de línea.
+- Español peruano natural, sin «c/u», sin exagerar.
+Responde SOLO con el mensaje final, sin comillas ni explicaciones.`;
+
+const numeros = (s) => (String(s || '').match(/\d+(?:[.,]\d+)?/g) || []).map((x) => x.replace(',', '.')).sort();
+
+export async function ponerEmojis(env, store, text) {
+  text = String(text || '').trim();
+  if (!text) return { error: 'Escribe primero tu mensaje.' };
+  if (text.length > 1500) return { error: 'El mensaje es muy largo para ponerle emojis.' };
+  const key = await anthropicKeyFor(env, store.id).catch(() => null);
+  if (!key) return { error: 'Esta tienda no tiene IA conectada.' };
+  if (!(await iaAllowed(env, store.id)).ok) return { error: 'La IA de esta tienda no tiene saldo ahora.' };
+  let out = '';
+  try {
+    const ctl = new AbortController();
+    const tm = setTimeout(() => ctl.abort(), 9000);
+    const res = await fetch((env.ANTHROPIC_API || 'https://api.anthropic.com') + '/v1/messages', {
+      method: 'POST',
+      signal: ctl.signal,
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: MODEL, max_tokens: Math.min(1500, 200 + text.length * 2), system: PROMPT_CALIDO, messages: [{ role: 'user', content: `<mensaje>\n${text}\n</mensaje>` }] }),
+    });
+    clearTimeout(tm);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { error: 'La IA no respondió. Prueba otra vez.' };
+    out = (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('').replace(/^\s*<mensaje>\s*|\s*<\/mensaje>\s*$/g, '').replace(/^["«]|["»]$/g, '').trim();
+    const inTok = data.usage?.input_tokens || 0;
+    const outTok = data.usage?.output_tokens || 0;
+    await env.DB.prepare(
+      `INSERT INTO ia_usage (store_id, day, calls, in_tokens, out_tokens, cost) VALUES (?, ?, 1, ?, ?, ?)
+       ON CONFLICT (store_id, day) DO UPDATE SET calls = calls + 1, in_tokens = in_tokens + excluded.in_tokens, out_tokens = out_tokens + excluded.out_tokens, cost = cost + excluded.cost`
+    ).bind(store.id, localDay(now(), store.timezone || 'America/Lima'), inTok, outTok, (inTok * 0.1 + outTok * 0.5) / 1e6).run().catch(() => {});
+    await addSpend(env, 'anthropic', (inTok * 0.1 + outTok * 0.5) / 1e6, store.timezone, store.id);
+  } catch {
+    return { error: 'La IA tardó mucho. Prueba otra vez.' };
+  }
+  if (!out || out.length > text.length * 2 + 80) return { error: 'No salió bien. Prueba otra vez o pon los emojis a mano.' };
+  // Ningún número puede cambiar (precios, fechas, DNI, celulares, claves…)
+  if (numeros(out).join('|') !== numeros(text).join('|')) return { error: 'La IA cambió un número, así que no lo usé. Pon los emojis a mano.' };
+  return { text: out };
+}
