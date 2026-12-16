@@ -469,6 +469,41 @@ async function imprimir(content, lista = null, vaciarCesta = false) {
   await cargar(content);
 }
 
+// «Jean Corte Sirena» / «Cantidad: 3 · Talla: L y XL» / «L: Negro» / «XL: 2 Azul noche» (por producto)
+const ORDEN_TALLA = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
+export function lineasPedido(items) {
+  const out = [];
+  const prods = new Map();
+  for (const it of items) {
+    const k = String(it.producto || '').trim() || 'Pedido';
+    if (!prods.has(k)) prods.set(k, []);
+    prods.get(k).push(it);
+  }
+  for (const [prod, its] of prods) {
+    const cant = its.reduce((n, it) => n + (Number(it.cantidad) || 1), 0);
+    const porTalla = new Map();
+    for (const it of its) {
+      const t = String(it.talla || '').trim().toUpperCase();
+      if (!porTalla.has(t)) porTalla.set(t, new Map());
+      const cs = porTalla.get(t);
+      const c = String(it.color || '').trim() || 'sin color';
+      cs.set(c, (cs.get(c) || 0) + (Number(it.cantidad) || 1));
+    }
+    const tallas = [...porTalla.keys()].filter(Boolean).sort((a, b) => {
+      const ia = ORDEN_TALLA.indexOf(a), ib = ORDEN_TALLA.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+    });
+    const colores = (cs) => [...cs].map(([c, n]) => (n > 1 ? `${n} ${c}` : c)).join(', ');
+    out.push({ t: prod, b: true });
+    out.push({ t: `Cantidad: ${cant}`, b: false });
+    if (tallas.length) out.push({ t: `Talla: ${tallas.length > 1 ? `${tallas.slice(0, -1).join(', ')} y ${tallas[tallas.length - 1]}` : tallas[0]}`, b: false });
+    for (const t of tallas) out.push({ t: `${t}: ${colores(porTalla.get(t))}`, b: true });
+    const sinTalla = porTalla.get('');
+    if (sinTalla && !(sinTalla.size === 1 && sinTalla.has('sin color'))) out.push({ t: `${tallas.length ? 'Sin talla: ' : 'Color: '}${colores(sinTalla)}`, b: true });
+  }
+  return out;
+}
+
 function pdfEtiquetas(ps) {
   const { jsPDF } = window.jspdf;
   const W = 76;
@@ -508,19 +543,42 @@ function pdfEtiquetas(ps) {
       doc.text(`CEL: ${x.celular || '—'}`, m, y);
     }
     // QR: solo el código del pedido (sin enlace ni marca)
+    const qs = 24;
+    const qx = W - m - qs;
+    const qy = Hh - m - qs;
+    // Al costado del QR: el pedido (producto, cantidad, tallas y el color de cada talla) para empacar sin abrir nada
+    const lineas = lineasPedido(x.items || []);
+    if (lineas.length) {
+      const top = Math.max(y + 3, 58);
+      const ancho = qx - 2 - m;
+      const alto = Hh - m - top;
+      let fs = 11;
+      let partes = [];
+      for (; fs >= 6; fs -= 0.5) {
+        doc.setFontSize(fs);
+        partes = lineas.flatMap((l) => doc.splitTextToSize(l.t, ancho).map((t) => ({ t, b: l.b })));
+        if (partes.length * fs * 1.15 * PT <= alto) break;
+      }
+      const max = Math.max(1, Math.floor(alto / (fs * 1.15 * PT)));
+      if (partes.length > max) partes = [...partes.slice(0, max - 1), { t: '… ver el resto en el escáner', b: false }];
+      let yy = top;
+      for (const pz of partes) {
+        yy += fs * 1.15 * PT;
+        doc.setFont('helvetica', pz.b ? 'bold' : 'normal');
+        doc.setFontSize(fs);
+        doc.text(pz.t, m, yy);
+      }
+    }
     const q = window.qrcode(0, 'M');
     q.addData(x.qr);
     q.make();
     const nmod = q.getModuleCount();
-    const qs = 24;
     const cel = qs / (nmod + 2);
-    const qx = W - m - qs;
-    const qy = Hh - m - qs;
     doc.setFillColor(0, 0, 0);
     for (let r0 = 0; r0 < nmod; r0++) for (let c0 = 0; c0 < nmod; c0++) if (q.isDark(r0, c0)) doc.rect(qx + (c0 + 1) * cel, qy + (r0 + 1) * cel, cel + 0.02, cel + 0.02, 'F');
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.text(`Pedido #${x.number} · ${x.qr}`, m, Hh - m - 0.7);
+    doc.setFontSize(7.5);
+    doc.text(`Pedido #${x.number} · ${x.qr}`, W - m, qy + 0.6, { align: 'right' });
   });
   return doc;
 }

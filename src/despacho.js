@@ -49,7 +49,7 @@ function fila(o, store, agendadoAt) {
     distrito: titulo(o.distrito || ''),
     direccion: o.direccion || '',
     referencia: o.referencia || '',
-    items: items.map((it) => ({ producto: it.producto || '', talla: it.talla || '', color: it.color || '', cantidad: Number(it.cantidad) || 1 })),
+    items: items.map((it) => ({ producto: it.producto || (store ? cfgOf(store).producto : '') || '', talla: it.talla || '', color: it.color || '', cantidad: Number(it.cantidad) || 1 })),
     prendas: items.reduce((s, it) => s + (Number(it.cantidad) || 1), 0),
     empaque: codigoEmpaque(items, store ? cfgOf(store) : {}),
     total: o.total,
