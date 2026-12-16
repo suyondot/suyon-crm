@@ -41,6 +41,18 @@ export const AUTOS = [
     text: '{nombre}, {saludo} 🚨 *Último aviso*\n\nTu pedido #{pedido} lleva una semana en la agencia *{sede}* 📦 Si no lo recoges pronto, será devuelto. Si tienes algún problema para ir, escríbenos y te ayudamos 💕\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
   { key: 'recordatorio_fecha', title: 'Recordatorio el día que ella eligió', when: 'Si la clienta dijo qué día recoge («el sábado»), ese día a las 10 a. m. Antes de ese día no se le recuerda nada; después, si no recogió, siguen los recordatorios.', cat: 'UTILITY',
     text: 'Hola {nombre}, {saludo} 👋\n\nHoy es el día que nos dijiste para recoger tu pedido #{pedido} 📦 Te espera en la agencia *{sede}*.\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
+  { key: 'motorizado_llamando', title: 'Lima · El motorizado te está llamando', when: 'Lo mandas tú desde Motorizados (📞) cuando el motorizado dice que la clienta no contesta: para que esté atenta a su celular.', cat: 'UTILITY', defOn: true,
+    text: 'Hola {nombre} 👋 Nuestro motorizado está intentando comunicarse contigo ahora mismo para entregarte tu pedido #{pedido} 🛵📦\n\nPor favor, *mantente atenta a tu celular* 📲 Si no puedes contestar, respóndeme por aquí y le aviso 🙏' },
+  { key: 'recuperar_no_contesto', title: 'Lima · No contestó al motorizado', when: 'Marcas en Motorizados «No se entregó → No contestó». Le escribimos para volver a agendar (de 8 a. m. a 9 p. m.).', cat: 'UTILITY', defOn: true,
+    text: 'Hola {nombre} 👋 Hoy nuestro motorizado intentó entregarte tu pedido #{pedido} 🛵 pero no pudimos comunicarnos contigo 😔\n\nTu pedido sigue separado para ti 💕 ¿Qué día te lo llevamos? Respóndeme con el día (por ejemplo «mañana») y te lo llevamos {horario}.' },
+  { key: 'recuperar_otro_dia', title: 'Lima · Pidió otro día (sin fecha)', when: 'Marcas en Motorizados «No se entregó → Pidió otro día» sin poner la fecha. Le preguntamos qué día le queda mejor.', cat: 'UTILITY', defOn: true,
+    text: 'Hola {nombre} 👋 Anotamos que hoy no pudiste recibir tu pedido #{pedido} 🛵\n\nTu pedido sigue separado para ti 💕 ¿Qué día te queda mejor? Respóndeme con el día y te lo llevamos {horario}.' },
+  { key: 'recuperar_2', title: 'Lima · Recuperar entrega · 2.º mensaje', when: 'Al día siguiente (11 a. m.) si no respondió al primero.', cat: 'UTILITY', defOn: true,
+    text: 'Hola {nombre}, {saludo} 😊\n\nTu pedido #{pedido} todavía te espera 🛍️ ¿Te lo llevamos hoy o mañana? Solo respóndeme el día y lo agendamos 🙌' },
+  { key: 'recuperar_3', title: 'Lima · Recuperar entrega · último mensaje', when: 'Dos días después (11 a. m.) si sigue sin responder. Al otro día te sale un Aviso para llamarla.', cat: 'UTILITY', defOn: true,
+    text: 'Hola {nombre} 👋 Te escribo por última vez por tu pedido #{pedido} 📦\n\nSi todavía lo quieres, respóndeme con el día y te lo llevamos {horario} 🛵💕 Si ya no lo necesitas, avísame por aquí, por favor 🙏' },
+  { key: 'reprogramado_fecha', title: 'Lima · Pedido reprogramado', when: 'Marcas «No se entregó → Pidió otro día» con la fecha que dijo. Le confirmamos el día nuevo.', cat: 'UTILITY', defOn: true,
+    text: 'Hola {nombre} 👋 Listo, tu pedido #{pedido} quedó reprogramado para *{entrega}* 🛵 {horario}.\n\nTen listo {saldo} para pagar al recibir 💕 ¡Te esperamos!' },
   { key: 'entregado', title: 'Gracias por tu compra', when: 'El pedido pasa a Entregado o Recogido.', cat: 'UTILITY',
     text: 'Gracias por tu compra, {nombre} 💕 Esperamos que te encante. Cualquier duda, escríbenos por aquí.' },
   { key: 'recompra', title: 'Volver a comprar', when: 'Días después de entregado, si no volvió a pedir.', cat: 'MARKETING', delay: 20 * 1440,
@@ -56,7 +68,7 @@ export async function loadAutos(env, storeId) {
   const by = Object.fromEntries(results.map((r) => [r.key, r]));
   return AUTOS.map((a) => {
     const r = by[a.key] || {};
-    return { key: a.key, title: a.title, when: a.when, cat: a.cat, buttons: a.buttons || [], default_text: a.text, on: !!r.on_, text: r.text || a.text, delay_min: r.delay_min ?? a.delay ?? null, tpl_name: r.tpl_name || null, tpl_status: r.tpl_status || null, tpl_reason: r.tpl_reason || null, tpl_vars: r.tpl_vars ? JSON.parse(r.tpl_vars) : null, tpl_prev: r.tpl_prev ? JSON.parse(r.tpl_prev) : null };
+    return { key: a.key, title: a.title, when: a.when, cat: a.cat, buttons: a.buttons || [], default_text: a.text, on: r.on_ != null ? !!r.on_ : !!a.defOn, text: r.text || a.text, delay_min: r.delay_min ?? a.delay ?? null, tpl_name: r.tpl_name || null, tpl_status: r.tpl_status || null, tpl_reason: r.tpl_reason || null, tpl_vars: r.tpl_vars ? JSON.parse(r.tpl_vars) : null, tpl_prev: r.tpl_prev ? JSON.parse(r.tpl_prev) : null };
   });
 }
 
@@ -498,6 +510,10 @@ export async function runOrderJobs(env) {
         const o = await getOrder(env, j.order_id);
         const ok = key === 'enviado' ? ['enviado', 'en_camino'] : key === 'en_agencia' ? ['en_agencia'] : [];
         if (o && ok.includes(o.status)) await sendAuto(env, store, key, { order: o });
+      } else if (j.kind.startsWith('recup:')) {
+        // Pedido de Lima que no se entregó: mensajes para volver a agendar
+        const { runRecup } = await import('./recuperar.js');
+        await runRecup(env, store, j);
       } else if (j.kind.startsWith('al_agendar:')) {
         // El mensaje de agendado no salió (WhatsApp caído, etc.): se vuelve a intentar con el texto de esta hora
         const { reintentoAlAgendar } = await import('./agendar.js');

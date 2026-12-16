@@ -3399,7 +3399,7 @@ const openProv = async (storeId, chatId, estado) => {
   goChat(chatId);
 };
 initCobranzas({ api, esc, toast, S, sinTildes, setCount: setCobCount, openIn: openProv });
-initDespacho({ api, esc, toast, S, openIn: openProv, puedeChat: () => !soloDespacho() });
+initDespacho({ api, esc, toast, S, openIn: openProv, puedeChat: () => !soloDespacho(), modal, closeModal });
 
 /* ---------- 🔑 Aviso flotante: clienta pide su clave (todas tus tiendas) ---------- */
 // (9 dic, Jordan) Queda abajo a la derecha en cualquier pantalla hasta que alguien le escriba o se abra su chat;

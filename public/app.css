@@ -2011,3 +2011,18 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 @media (max-width:760px){.conv-head:has(.resfull){flex-wrap:wrap}}
 .cobtile.res{background:#FDECEC;border-color:#E5A3A3;color:#7A1212}
 .cobitem.res{box-shadow:inset 4px 0 0 #C62828;background:color-mix(in srgb,#E53935 9%,var(--surface))}
+/* 🔁 Recuperar entregas y 📞 el motorizado no la ubica (16 dic) */
+.limatbl tr.r-resp{background:#e8f0fd}
+.limalive{display:grid;gap:6px;border:2px solid #2f6fd0;border-radius:12px;padding:10px 12px;margin:10px 0;background:var(--surface)}
+.limalive input{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:10px;font:inherit;background:var(--bg);color:inherit}
+.limalivei{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}
+.limalivei:last-child{border-bottom:0}
+.limadia{position:relative;cursor:pointer}
+.limadia input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.motgrid{display:grid;gap:8px}
+.motbtn{display:grid;gap:2px;text-align:left;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:inherit;font:inherit;cursor:pointer}
+.motbtn small{color:var(--muted)}
+.motbtn:hover,.motbtn.on{border-color:#2f6fd0;background:#e8f0fd}
+.motbtn.bad:hover{border-color:#c0392b;background:#fdecea}
+.motfecha{display:grid;gap:8px;padding:8px 12px;border:1px dashed #2f6fd0;border-radius:12px}
+.motfecha input{margin-left:6px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;font:inherit}

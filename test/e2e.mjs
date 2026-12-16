@@ -1829,6 +1829,72 @@ try {
     await call('PATCH', `/api/stores/${store.id}/autos/enviado`, { on: false });
     assert.equal((await call('DELETE', `/api/pedidos/${p.id}`)).ok, true);
   });
+  await step('Lima no entregado: el motivo decide si le escribimos; responde con un día y se agenda solo; 📞 el motorizado la llama', async () => {
+    const WA = '51917772345';
+    const toWa = () => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body.to === WA);
+    const txt = (x) => x.body.text?.body || '';
+    await hook(md({ contacts: [{ profile: { name: 'Karina Lima' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.RC1', timestamp: ts(), type: 'text', text: { body: 'Hola, ya confirmé' } }] }));
+    const ch = await until(async () => (await call('GET', `/api/stores/${store.id}/chats?q=917772345`)).chats[0]);
+    const nuevo = async (nombre) => {
+      const p = (await call('POST', `/api/stores/${store.id}/pedidos`, { chat_id: ch.id, modo: 'lima', nombre, celular: '917772345', distrito: 'Los Olivos', direccion: 'Av. Lima 1', total: 139, items: [{ producto: 'Pantalón formal', talla: 'M', color: 'Negro', cantidad: 2 }], forzar: true })).pedido;
+      await call('PATCH', `/api/pedidos/${p.id}`, { status: 'confirmado' });
+      return p;
+    };
+    const p = await nuevo('Karina Lima Paz');
+    // 📞 El motorizado no la ubica: se le escribe al toque (una vez cada 10 min)
+    let n0 = toWa().length;
+    const ll = await call('POST', '/api/motos/llamada', { order_id: p.id, store_id: store.id });
+    assert.equal(ll.ok, true, JSON.stringify(ll));
+    assert.ok(toWa().slice(n0).some((x) => /intentando comunicarse contigo/.test(txt(x)) && /atenta a tu celular/.test(txt(x))));
+    assert.ok((await call('POST', '/api/motos/llamada', { order_id: p.id, store_id: store.id })).ya, 'no se repite enseguida');
+    // ✖ No contestó → le escribimos para volver a agendar + 2 mensajes más y aviso al equipo programados
+    n0 = toWa().length;
+    const r1 = await call('POST', '/api/motos/resultado', { order_id: p.id, store_id: store.id, estado: 'no_entregado', motivo: 'no_contesto' });
+    assert.equal(r1.recup, true, JSON.stringify(r1));
+    assert.ok(toWa().slice(n0).some((x) => /no pudimos comunicarnos contigo/.test(txt(x))), 'mensaje para recuperar');
+    let pd = (await call('GET', `/api/pedidos/${p.id}`)).pedido;
+    assert.equal(pd.status, 'reprogramado');
+    assert.equal(pd.recup, 'activa');
+    const jobs = (await (await fetch(`${BASE}/__test/order-jobs/${p.id}`)).json()).jobs.filter((x) => !x.canceled_at && !x.done_at).map((x) => x.kind);
+    assert.deepEqual(jobs.sort(), ['recup:2', 'recup:3', 'recup:fin'], JSON.stringify(jobs));
+    const hoyK = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
+    const tb = await call('GET', `/api/motos/tablero?dia=${hoyK}`);
+    assert.ok(tb.recup.some((x) => x.order_id === p.id && x.recup === 'activa' && x.motivo === 'no_contesto'), JSON.stringify(tb.recup));
+    // Responde «Mañana sí puedo» → se agenda solo para mañana (o el siguiente día de reparto) y se le confirma
+    n0 = toWa().length;
+    await hook(md({ contacts: [{ profile: { name: 'Karina Lima' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.RC2', timestamp: ts(), type: 'text', text: { body: 'Mañana sí puedo, disculpa' } }] }));
+    const ok = await until(async () => toWa().slice(n0).find((x) => /Te llevamos tu pedido/.test(txt(x))));
+    assert.match(txt(ok), /S\/139/);
+    pd = (await call('GET', `/api/pedidos/${p.id}`)).pedido;
+    assert.equal(pd.recup, 'recuperada');
+    assert.ok(pd.entrega > hoyK, pd.entrega);
+    assert.ok(!(await (await fetch(`${BASE}/__test/order-jobs/${p.id}`)).json()).jobs.some((x) => x.kind.startsWith('recup:') && !x.canceled_at && !x.done_at), 'se cancelan los mensajes que faltaban');
+    const tb2 = await call('GET', `/api/motos/tablero?dia=${pd.entrega}`);
+    assert.ok(tb2.filas.some((x) => x.order_id === p.id), 'sale en los pedidos de ese día');
+    // 🚫 Rechazó en puerta → no se le escribe
+    await call('POST', '/api/motos/resultado', { order_id: p.id, store_id: store.id, estado: '' });
+    n0 = toWa().length;
+    const r2 = await call('POST', '/api/motos/resultado', { order_id: p.id, store_id: store.id, estado: 'no_entregado', motivo: 'rechazo' });
+    assert.equal(r2.estado, 'rechazado');
+    assert.equal((await call('GET', `/api/pedidos/${p.id}`)).pedido.status, 'rechazado');
+    assert.equal(toWa().length, n0, 'no se le escribe');
+    // 📅 Pidió otro día con fecha → reprogramado y se le confirma el día
+    const p2 = await nuevo('Karina Segunda');
+    const dia = new Date(Date.now() + 3 * 864e5 - 5 * 3600e3).toISOString().slice(0, 10);
+    n0 = toWa().length;
+    const r3 = await call('POST', '/api/motos/resultado', { order_id: p2.id, store_id: store.id, estado: 'no_entregado', motivo: 'otro_dia', para: dia });
+    assert.equal(r3.para, dia, JSON.stringify(r3));
+    assert.ok(toWa().slice(n0).some((x) => /quedó reprogramado para/.test(txt(x))));
+    assert.equal((await call('GET', `/api/pedidos/${p2.id}`)).pedido.entrega, dia);
+    // Pidió otro día sin fecha y luego dice que ya no lo quiere → se cierra
+    await call('POST', '/api/motos/resultado', { order_id: p2.id, store_id: store.id, estado: '' });
+    await call('POST', '/api/motos/resultado', { order_id: p2.id, store_id: store.id, estado: 'no_entregado', motivo: 'otro_dia' });
+    assert.ok(toWa().some((x) => /Qué día te queda mejor/.test(txt(x))));
+    await hook(md({ contacts: [{ profile: { name: 'Karina Lima' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.RC3', timestamp: ts(), type: 'text', text: { body: 'Ya no lo quiero, gracias' } }] }));
+    await until(async () => (await call('GET', `/api/pedidos/${p2.id}`)).pedido.recup === 'perdida');
+    assert.equal((await call('GET', `/api/pedidos/${p2.id}`)).pedido.status, 'rechazado');
+    for (const x of [p, p2]) await call('DELETE', `/api/pedidos/${x.id}`);
+  });
   await step('La asesora manda la foto de la guía por el chat: el pedido queda enviado con esa guía y no se le manda otra vez', async () => {
     const WA = '51917778888';
     const toWa = () => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body.to === WA);

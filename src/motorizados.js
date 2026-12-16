@@ -8,13 +8,13 @@ import { addEvent, getOrder, cfgOf } from './orders.js';
 import { setOrderStatus } from './automations.js';
 import { limpiarQR } from './despacho.js';
 import { codigoEmpaque } from './empaque.js';
+import { alNoEntregar, limpiarRecup, MOTIVOS_NE } from './recuperar.js';
 
 const DAY = 864e5;
 const TZ = 'America/Lima';
 const AGENDADO = ['confirmado', 'en_ruta', 'reprogramado', 'entregado', 'rechazado'];
 const PENDIENTE = ['confirmado', 'en_ruta', 'reprogramado'];
 export const RESULTADO = { entregado: '✔ Entregado', no_entregado: '✖ No entregado', reprogramado: '↻ Reprogramado' };
-const ESTADO_DE = { entregado: 'entregado', no_entregado: 'rechazado', reprogramado: 'reprogramado' };
 const ph = (xs) => xs.map(() => '?').join(',');
 const okDia = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
 const parse = (s) => {
@@ -150,6 +150,8 @@ export async function loteLima(env, stores, dia) {
     let d = diaEntrega(ag, aj[o.store_id]);
     if (okDia(o.entrega) && o.entrega > d) d = o.entrega; // la clienta eligió otro día o se reprogramó
     const v = viaje.get(o.id);
+    // Esperando que responda para volver a agendar: sale en 🔁 Recuperar, no en los pedidos del día
+    if (!v && ['activa', 'respondio', 'sin_respuesta'].includes(o.recup)) continue;
     let tipo = null;
     if (v) tipo = d < dia ? 'atrasado' : 'hoy';
     else if (d === dia) tipo = 'hoy';
@@ -164,6 +166,9 @@ export async function loteLima(env, stores, dia) {
       viaje_at: v?.created_at || null,
       resultado: v?.resultado || (v && ['entregado', 'rechazado'].includes(o.status) ? (o.status === 'entregado' ? 'entregado' : 'no_entregado') : null),
       res_nota: v?.nota || '',
+      motivo: o.no_ent || null,
+      recup: o.recup || null,
+      moto_aviso_at: o.moto_aviso_at || null,
     }));
   }
   filas.sort((a, b) => (a.distrito || '').localeCompare(b.distrito || '') || a.agendado_at - b.agendado_at);
@@ -253,29 +258,41 @@ export async function quitarMoto(env, stores, { order_id, dia }, userId) {
   return { ok: true };
 }
 
-// ✔ Entregado / ✖ No entregado / ↻ Reprogramado (vacío = deshacer): resultado del viaje + estado del pedido
+// ✔ Entregado / ✖ No entregado (con su motivo) / ↻ Reprogramado (vacío = deshacer): resultado del viaje + estado del pedido.
+// Motivo (16 dic): 🚫 rechazó en puerta u otro → no se le escribe; 📵 no contestó / 📅 pidió otro día → se la intenta recuperar
 export async function marcarResultado(env, stores, b, userId) {
   const st = stores.find((s) => s.id === Number(b.store_id));
   if (!st) return { error: 'No encontré esa tienda.' };
   const o = await getOrder(env, Number(b.order_id));
   if (!o || o.store_id !== st.id || o.modo !== 'lima') return { error: 'No encontré ese pedido de Lima.' };
   const dia = okDia(b.dia) ? b.dia : localDay(now(), TZ);
-  const res = RESULTADO[b.estado] ? b.estado : '';
+  let res = RESULTADO[b.estado] ? b.estado : '';
+  let motivo = MOTIVOS_NE[b.motivo] ? b.motivo : res === 'no_entregado' ? 'otro' : null;
+  if (res === 'reprogramado') motivo = 'otro_dia';
+  if (motivo === 'otro_dia') res = 'reprogramado';
   const nota = String(b.nota || '').trim().slice(0, 200);
+  const notaViaje = motivo ? `${MOTIVOS_NE[motivo]}${nota ? ` · ${nota}` : ''}` : nota;
   const v = await env.DB.prepare('SELECT * FROM moto_viajes WHERE order_id = ? AND dia = ?').bind(o.id, dia).first();
-  if (v) await env.DB.prepare('UPDATE moto_viajes SET resultado = ?, nota = ?, res_at = ?, res_by = ? WHERE id = ?').bind(res || null, res ? nota || null : null, res ? now() : null, res ? userId : null, v.id).run();
-  const destino = res ? ESTADO_DE[res] : 'confirmado';
-  const why = res ? `Reparto${v ? '' : ' (sin motorizado)'}${nota ? ` · ${nota}` : ''}` : 'Se deshizo el resultado del reparto';
-  if (o.status !== destino) await setOrderStatus(env, st, o, destino, userId, why);
-  else if (nota) await addEvent(env, o.id, 'edicion', nota, userId);
-  // Reprogramado: pasa al siguiente día de reparto (sigue empacado: se vuelve a escanear para el motorizado)
-  if (res === 'reprogramado') {
-    const s = await env.DB.prepare('SELECT corte_h, entrega_sab, entrega_dom FROM bot_settings WHERE store_id = ?').bind(st.id).first();
-    const sig = okDia(b.para) && b.para > dia ? b.para : diaSiguiente(dia, s || {});
-    await env.DB.prepare('UPDATE orders SET entrega = ? WHERE id = ?').bind(sig, o.id).run();
-    return { ok: true, para: sig };
+  if (v) await env.DB.prepare('UPDATE moto_viajes SET resultado = ?, nota = ?, res_at = ?, res_by = ? WHERE id = ?').bind(res || null, res ? notaViaje || null : null, res ? now() : null, res ? userId : null, v.id).run();
+  if (res === 'entregado') {
+    await limpiarRecup(env, o, true);
+    if (o.status !== 'entregado') await setOrderStatus(env, st, o, 'entregado', userId, `Reparto${v ? '' : ' (sin motorizado)'}${nota ? ` · ${nota}` : ''}`);
+    return { ok: true };
   }
-  return { ok: true };
+  if (!res) {
+    await limpiarRecup(env, o, false);
+    if (o.status !== 'confirmado') await setOrderStatus(env, st, o, 'confirmado', userId, 'Se deshizo el resultado del reparto');
+    return { ok: true };
+  }
+  // No se entregó: el motivo decide si se le vuelve a escribir. «Pidió otro día» con fecha (o el siguiente día de reparto
+  // si viene del botón viejo «Reprogramado») queda agendado para ese día
+  let para = okDia(b.para) && b.para > dia ? b.para : null;
+  if (b.estado === 'reprogramado' && !para && !b.motivo) {
+    const s = await env.DB.prepare('SELECT corte_h, entrega_sab, entrega_dom FROM bot_settings WHERE store_id = ?').bind(st.id).first();
+    para = diaSiguiente(dia, s || {});
+  }
+  const r = await alNoEntregar(env, st, o, { motivo, para, nota, userId });
+  return { ok: true, ...r };
 }
 
 // Empaque de Lima: cuántos del lote se empacaron (para la pantalla de despacho)

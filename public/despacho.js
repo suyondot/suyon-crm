@@ -3,7 +3,7 @@
 // marcar ✅ Salió / ❌ Falta stock / 🚫 Canceló / 📅 Reprogramado, y control por día de qué salió y qué no.
 // Lima: los dueños marcan Entregado / No entregado / Reprogramado.
 import { initEmpaque, renderEmpaque, refrescarEmpaque, cerrarEscaner as cerrarEmpaque } from './empaque.js';
-import { initLima, renderEmpaqueLima, refrescarEmpaqueLima } from './lima.js';
+import { initLima, renderEmpaqueLima, refrescarEmpaqueLima, elegirMotivo, avisoResultado } from './lima.js';
 let H;
 export function initDespacho(ctx) {
   H = ctx;
@@ -385,14 +385,15 @@ function bind(content) {
     }
     if (t.dataset.dent) {
       const [order_id, store_id, estado] = t.dataset.dent.split(':');
-      let nota = '';
+      let extra = {};
       if (estado !== 'entregado') {
-        nota = prompt(estado === 'no_entregado' ? '¿Por qué no se entregó? (opcional)' : '¿Para cuándo se reprogramó? (opcional)') ?? null;
-        if (nota === null) return;
+        const x = todos().find((y) => y.order_id === Number(order_id));
+        const m = await elegirMotivo({ nombre: x?.nombre || x?.cliente || '' }, estado === 'reprogramado' ? 'otro_dia' : null);
+        if (!m) return;
+        extra = m;
       }
       try {
-        await H.api('POST', '/despacho/entrega', { order_id, store_id, estado, nota });
-        H.toast('Listo ✅');
+        avisoResultado(await H.api('POST', '/despacho/entrega', { order_id, store_id, estado, ...extra }));
         return cargar(content);
       } catch (er) {
         return H.toast(er.message);

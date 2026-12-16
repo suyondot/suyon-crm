@@ -18,6 +18,7 @@ import { leerBoleta, cruzarOlva } from './olva-boleta.js';
 import { guardarPend, resolverPend, marcarPend, listaPend } from './guias-pend.js';
 import { tableroProv, empacar, quitarEmpacados, paraRegistrar } from './empaque-prov.js';
 import { loteLima, tasaMotos, listaMotos, guardarMoto, asignarMoto, quitarMoto, marcarResultado, empaqueLima } from './motorizados.js';
+import { listaRecup, recupManual, avisarLlamada } from './recuperar.js';
 import { buscarDespacho, listarDespacho, porImprimir, prepararEtiquetas, pedidoPorQR, marcarDespacho, diasDespacho, listaFotos, guardarFoto } from './despacho.js';
 import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, linkGuide, candidatosGuia, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
 
@@ -576,12 +577,10 @@ r.post('/despacho/entrega', async (c) => {
   if (!st) fail(404, 'No encontré esa tienda.');
   const o = await getOrder(c.env, Number(b.order_id));
   if (!o || o.store_id !== st.id || o.modo !== 'lima') fail(404, 'No encontré ese pedido de Lima.');
-  const destino = { entregado: 'entregado', no_entregado: 'rechazado', reprogramado: 'reprogramado' }[b.estado];
-  if (!destino) fail(400, 'Elige Entregado, No entregado o Reprogramado.');
-  const nota = String(b.nota || '').trim().slice(0, 200);
-  if (o.status !== destino) await setOrderStatus(c.env, st, o, destino, u.id, nota || 'Desde Despacho');
-  else if (nota) await addEvent(c.env, o.id, 'edicion', nota, u.id);
-  return c.json({ ok: true, status: destino });
+  if (!['entregado', 'no_entregado', 'reprogramado'].includes(b.estado)) fail(400, 'Elige Entregado, No entregado o Reprogramado.');
+  const res = await marcarResultado(c.env, stores, { ...b, nota: b.nota || 'Desde Despacho' }, u.id);
+  if (res.error) fail(400, res.error);
+  return c.json({ ...res, status: (await getOrder(c.env, o.id))?.status });
 });
 /* ---------- 🛵 Motorizados de Lima (16 dic): solo dueños (Jordan, Angelo) ---------- */
 async function tiendasMotos(c) {
@@ -610,7 +609,30 @@ r.get('/motos/tablero', async (c) => {
   const hasta = dia;
   const desde = localDay(Date.parse(`${dia}T12:00:00-05:00`) - (Number(c.req.query('dias')) || 7) * 864e5 + 864e5, 'America/Lima');
   const [lote, motos, tasa] = await Promise.all([loteLima(c.env, stores, dia), listaMotos(c.env, stores, true), tasaMotos(c.env, stores, desde, hasta)]);
-  return c.json({ ...lote, motos, tasa, tasa_desde: desde });
+  const recup = await listaRecup(c.env, stores);
+  return c.json({ ...lote, motos, tasa, tasa_desde: desde, recup });
+});
+// 🔁 Recuperar: poner el día a mano o darlo por perdido
+r.post('/motos/recuperar', async (c) => {
+  const { stores, u } = await tiendasMotos(c);
+  const b = await body(c);
+  const st = stores.find((s) => s.id === Number(b.store_id));
+  const o = st && (await getOrder(c.env, Number(b.order_id)));
+  if (!o || o.store_id !== st.id) fail(404, 'No encontré ese pedido.');
+  const res = await recupManual(c.env, st, o, b, u.id);
+  if (res.error) fail(400, res.error);
+  return c.json(res);
+});
+// 📞 El motorizado no la ubica: se le escribe al toque que esté atenta a su celular
+r.post('/motos/llamada', async (c) => {
+  const { stores, u } = await tiendasMotos(c);
+  const b = await body(c);
+  const st = stores.find((s) => s.id === Number(b.store_id));
+  const o = st && (await getOrder(c.env, Number(b.order_id)));
+  if (!o || o.store_id !== st.id) fail(404, 'No encontré ese pedido.');
+  const res = await avisarLlamada(c.env, st, o, u.id);
+  if (res.error) fail(400, res.error);
+  return c.json(res);
 });
 r.post('/motos/asignar', async (c) => {
   const { stores, u } = await tiendasMotos(c);

@@ -1121,6 +1121,19 @@ export const MIGRATIONS = [
     // 16 dic 2026: cuándo mandó su última captura de pago (para avisar aunque su pedido todavía vaya en camino)
     sql: [`ALTER TABLE chats ADD COLUMN pago_at INTEGER`],
   },
+  {
+    id: 69,
+    name: 'recuperar entregas de Lima',
+    // 16 dic 2026: por qué no se entregó (no_contesto | otro_dia | rechazo | otro) y en qué va la recuperación
+    // (activa | respondio | recuperada | perdida | sin_respuesta); aviso «el motorizado te está llamando»
+    sql: [
+      `ALTER TABLE orders ADD COLUMN no_ent TEXT`,
+      `ALTER TABLE orders ADD COLUMN recup TEXT`,
+      `ALTER TABLE orders ADD COLUMN recup_at INTEGER`,
+      `ALTER TABLE orders ADD COLUMN moto_aviso_at INTEGER`,
+      `CREATE INDEX IF NOT EXISTS orders_recup ON orders (chat_id, recup_at) WHERE recup IS NOT NULL`,
+    ],
+  },
 ];
 
 let ready = null;

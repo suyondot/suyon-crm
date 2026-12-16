@@ -267,7 +267,7 @@ function escanearEmpaque() {
 }
 
 /* ---------- 2) 🛵 Motorizados (solo dueños) ---------- */
-const M = { dia: '', data: null, sel: null, dias: 7, timer: null, firma: '', abiertos: new Set(), content: null };
+const M = { lq: '', dia: '', data: null, sel: null, dias: 7, timer: null, firma: '', abiertos: new Set(), content: null };
 const selKey = 'scrm:moto-sel';
 export async function renderMotos(content) {
   M.content = content;
@@ -287,7 +287,7 @@ export async function renderMotos(content) {
 async function cargarM(forzar) {
   try {
     const d = await H.api('GET', `/motos/tablero?dia=${M.dia}&dias=${M.dias}`);
-    const firma = JSON.stringify([d.filas.map((x) => [x.order_id, x.desp, x.moto_id, x.resultado, x.status]), d.motos, d.tasa]);
+    const firma = JSON.stringify([d.filas.map((x) => [x.order_id, x.desp, x.moto_id, x.resultado, x.status, x.moto_aviso_at, x.recup]), d.motos, d.tasa, (d.recup || []).map((x) => [x.order_id, x.recup, x.respondio, x.entrega])]);
     if (!forzar && firma === M.firma) return;
     M.firma = firma;
     M.data = d;
@@ -299,10 +299,17 @@ async function cargarM(forzar) {
   drawM();
 }
 const motoDe = (id) => M.data?.motos.find((m) => m.id === id);
+const MOTIVO = { no_contesto: '📵 No contestó', otro_dia: '📅 Pidió otro día', rechazo: '🚫 Rechazó en puerta', otro: '✏️ Otro motivo' };
 function botonesRes(x) {
   const k = `data-o="${x.order_id}" data-s="${x.store_id}"`;
-  if (x.resultado) return `<span class="dtag" style="border-color:${RES[x.resultado][1]};color:${RES[x.resultado][1]}">${RES[x.resultado][0]}</span><button class="iconbtn sm" data-mres="" ${k}>↺</button>`;
-  return Object.entries(RES).map(([r, [l]]) => `<button class="iconbtn sm" data-mres="${r}" ${k}>${l}</button>`).join('');
+  if (x.resultado) {
+    const col = RES[x.resultado][1];
+    const txt = x.motivo ? MOTIVO[x.motivo] || RES[x.resultado][0] : RES[x.resultado][0];
+    const rec = x.recup === 'recuperada' ? ' · ✅ recuperado' : ['activa', 'respondio', 'sin_respuesta'].includes(x.recup) ? ' · 🔁 recuperando' : '';
+    return `<span class="dtag" style="border-color:${col};color:${col}">${e(txt)}${rec}</span><button class="iconbtn sm" data-mres="" ${k} title="Deshacer">↺</button>`;
+  }
+  const avisado = x.moto_aviso_at && Date.now() - x.moto_aviso_at < 3 * 3600e3 ? ` <small class="muted">avisado ${fh(x.moto_aviso_at).split(' ').slice(-2).join(' ')}</small>` : '';
+  return `<button class="iconbtn sm" data-mres="entregado" ${k}>✔ Entregado</button><button class="iconbtn sm" data-mres="no_entregado" ${k}>✖ No se entregó</button><button class="iconbtn sm" data-mllama ${k} title="El motorizado no la ubica: le escribimos que esté atenta a su celular">📞 No contesta</button>${avisado}`;
 }
 function filaM(x, conMoto = true) {
   const k = `data-o="${x.order_id}" data-s="${x.store_id}"`;
@@ -366,6 +373,13 @@ function drawM() {
       <button class="iconbtn btn-solid despscan" data-mscan ${sel ? '' : 'disabled'}>📷 Escanear paquetes para ${sel ? e(sel.nombre) : '…'}</button>
       <small class="muted">Elige el motorizado y pasa sus paquetes por la cámara: cada QR queda para él. Puedes cambiar de motorizado sin cerrar la cámara. ${porAsignar.length ? `<b>${porAsignar.length} empacado${porAsignar.length === 1 ? '' : 's'} todavía sin motorizado.</b>` : ''}</small>
     </div>
+    <div class="limalive">
+      <b>📞 ¿El motorizado no ubica a una clienta?</b>
+      <input id="mlq" type="search" autocomplete="off" placeholder="Escribe su nombre, celular o n.º de pedido" value="${e(M.lq || '')}">
+      <div id="mlres"></div>
+      <small class="muted">Le escribimos al toque: «Nuestro motorizado está intentando comunicarse contigo… mantente atenta a tu celular».</small>
+    </div>
+    ${seccionRec(d)}
     ${sin.length ? `<div class="despsep">⚠️ No se empacaron (${sin.length}) · no salen hoy: avisa a la clienta</div><div class="limatbl"><table><tbody>${sin.map((x) => `<tr><td>#${x.number}</td><td><b>${e(x.nombre)} ${e(x.apellido)}</b><br><small class="muted">${e(x.tienda)}</small></td><td>${e(x.distrito || '—')}</td><td class="despprend">${e(x.pedido)}</td><td>${x.desp ? `${NO_SALE[x.desp] || ''}${x.desp_nota ? ` · ${e(x.desp_nota)}` : ''}` : x.etiqueta_at ? '⏳ Impreso, sin empacar' : '🏷️ Sin etiqueta'}</td><td>${x.chat_id && H.openIn ? `<button class="iconbtn sm" data-mchat="${x.store_id}:${x.chat_id}">💬 Abrir chat</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${porMoto ? `<div class="despsep" style="color:inherit">🛵 Lo que lleva cada motorizado</div>${porMoto}` : ''}
     <div class="despsep" style="color:inherit">📋 Todos los pedidos de hoy (${xs.length})</div>
@@ -376,13 +390,38 @@ function drawM() {
   box.querySelectorAll('details.limamoto').forEach((dt) => {
     dt.ontoggle = () => (dt.open ? M.abiertos.add(Number(dt.dataset.mid)) : M.abiertos.delete(Number(dt.dataset.mid)));
   });
-  box.onchange = (ev) => {
+  pintarLive(box);
+  box.oninput = (ev) => {
+    if (ev.target.id === 'mlq') {
+      M.lq = ev.target.value;
+      pintarLive(box);
+    }
+  };
+  box.onchange = async (ev) => {
+    if (ev.target.matches('[data-mrdia]')) {
+      const t = ev.target;
+      if (!t.value) return;
+      try {
+        const r = await H.api('POST', '/motos/recuperar', { order_id: t.dataset.o, store_id: t.dataset.s, accion: 'dia', dia: t.value });
+        H.toast(r.error ? `⚠️ ${r.error}` : `📅 Agendado para ${nomDia(t.value).toLowerCase()}${r.escribe ? ' · se lo confirmamos por WhatsApp' : ''}`);
+      } catch (er) {
+        H.toast(er.message);
+      }
+      return cargarM(true);
+    }
     if (ev.target.matches('[data-mdias]')) {
       M.dias = Number(ev.target.value) || 7;
       cargarM(true);
     }
   };
   box.onclick = async (ev) => {
+    const di = ev.target.closest('.limadia');
+    if (di) {
+      try {
+        di.querySelector('input')?.showPicker?.();
+      } catch {}
+      return;
+    }
     const t = ev.target.closest('button');
     if (!t) return;
     if (t.dataset.mdia) {
@@ -405,6 +444,16 @@ function drawM() {
       return H.openIn(s, c);
     }
     if (t.dataset.mres != null && t.dataset.o) return resultado(t);
+    if (t.hasAttribute('data-mllama') && t.dataset.o) return llamada(t.dataset.o, t.dataset.s, t);
+    if (t.hasAttribute('data-mrno') && t.dataset.o) {
+      if (!confirm('¿Darlo por perdido? Ya no le escribimos más por este pedido.')) return;
+      try {
+        await H.api('POST', '/motos/recuperar', { order_id: t.dataset.o, store_id: t.dataset.s, accion: 'perdida' });
+      } catch (er) {
+        H.toast(er.message);
+      }
+      return cargarM(true);
+    }
     if (t.hasAttribute('data-mquita') && t.dataset.o) {
       if (!confirm('¿Quitar este pedido de ese motorizado?')) return;
       try {
@@ -419,23 +468,143 @@ function drawM() {
 async function resultado(t) {
   const estado = t.dataset.mres;
   const x = M.data.filas.find((y) => y.order_id === Number(t.dataset.o));
-  let nota2 = '';
-  if (estado === 'no_entregado') {
-    nota2 = prompt(`¿Por qué no se entregó el pedido de ${x?.nombre || ''}? (no contestó, no estaba, rechazó…)`);
-    if (nota2 == null) return;
+  let extra = {};
+  if (estado === 'no_entregado' || estado === 'reprogramado') {
+    const m = await elegirMotivo(x, estado === 'reprogramado' ? 'otro_dia' : null);
+    if (!m) return;
+    extra = m;
   }
-  if (estado === 'reprogramado') {
-    nota2 = prompt('¿Para cuándo? (opcional; si no escribes nada pasa al siguiente día de reparto)') || '';
-  }
-  if (estado === '' && !confirm('¿Deshacer el resultado? El pedido vuelve a Confirmado.')) return;
+  if (estado === '' && !confirm('¿Deshacer el resultado? El pedido vuelve a Confirmado y se cancelan los mensajes para recuperarlo.')) return;
   t.disabled = true;
   try {
-    const r = await H.api('POST', '/motos/resultado', { order_id: t.dataset.o, store_id: t.dataset.s, estado, nota: nota2, dia: M.dia });
-    if (r.para) H.toast(`↻ Pasa al ${nomDia(r.para).toLowerCase()} (${r.para.split('-').reverse().slice(0, 2).join('/')})`);
+    const r = await H.api('POST', '/motos/resultado', { order_id: t.dataset.o, store_id: t.dataset.s, estado, dia: M.dia, ...extra });
+    avisoResultado(r);
   } catch (er) {
     H.toast(er.message);
   }
   cargarM(true);
+}
+export function avisoResultado(r) {
+  if (!r) return;
+  if (r.error) H.toast(`⚠️ ${r.error}`);
+  else if (r.para) H.toast(`📅 Reprogramado para ${nomDia(r.para).toLowerCase()}${r.escribe ? ' · se lo confirmamos por WhatsApp' : ''}`);
+  else if (r.recup) H.toast(r.primero && r.primero > Date.now() + 60e3 ? `🔁 Le escribimos ${fh(r.primero)} para volver a agendar` : '🔁 Ya le escribimos para volver a agendar su pedido');
+  else if (r.estado === 'rechazado') H.toast('Listo: no le volvemos a escribir');
+  else H.toast('Listo ✅');
+}
+// Ventanita: ¿por qué no se entregó? (el motivo decide si le volvemos a escribir)
+export function elegirMotivo(x, inicio = null) {
+  return new Promise((res) => {
+    let done = false;
+    const fin = (v) => {
+      if (done) return;
+      done = true;
+      if (v) H.closeModal();
+      res(v);
+    };
+    const man = diaK(Date.now() + DAY);
+    H.modal(`<h3 style="margin:0 0 4px">¿Por qué no se entregó${x?.nombre ? ` el pedido de ${e(x.nombre)}` : ''}?</h3>
+      <p class="note" style="margin:0 0 10px">Si no contestó o pidió otro día, le escribimos para volver a agendar. Si rechazó, ya no le escribimos.</p>
+      <div class="motgrid">
+        <button type="button" class="motbtn" data-mot="no_contesto"><b>📵 No contestó</b><small>Le escribimos hoy, mañana y pasado para volver a agendar.</small></button>
+        <button type="button" class="motbtn" data-mot="otro_dia"><b>📅 Pidió otro día</b><small>Pon la fecha si la dijo; si no, le preguntamos qué día.</small></button>
+        <div class="motfecha" hidden>
+          <label>¿Para qué día? <input type="date" id="motdia" min="${man}" value="${man}"></label>
+          <div class="row" style="gap:6px;flex-wrap:wrap"><button type="button" class="send" data-motok="fecha">📅 Agendar ese día y avisarle</button><button type="button" class="iconbtn" data-motok="sinfecha">No dijo fecha: pregúntale</button></div>
+        </div>
+        <button type="button" class="motbtn bad" data-mot="rechazo"><b>🚫 Rechazó en puerta</b><small>No le volvemos a escribir.</small></button>
+        <button type="button" class="motbtn" data-mot="otro"><b>✏️ Otro motivo</b><small>No le escribimos (escribe el motivo abajo).</small></button>
+      </div>
+      <div class="field" style="margin-top:10px"><label for="motnota">Nota (opcional)</label><input id="motnota" maxlength="200" placeholder="Ej. no estaba en casa, dio otra dirección"></div>`, () => fin(null));
+    const box = document.querySelector('#layer .modal');
+    if (!box) return fin(null);
+    const nota = () => box.querySelector('#motnota')?.value.trim() || '';
+    const verFecha = () => {
+      box.querySelector('.motfecha').hidden = false;
+      box.querySelectorAll('.motbtn').forEach((b) => b.classList.toggle('on', b.dataset.mot === 'otro_dia'));
+    };
+    if (inicio === 'otro_dia') verFecha();
+    box.addEventListener('click', (ev) => {
+      const b = ev.target.closest('button');
+      if (!b) return;
+      if (b.dataset.mot === 'otro_dia') return verFecha();
+      if (b.dataset.mot) return fin({ motivo: b.dataset.mot, nota: nota() });
+      if (b.dataset.motok === 'fecha') {
+        const d = box.querySelector('#motdia').value;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return H.toast('Elige el día');
+        return fin({ motivo: 'otro_dia', para: d, nota: nota() });
+      }
+      if (b.dataset.motok === 'sinfecha') return fin({ motivo: 'otro_dia', nota: nota() });
+    });
+  });
+}
+// 📞 El motorizado no la ubica: le escribimos al toque que esté atenta a su celular
+async function llamada(orderId, storeId, btn) {
+  const x = M.data?.filas.find((y) => y.order_id === Number(orderId)) || M.data?.recup?.find((y) => y.order_id === Number(orderId));
+  if (btn) btn.disabled = true;
+  try {
+    const r = await H.api('POST', '/motos/llamada', { order_id: orderId, store_id: storeId });
+    if (r.ya) H.toast(`Ya le avisamos hace ${r.ya} min. Espera un poco antes de volver a avisarle.`);
+    else H.toast(`📲 Listo: le escribimos a ${x?.nombre || 'la clienta'} que el motorizado la está llamando`);
+  } catch (er) {
+    H.toast(`⚠️ ${er.message}`);
+  }
+  if (btn) btn.disabled = false;
+  cargarM(true);
+}
+function buscarLive(q) {
+  const t = String(q || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  if (t.length < 2) return [];
+  const num = t.replace(/\D/g, '');
+  return (M.data?.filas || []).filter((x) => !['entregado', 'rechazado', 'cancelado'].includes(x.status)).filter((x) => {
+    const n = `${x.nombre} ${x.apellido}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (num.length >= 3 && (x.celular.includes(num) || String(x.number) === num.replace(/^0+/, ''))) return true;
+    return t.split(/\s+/).every((w) => n.includes(w));
+  }).slice(0, 6);
+}
+function pintarLive(box) {
+  const out = box.querySelector('#mlres');
+  if (!out) return;
+  const xs = buscarLive(M.lq);
+  out.innerHTML = !M.lq || M.lq.trim().length < 2 ? '' : xs.length
+    ? xs.map((x) => `<div class="limalivei"><span><b>${e(x.nombre)} ${e(x.apellido)}</b> · #${x.number} · ${e(x.distrito || '—')}${x.moto ? ` · 🛵 ${e(x.moto)}` : ''}<br><small class="muted">${e(x.celular ? x.celular.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3') : '')} · ${e(x.tienda)}${x.moto_aviso_at ? ` · ya avisada ${fh(x.moto_aviso_at)}` : ''}</small></span><button class="iconbtn btn-solid sm" data-mllama data-o="${x.order_id}" data-s="${x.store_id}">📲 Avisarle</button></div>`).join('')
+    : '<small class="muted">No encontré a nadie con eso en los pedidos de este día.</small>';
+}
+const REC = {
+  activa: ['⏳ Le escribimos · esperando que responda', '#c78a0a'],
+  respondio: ['💬 Respondió · contéstale', '#2f6fd0'],
+  sin_respuesta: ['📞 No respondió a 3 mensajes · llámala', '#c0392b'],
+  recuperada: ['✅ Recuperado', '#2E9E5E'],
+  perdida: ['❌ Ya no lo quiere', '#7a6a58'],
+  entregada: ['✔ Se entregó', '#2E9E5E'],
+};
+function filaRec(x) {
+  const k = `data-o="${x.order_id}" data-s="${x.store_id}"`;
+  const vivo = ['activa', 'respondio', 'sin_respuesta'].includes(x.recup);
+  const [txt, col] = REC[x.recup] || [x.recup, '#7a6a58'];
+  const estado = x.recup === 'recuperada' && x.entrega ? `${txt} · se entrega ${nomDia(x.entrega).toLowerCase()}` : txt;
+  return `<tr class="${x.recup === 'respondio' ? 'r-resp' : ''}">
+    <td>#${x.number}</td>
+    <td><b>${e(x.nombre)}</b><br><small class="muted">${e(x.tienda)} · ${e(x.distrito || '—')}</small></td>
+    <td>${e(MOTIVO[x.motivo] || '—')}<br><small class="muted">${fh(x.recup_at)}</small></td>
+    <td><span style="color:${col}"><b>${e(estado)}</b></span>${x.ultimo && x.respondio ? `<br><small class="muted">«${e(x.ultimo.slice(0, 80))}»</small>` : ''}</td>
+    <td><b>${sol(x.cobrar)}</b></td>
+    <td class="limares">${x.chat_id && H.openIn ? `<button class="iconbtn sm" data-mchat="${x.store_id}:${x.chat_id}">💬 Chat</button>` : ''}
+      ${vivo ? `<label class="iconbtn sm limadia">📅 Día <input type="date" data-mrdia ${k} min="${hoyK()}"></label><button class="iconbtn sm" data-mrno ${k}>❌ Ya no</button>` : ''}</td>
+  </tr>`;
+}
+function seccionRec(d) {
+  const xs = d.recup || [];
+  if (!xs.length) return '';
+  const ord = { respondio: 0, sin_respuesta: 1, activa: 2 };
+  const vivos = xs.filter((x) => x.recup in ord).sort((a, b) => ord[a.recup] - ord[b.recup] || b.recup_at - a.recup_at);
+  const cerrados = xs.filter((x) => !(x.recup in ord));
+  const head = '<thead><tr><th>#</th><th>Clienta</th><th>No se entregó</th><th>En qué va</th><th>Cobrar</th><th></th></tr></thead>';
+  const ok = cerrados.filter((x) => x.recup === 'recuperada' || x.recup === 'entregada').length;
+  return `<div class="despsep" style="color:inherit">🔁 Recuperar entregas · ${vivos.length} en proceso${ok ? ` · ✅ ${ok} recuperado${ok === 1 ? '' : 's'}` : ''}</div>
+    <small class="muted">A las que no contestaron o pidieron otro día les escribimos solos para volver a agendar. Si responden con un día («mañana», «el sábado») se agenda solo y aparece ese día en los pedidos. Si responden otra cosa, sale aquí en azul para que les contestes.</small>
+    ${vivos.length ? `<div class="limatbl"><table>${head}<tbody>${vivos.map(filaRec).join('')}</tbody></table></div>` : '<p class="muted">Nadie esperando ahora.</p>'}
+    ${cerrados.length ? `<details class="limamoto"><summary>Cerrados en los últimos 10 días (${cerrados.length})</summary><div class="limatbl"><table>${head}<tbody>${cerrados.map(filaRec).join('')}</tbody></table></div></details>` : ''}`;
 }
 async function agregarMoto() {
   const nombre = prompt('Nombre del motorizado (ej. Smith):');

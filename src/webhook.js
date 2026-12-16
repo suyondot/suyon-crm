@@ -7,6 +7,7 @@ import { handleOrderReply } from './automations.js';
 import { handleProvinciaStep } from './provincia.js';
 import { cobranzaInbound, claveEntregada } from './cobranza.js';
 import { revisarQueja } from './resolver.js';
+import { recuperarInbound } from './recuperar.js';
 import { guiaPendiente, respuestaVentana } from './guias.js';
 
 const MEDIA_TYPES = ['image', 'audio', 'video', 'document', 'sticker'];
@@ -193,6 +194,8 @@ async function handleInbound(env, ctx, store, msg, profileName) {
       const payload = msg.interactive?.button_reply?.id || msg.interactive?.list_reply?.id || msg.button?.payload || null;
       // Respuesta a «¿Confirmas tu pedido?»: la maneja Pedidos, no el bot
       if (await handleOrderReply(env, store, chat, { type: msg.type, body: said, payload })) return;
+      // Pedido de Lima que no se entregó: si responde con un día se agenda solo; «ya no» lo cierra; otra cosa → asesora
+      if (await recuperarInbound(env, store, chat, { type: msg.type, body: said }).catch((e) => (console.error('recup', e), false))) return;
       // Captura del pago con todos sus datos → 📌 arriba (aunque el bot esté en pausa)
       if (msg.type === 'image' || msg.type === 'document') await marcarListo(env, chat.id).catch((e) => console.error('listo', e));
       // Pedido de Shopify por Shalom: DNI → agencia → adelanto
