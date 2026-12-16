@@ -159,12 +159,17 @@ export async function trackDue(env) {
   const { results: olvas } = await env.DB.prepare(
     `SELECT o.* FROM orders o
      WHERE o.guia IS NOT NULL AND o.courier = 'olva' AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia') AND ${provVigente('o')}
-     AND (o.guia_at IS NULL OR o.guia_at < ?) ORDER BY COALESCE(o.guia_at, 0) LIMIT 30`
+     AND (o.guia_at IS NULL OR o.guia_at < ?) ORDER BY COALESCE(o.guia_at, 0) LIMIT 10`
   ).bind(now() - 2 * 3600e3).all().catch(() => ({ results: [] }));
+  // Olva corta si se le pide mucho seguido («Se excedió el límite de consultas»): de a 10 por vuelta, con pausa, y si
+  // corta se deja para la siguiente vuelta (16 dic)
   for (const o of olvas) {
     try {
       const st = await storeDe(o.store_id);
-      if (st) await aplicar(env, st, o, await trackOlva(env, o.guia, o.enviado_at || o.status_at));
+      const t = await trackOlva(env, o.guia, o.enviado_at || o.status_at);
+      if (!t.ok && /l[ií]mite|autenticaci/i.test(t.error || '')) break;
+      if (st) await aplicar(env, st, o, t);
+      if (!env.TEST_MODE) await new Promise((r) => setTimeout(r, 1500));
     } catch (e) {
       console.error('rastreo olva', o.id, e);
     }
