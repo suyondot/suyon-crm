@@ -3,6 +3,7 @@
 // marcar ✅ Salió / ❌ Falta stock / 🚫 Canceló / 📅 Reprogramado, y control por día de qué salió y qué no.
 // Lima: los dueños marcan Entregado / No entregado / Reprogramado.
 import { initEmpaque, renderEmpaque, refrescarEmpaque, cerrarEscaner as cerrarEmpaque } from './empaque.js';
+import { initLima, renderEmpaqueLima, refrescarEmpaqueLima } from './lima.js';
 let H;
 export function initDespacho(ctx) {
   H = ctx;
