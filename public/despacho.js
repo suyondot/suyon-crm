@@ -138,6 +138,21 @@ function draw(content) {
     const h = new Date(t - 5 * 3600e3).getUTCHours();
     return `${h % 12 || 12} ${h < 12 ? 'a. m.' : 'p. m.'}`;
   };
+  // 🏷️ Hasta dónde se imprimió: la impresa más arriba de la lista (la agendada más tarde) y las que faltan encima de ella
+  const tod = todos();
+  const impresas = tod.filter((x) => x.etiqueta_at);
+  const ult = impresas.sort((a, b) => b.agendado_at - a.agendado_at)[0] || null;
+  const faltan = tod.filter((x) => sinEtiqueta(x) && (!ult || x.agendado_at > ult.agendado_at)).sort((a, b) => b.agendado_at - a.agendado_at);
+  const sueltas = ult ? tod.filter((x) => sinEtiqueta(x) && x.agendado_at < ult.agendado_at).length : 0;
+  D.faltan = faltan;
+  const hhmm = (t) => new Date(t).toLocaleTimeString('es-PE', { timeZone: 'America/Lima', hour: 'numeric', minute: '2-digit' });
+  const btnFaltan = faltan.length ? `<button class="iconbtn btn-solid" data-dfaltan>🖨️ Imprimir las ${faltan.length} que faltan (de aquí para arriba)</button>` : '';
+  const corte = ult
+    ? `<div class="despult" style="margin:10px 0;padding:10px 12px;border:2px dashed #7a1f3d;border-radius:10px;background:var(--surface)">
+        <div><b>🏷️ Hasta aquí se imprimió.</b> Última: <b>#${ult.number} ${e(ult.nombre || '')}</b> · agendado ${diaK(ult.agendado_at) === D.desde ? '' : `${nomDia(diaK(ult.agendado_at))} `}${hhmm(ult.agendado_at)} · impresa ${diaK(ult.etiqueta_at) === diaK(Date.now()) ? 'hoy' : nomDia(diaK(ult.etiqueta_at))} ${hhmm(ult.etiqueta_at)}</div>
+        <div style="margin-top:6px">${faltan.length ? `⬆️ Arriba de esta línea faltan <b>${faltan.length}</b>. ${btnFaltan}` : '✅ No falta ninguna arriba de esta línea.'}</div>
+      </div>`
+    : '';
   const rows = (xs, titulo) => {
     if (!xs.length) return '';
     let out = titulo ? `<div class="despsep">${titulo}</div>` : '';
@@ -150,6 +165,7 @@ function draw(content) {
         out += `<div class="desphora">🕘 ${diaK(x.agendado_at) === D.desde ? '' : `${nomDia(diaK(x.agendado_at))} · `}${horaTxt(x.agendado_at)} <span>${n2.length} pedido${n2.length === 1 ? '' : 's'}${fal ? ` · ${fal} sin etiqueta` : ' · ✅ todas impresas'}</span></div>`;
         k0 = k;
       }
+      if (ult && x.order_id === ult.order_id) out += corte;
       out += fila(x, lima && d.dueno);
     }
     return out;
@@ -182,6 +198,11 @@ function draw(content) {
       <div class="ok"><b>${sal}</b><span>✅ Salieron</span></div>
       <div class="bad"><b>${no}</b><span>❌ No salieron</span></div>
       <div><b>${lista.length - sal - no}</b><span>⏳ Por escanear</span></div>
+    </div>
+    <div class="despult" style="margin:10px 0;padding:10px 12px;border-radius:10px;background:var(--surface);border:1px solid var(--line,#ddd)">
+      ${ult ? `🏷️ <b>Última impresa:</b> #${ult.number} ${e(ult.nombre || '')} (agendado ${hhmm(ult.agendado_at)}, impresa ${hhmm(ult.etiqueta_at)}). ${faltan.length ? `Faltan <b>${faltan.length}</b> de ahí para arriba.` : '✅ Todas las de arriba ya están impresas.'} <button class="iconbtn sm" data-dirult>📍 Ver dónde quedó</button>` : `🏷️ Todavía no se imprimió ninguna${faltan.length ? `: faltan <b>${faltan.length}</b>.` : '.'}`}
+      ${btnFaltan ? `<div style="margin-top:8px">${btnFaltan}</div>` : ''}
+      ${sueltas ? `<div style="margin-top:6px;color:#b45309">⚠️ Hay ${sueltas} más abajo de la línea sin etiqueta (agendadas antes). Revisa si salen hoy.</div>` : ''}
     </div>
     <div class="despprint">
       <button class="iconbtn btn-solid" data-dprint ${nsel ? '' : 'disabled'}>🖨️ Imprimir ${nsel} etiqueta${nsel === 1 ? '' : 's'}</button>
@@ -356,6 +377,16 @@ function bind(content) {
       const id = Number(t.dataset.dsel);
       t.checked ? D.sel.add(id) : D.sel.delete(id);
       return pintarSel(content);
+    }
+    if (t.hasAttribute('data-dfaltan')) {
+      const L = D.faltan || [];
+      if (!L.length) return;
+      if (!confirm(`¿Imprimir las ${L.length} etiquetas que faltan (desde la última impresa hacia arriba)?`)) return;
+      return imprimir(content, L);
+    }
+    if (t.hasAttribute('data-dirult')) {
+      content.querySelector('.desplist .despult')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
     }
     if (t.dataset.ddesde) {
       marcarDesde(Number(t.dataset.ddesde));
