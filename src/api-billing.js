@@ -10,7 +10,7 @@ import { loadShalom, saveShalom, shalomGet, syncAgencies, findAgencies, agencySt
 import { loadSaldo, setSaldo, estadoIA, marcarSinSaldo, marcarRespondio } from './saldo.js';
 import { reactivarTrabados } from './bot.js';
 import { trackOlva } from './olva.js';
-import { repararGuia } from './rastreo.js';
+import { repararGuia, recibidasPorShalom } from './rastreo.js';
 import { graphCall } from './whatsapp.js';
 import { loadWallet, saveWallet, addRecarga, iaInfoOf, saveCompanyKey, removeCompanyKey, testAnthropicKey } from './billetera.js';
 import { mailReady, sendCode } from './correo.js';
@@ -596,6 +596,10 @@ r.get('/admin/shalom-transito', async (c) => {
   }
   const lista = items.map((x) => ({ guia: String(x.guideNumber), codigo: x.code, fecha: x.shippingDate, destino: x.destination?.name, pedido: pedidos[String(x.guideNumber)] || null }));
   return c.json({ paginas: last, total: lista.length, sin_pedido: lista.filter((x) => !x.pedido), lista });
+});
+r.post('/admin/shalom-recibidas', async (c) => {
+  await requireAdmin(c);
+  return c.json(await recibidasPorShalom(c.env));
 });
 r.post('/admin/clave-dia', async (c) => {
   await requireAdmin(c);

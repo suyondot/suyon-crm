@@ -246,3 +246,57 @@ export async function repararGuia(env, store, order, userId = null) {
   }
   return { ok: false, error: `Probé ${pares.length} combinaciones parecidas y Shalom no encuentra ninguna. Revisa la foto de la guía.`, probadas: pares.length };
 }
+
+// (17 dic 2026) Guías creadas por Control Total que Shalom YA recibió: la guía sale de «pendientes» de la cuenta de
+// Shalom Pro apenas el paquete se deja en la agencia, aunque el rastreo siga diciendo «En agencia de origen» (pasa a
+// «En tránsito» recién cuando el paquete sale de Lima, a veces al día siguiente). Así el aviso «Guía enviada» sale el
+// mismo día que se dejó el paquete. 1 operación de Shalom API por cuenta por vuelta.
+export async function recibidasPorShalom(env, { soloIds = null } = {}) {
+  const { shpInstanceFor } = await import('./shalompro.js');
+  const t = now();
+  const { results } = await env.DB.prepare(
+    `SELECT o.*, s.company_id AS cid FROM orders o JOIN stores s ON s.id = o.store_id
+     WHERE o.aviso_espera = 1 AND o.guia_ose IS NOT NULL AND o.modo = 'agencia' AND o.status IN ('enviado', 'en_camino')
+       AND o.enviado_at > ? AND o.enviado_at < ? AND COALESCE(o.guia_estado, '') NOT LIKE '⚠️%' LIMIT 400`
+  ).bind(t - 12 * 864e5, t - 20 * 60e3).all();
+  const lista = soloIds ? results.filter((o) => soloIds.includes(o.id)) : results;
+  if (!lista.length) return { revisadas: 0, recibidas: 0 };
+  // Agrupa por cuenta de Shalom Pro
+  const grupos = new Map();
+  for (const o of lista) {
+    const inst = await shpInstanceFor(env, o.cid).catch(() => null);
+    if (!inst) continue;
+    const k = inst.instanceId;
+    if (!grupos.has(k)) grupos.set(k, { inst, orders: [] });
+    grupos.get(k).orders.push(o);
+  }
+  let recibidas = 0;
+  const detalle = [];
+  for (const { inst, orders } of grupos.values()) {
+    const min = Math.min(...orders.map((o) => o.enviado_at));
+    const desde = new Date(min - 5 * 3600e3 - 864e5).toISOString().slice(0, 10);
+    const r = await shpCall(env, inst.key, 'POST', '/account/pending-shipments', { instanceId: inst.instanceId, desde, solo_guias: true });
+    if (!r.ok) {
+      console.error('pendientes shalom', r.status, JSON.stringify(r.data).slice(0, 200));
+      continue;
+    }
+    const d = r.data?.data || r.data || {};
+    if (d.truncado) continue; // lista incompleta: mejor no adivinar
+    const arr = Array.isArray(d.guias) ? d.guias : Object.values(d).filter((x) => x && typeof x === 'object');
+    if (!arr.length && !Array.isArray(d.guias)) continue; // formato desconocido
+    const pend = new Set(arr.map((x) => String(x.guia || x.service_order_guia_empresarial || '')).filter(Boolean));
+    for (const o of orders) {
+      if (pend.has(String(o.guia))) continue;
+      const store = await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(o.store_id).first();
+      if (!store) continue;
+      await fotoVirtual(env, store, o).catch((e) => console.error('guia virtual', e));
+      const cur = await getOrder(env, o.id);
+      if (await soltarAvisoGuia(env, store, cur)) {
+        recibidas++;
+        detalle.push({ id: o.id, n: o.number, nombre: o.nombre });
+        await addEvent(env, o.id, 'mensaje', 'Shalom ya recibió el paquete (la guía salió de pendientes): sale el aviso «Guía enviada» con su guía virtual');
+      }
+    }
+  }
+  return { revisadas: lista.length, recibidas, detalle };
+}

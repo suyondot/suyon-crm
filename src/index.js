@@ -11,7 +11,7 @@ import { loadPlan, optionsOf } from './billing.js';
 import { currentUser, olvidarSesiones } from './auth.js';
 import { runJobs, cleanJobs, rescatarTrabados, olvidarPruebasIA } from './bot.js';
 import { runOrderJobs } from './automations.js';
-import { trackDue } from './rastreo.js';
+import { trackDue, recibidasPorShalom } from './rastreo.js';
 import { pedirVentanas } from './guias.js';
 import { handleShopify } from './shopify.js';
 import { handlePagoIn } from './api-pagos.js';
@@ -208,6 +208,8 @@ export default {
       // Rastreo de guías: cada 10 minutos (cada minuto leía la tabla de pedidos entera)
       const min = new Date(event.scheduledTime || Date.now()).getUTCMinutes();
       if (min % 10 === 0) await trackDue(env).catch((e) => console.error('rastreo', e));
+      // Guías creadas por Control Total que Shalom ya recibió (salieron de pendientes): sale «Guía enviada» (cada 20 min)
+      if (min % 20 === 5) await recibidasPorShalom(env).catch((e) => console.error('recibidas shalom', e));
       // Provincia esperando su guía con la ventana por cerrarse: «escríbeme algo para mandarte tu guía» (uno por número cada 2 min)
       if (min % 2 === 0) await pedirVentanas(env).catch((e) => console.error('ventanas', e));
       // Fotos de guías que el equipo manda por el chat: la guía física manda (no se envía dos veces)
