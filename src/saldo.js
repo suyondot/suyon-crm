@@ -149,6 +149,8 @@ export async function marcarRespondio(env) {
   delete cfg.caido;
   cfg.recargo = { at: now(), desde };
   delete cfg.avisado_bajo;
+  // Ya recargó pero no sabemos cuánto: el saldo queda «sin dato» (si no, el estimado seguiría en 0 y avisaría de más)
+  delete cfg.anthropic;
   await saveCfg(env, cfg);
   await correoAdmins(env, '✅ El bot volvió a contestar', [
     'Anthropic ya tiene saldo y el bot volvió a responder. Los chats que quedaron en «Estamos validando» se están reactivando solos.',
