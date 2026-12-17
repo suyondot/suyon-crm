@@ -267,7 +267,7 @@ function escanearEmpaque() {
 }
 
 /* ---------- 2) 🛵 Motorizados (solo dueños) ---------- */
-const M = { lq: '', dia: '', data: null, sel: null, dias: 7, timer: null, firma: '', abiertos: new Set(), content: null };
+const M = { lq: '', busca: [], dia: '', data: null, sel: null, dias: 7, timer: null, firma: '', abiertos: new Set(), content: null };
 const selKey = 'scrm:moto-sel';
 export async function renderMotos(content) {
   M.content = content;
@@ -374,10 +374,10 @@ function drawM() {
       <small class="muted">Elige el motorizado y pasa sus paquetes por la cámara: cada QR queda para él. Puedes cambiar de motorizado sin cerrar la cámara. ${porAsignar.length ? `<b>${porAsignar.length} empacado${porAsignar.length === 1 ? '' : 's'} todavía sin motorizado.</b>` : ''}</small>
     </div>
     <div class="limalive">
-      <b>📞 ¿El motorizado no ubica a una clienta?</b>
+      <b>🔎 Buscar clienta de Lima</b>
       <input id="mlq" type="search" autocomplete="off" placeholder="Escribe su nombre, celular o n.º de pedido" value="${e(M.lq || '')}">
       <div id="mlres"></div>
-      <small class="muted">Le escribimos al toque: «Nuestro motorizado está intentando comunicarse contigo… mantente atenta a tu celular».</small>
+      <small class="muted">✖ <b>No recibió</b>: eliges el motivo y, si no contestó o pidió otro día, el bot le escribe con cariño para reagendar (si rechazó, ya no le escribe). 📲 <b>El motorizado la llama</b>: le avisamos al toque que esté atenta a su celular.</small>
     </div>
     ${seccionRec(d)}
     ${sin.length ? `<div class="despsep">⚠️ No se empacaron (${sin.length}) · no salen hoy: avisa a la clienta</div><div class="limatbl"><table><tbody>${sin.map((x) => `<tr><td>#${x.number}</td><td><b>${e(x.nombre)} ${e(x.apellido)}</b><br><small class="muted">${e(x.tienda)}</small></td><td>${e(x.distrito || '—')}</td><td class="despprend">${e(x.pedido)}</td><td>${x.desp ? `${NO_SALE[x.desp] || ''}${x.desp_nota ? ` · ${e(x.desp_nota)}` : ''}` : x.etiqueta_at ? '⏳ Impreso, sin empacar' : '🏷️ Sin etiqueta'}</td><td>${x.chat_id && H.openIn ? `<button class="iconbtn sm" data-mchat="${x.store_id}:${x.chat_id}">💬 Abrir chat</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
@@ -394,7 +394,7 @@ function drawM() {
   box.oninput = (ev) => {
     if (ev.target.id === 'mlq') {
       M.lq = ev.target.value;
-      pintarLive(box);
+      buscarLive(box);
     }
   };
   box.onchange = async (ev) => {
@@ -467,7 +467,7 @@ function drawM() {
 }
 async function resultado(t) {
   const estado = t.dataset.mres;
-  const x = M.data.filas.find((y) => y.order_id === Number(t.dataset.o));
+  const x = M.data.filas.find((y) => y.order_id === Number(t.dataset.o)) || (M.busca || []).find((y) => y.order_id === Number(t.dataset.o));
   let extra = {};
   if (estado === 'no_entregado' || estado === 'reprogramado') {
     const m = await elegirMotivo(x, estado === 'reprogramado' ? 'otro_dia' : null);
@@ -482,7 +482,8 @@ async function resultado(t) {
   } catch (er) {
     H.toast(er.message);
   }
-  cargarM(true);
+  await cargarM(true);
+  if ((M.lq || '').trim().length >= 2) buscarLive(M.content?.querySelector('#motobox'));
 }
 export function avisoResultado(r) {
   if (!r) return;
@@ -540,7 +541,7 @@ export function elegirMotivo(x, inicio = null) {
 }
 // 📞 El motorizado no la ubica: le escribimos al toque que esté atenta a su celular
 async function llamada(orderId, storeId, btn) {
-  const x = M.data?.filas.find((y) => y.order_id === Number(orderId)) || M.data?.recup?.find((y) => y.order_id === Number(orderId));
+  const x = M.data?.filas.find((y) => y.order_id === Number(orderId)) || (M.busca || []).find((y) => y.order_id === Number(orderId)) || M.data?.recup?.find((y) => y.order_id === Number(orderId));
   if (btn) btn.disabled = true;
   try {
     const r = await H.api('POST', '/motos/llamada', { order_id: orderId, store_id: storeId });
@@ -550,25 +551,52 @@ async function llamada(orderId, storeId, btn) {
     H.toast(`⚠️ ${er.message}`);
   }
   if (btn) btn.disabled = false;
-  cargarM(true);
+  await cargarM(true);
+  if ((M.lq || '').trim().length >= 2) buscarLive(M.content?.querySelector('#motobox'));
 }
-function buscarLive(q) {
-  const t = String(q || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-  if (t.length < 2) return [];
-  const num = t.replace(/\D/g, '');
-  return (M.data?.filas || []).filter((x) => !['entregado', 'rechazado', 'cancelado'].includes(x.status)).filter((x) => {
-    const n = `${x.nombre} ${x.apellido}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    if (num.length >= 3 && (x.celular.includes(num) || String(x.number) === num.replace(/^0+/, ''))) return true;
-    return t.split(/\s+/).every((w) => n.includes(w));
-  }).slice(0, 6);
+let buscaT = null;
+function buscarLive(box) {
+  clearTimeout(buscaT);
+  const q = (M.lq || '').trim();
+  if (q.length < 2) {
+    M.busca = [];
+    return pintarLive(box);
+  }
+  buscaT = setTimeout(async () => {
+    try {
+      const r = await H.api('GET', `/motos/buscar?q=${encodeURIComponent(q)}`);
+      if ((M.lq || '').trim() !== q) return;
+      M.busca = r.lista || [];
+    } catch (er) {
+      M.busca = [];
+      H.toast(er.message);
+    }
+    pintarLive(M.content?.querySelector('#motobox'));
+  }, 300);
+}
+function estadoBusca(x) {
+  if (x.status === 'entregado') return ['✔ Entregado', '#2E9E5E'];
+  if (x.recup === 'recuperada') return [`✅ Reagendado para ${nomDia(x.entrega || x.dia_entrega).toLowerCase()}`, '#2E9E5E'];
+  if (['activa', 'respondio', 'sin_respuesta'].includes(x.recup)) return [`🔁 ${MOTIVO[x.motivo] || 'No recibió'} · el bot le escribió para reagendar`, '#c78a0a'];
+  if (x.status === 'rechazado') return [`✖ No recibió${x.motivo ? ` · ${MOTIVO[x.motivo]}` : ''}`, '#c0392b'];
+  if (x.status === 'reprogramado') return [`📅 Reprogramado${x.entrega ? ` para ${nomDia(x.entrega).toLowerCase()}` : ''}`, '#c78a0a'];
+  return [`🛵 Para entregar ${nomDia(x.dia_entrega).toLowerCase()}`, '#2f6fd0'];
 }
 function pintarLive(box) {
-  const out = box.querySelector('#mlres');
+  const out = box?.querySelector('#mlres');
   if (!out) return;
-  const xs = buscarLive(M.lq);
-  out.innerHTML = !M.lq || M.lq.trim().length < 2 ? '' : xs.length
-    ? xs.map((x) => `<div class="limalivei"><span><b>${e(x.nombre)} ${e(x.apellido)}</b> · #${x.number} · ${e(x.distrito || '—')}${x.moto ? ` · 🛵 ${e(x.moto)}` : ''}<br><small class="muted">${e(x.celular ? x.celular.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3') : '')} · ${e(x.tienda)}${x.moto_aviso_at ? ` · ya avisada ${fh(x.moto_aviso_at)}` : ''}</small></span><button class="iconbtn btn-solid sm" data-mllama data-o="${x.order_id}" data-s="${x.store_id}">📲 Avisarle</button></div>`).join('')
-    : '<small class="muted">No encontré a nadie con eso en los pedidos de este día.</small>';
+  const q = (M.lq || '').trim();
+  const xs = M.busca || [];
+  if (q.length < 2) return (out.innerHTML = '');
+  out.innerHTML = xs.length
+    ? xs.map((x) => {
+        const k = `data-o="${x.order_id}" data-s="${x.store_id}"`;
+        const [txt, col] = estadoBusca(x);
+        const abierto = !['entregado', 'rechazado'].includes(x.status) && !['activa', 'respondio', 'sin_respuesta', 'recuperada'].includes(x.recup);
+        return `<div class="limalivei"><span><b>${e(x.nombre)} ${e(x.apellido)}</b> · #${x.number} · ${e(x.distrito || '—')}<br><small class="muted">${e(x.celular ? x.celular.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3') : '')} · ${e(x.tienda)} · ${e(x.pedido)} · cobrar ${sol(x.cobrar)}</small><br><small style="color:${col}"><b>${e(txt)}</b>${x.moto_aviso_at ? ` · 📲 avisada ${fh(x.moto_aviso_at)}` : ''}</small></span>
+          <span class="limares">${abierto ? `<button class="iconbtn sm" data-mres="no_entregado" ${k}>✖ No recibió</button><button class="iconbtn btn-solid sm" data-mllama ${k}>📲 El motorizado la llama</button><button class="iconbtn sm" data-mres="entregado" ${k}>✔ Entregado</button>` : `<button class="iconbtn sm" data-mres="" ${k} title="Deshacer: vuelve a Confirmado">↺ Deshacer</button>`}${x.chat_id && H.openIn ? `<button class="iconbtn sm" data-mchat="${x.store_id}:${x.chat_id}">💬 Chat</button>` : ''}</span></div>`;
+      }).join('')
+    : '<small class="muted">No encontré a nadie de Lima con eso en las últimas 3 semanas.</small>';
 }
 const REC = {
   activa: ['⏳ Le escribimos · esperando que responda', '#c78a0a'],

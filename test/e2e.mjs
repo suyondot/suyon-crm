@@ -1841,6 +1841,9 @@ try {
       return p;
     };
     const p = await nuevo('Karina Lima Paz');
+    // 🔎 Se la encuentra por nombre (sin tildes), por celular y por n.º de pedido
+    assert.ok((await call('GET', '/api/motos/buscar?q=karina paz')).lista.some((x) => x.order_id === p.id), 'por nombre');
+    assert.ok((await call('GET', '/api/motos/buscar?q=772345')).lista.some((x) => x.order_id === p.id), 'por celular');
     // 📞 El motorizado no la ubica: se le escribe al toque (una vez cada 10 min)
     let n0 = toWa().length;
     const ll = await call('POST', '/api/motos/llamada', { order_id: p.id, store_id: store.id });

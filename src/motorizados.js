@@ -299,6 +299,36 @@ export async function marcarResultado(env, stores, b, userId) {
   return { ok: true, ...r };
 }
 
+// 🔎 Buscar una clienta de Lima (nombre, celular o n.º de pedido) en los pedidos de las últimas 3 semanas
+const sinTilde = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export async function buscarLima(env, stores, q) {
+  const ids = stores.map((s) => s.id);
+  const t = sinTilde(q).trim();
+  if (!ids.length || t.length < 2) return [];
+  const byId = Object.fromEntries(stores.map((s) => [s.id, s]));
+  const num = t.replace(/\D/g, '');
+  const { results } = await env.DB.prepare(
+    `SELECT o.*, (SELECT MIN(e.created_at) FROM order_events e WHERE e.order_id = o.id AND (
+        (e.kind = 'estado' AND e.detail LIKE '%→ Confirmado%') OR (e.kind = 'creado' AND e.detail LIKE '%Confirmado%'))) AS ag_at
+     FROM orders o WHERE o.store_id IN (${ph(ids)}) AND o.modo = 'lima' AND o.status IN (${ph(AGENDADO)}) AND o.created_at > ?
+     ORDER BY o.created_at DESC LIMIT 1500`
+  ).bind(...ids, ...AGENDADO, now() - 21 * DAY).all();
+  const aj = await ajustes(env, ids);
+  const palabras = t.split(/\s+/).filter((w) => w && !/^\d+$/.test(w));
+  const hits = results.filter((o) => {
+    const cel = String(o.celular || '').replace(/\D/g, '');
+    if (num.length >= 3 && (cel.includes(num) || String(o.number) === num.replace(/^0+/, ''))) return true;
+    if (!palabras.length) return false;
+    const n = sinTilde(o.nombre);
+    return palabras.every((w) => n.includes(w));
+  }).slice(0, 12);
+  return hits.map((o) => {
+    let d = diaEntrega(o.ag_at || o.created_at, aj[o.store_id]);
+    if (okDia(o.entrega) && o.entrega > d) d = o.entrega;
+    return filaLima(o, byId[o.store_id], { dia_entrega: d, agendado_at: o.ag_at || o.created_at, motivo: o.no_ent || null, recup: o.recup || null, moto_aviso_at: o.moto_aviso_at || null });
+  });
+}
+
 // Empaque de Lima: cuántos del lote se empacaron (para la pantalla de despacho)
 export async function empaqueLima(env, stores, dia) {
   const { filas, desde, hasta } = await loteLima(env, stores, dia);

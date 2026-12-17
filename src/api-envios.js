@@ -17,7 +17,7 @@ import { shpInstanceFor, shpKeyFor } from './shalompro.js';
 import { leerBoleta, cruzarOlva } from './olva-boleta.js';
 import { guardarPend, resolverPend, marcarPend, listaPend } from './guias-pend.js';
 import { tableroProv, empacar, quitarEmpacados, paraRegistrar } from './empaque-prov.js';
-import { loteLima, tasaMotos, listaMotos, guardarMoto, asignarMoto, quitarMoto, marcarResultado, empaqueLima } from './motorizados.js';
+import { loteLima, tasaMotos, listaMotos, guardarMoto, asignarMoto, quitarMoto, marcarResultado, empaqueLima, buscarLima } from './motorizados.js';
 import { listaRecup, recupManual, avisarLlamada } from './recuperar.js';
 import { buscarDespacho, listarDespacho, porImprimir, prepararEtiquetas, pedidoPorQR, marcarDespacho, diasDespacho, listaFotos, guardarFoto } from './despacho.js';
 import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, linkGuide, candidatosGuia, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
@@ -611,6 +611,11 @@ r.get('/motos/tablero', async (c) => {
   const [lote, motos, tasa] = await Promise.all([loteLima(c.env, stores, dia), listaMotos(c.env, stores, true), tasaMotos(c.env, stores, desde, hasta)]);
   const recup = await listaRecup(c.env, stores);
   return c.json({ ...lote, motos, tasa, tasa_desde: desde, recup });
+});
+// 🔎 Buscar una clienta de Lima para marcar que no recibió o avisarle que el motorizado la llama
+r.get('/motos/buscar', async (c) => {
+  const { stores } = await tiendasMotos(c);
+  return c.json({ lista: await buscarLima(c.env, stores, c.req.query('q') || '') });
 });
 // 🔁 Recuperar: poner el día a mano o darlo por perdido
 r.post('/motos/recuperar', async (c) => {
