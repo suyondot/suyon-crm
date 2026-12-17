@@ -3485,6 +3485,14 @@ try {
         assert.equal((await call('POST', '/api/motos/asignar', { code: qrL, moto_id: smith.id, dia })).ya, true);
         const a2 = await call('POST', '/api/motos/asignar', { code: qrL, moto_id: victor.id, dia });
         assert.equal(a2.antes, 'Smith');
+        // Escanear y elegir después: solo mira, no cambia
+        const vv = await call('POST', '/api/motos/asignar', { code: qrL, ver: true, dia });
+        assert.ok(vv.ver && vv.moto === 'Víctor' && vv.pedido.order_id === lid, JSON.stringify(vv));
+        // Planilla: impresos del día (por la hora de la etiqueta) con su despacho y motorizado
+        const hoyImp = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
+        const ti = await call('GET', `/api/motos/tablero?dia=${hoyImp}`);
+        const im = (ti.impresas || []).find((x) => x.order_id === lid);
+        assert.ok(im && im.desp === 'salio' && im.empaque, 'impreso hoy con check ' + JSON.stringify(ti.impresas).slice(0, 300));
         let t2 = await call('GET', `/api/motos/tablero?dia=${dia}`);
         assert.equal(t2.filas.find((x) => x.order_id === lid).moto, 'Víctor');
         assert.equal(t2.tasa.find((x) => x.nombre === 'Víctor').pendientes, 1);

@@ -305,13 +305,15 @@ function escanearEmpaque() {
 }
 
 /* ---------- 2) 🛵 Motorizados (solo dueños) ---------- */
-const M = { lq: '', busca: [], dia: '', data: null, sel: null, dias: 7, timer: null, firma: '', abiertos: new Set(), content: null };
+const M = { lq: '', busca: [], dia: '', data: null, sel: null, dias: 7, timer: null, firma: '', abiertos: new Set(), content: null, vista: 'planilla' };
+const vistaKey = 'scrm:moto-vista';
 const selKey = 'scrm:moto-sel';
 export async function renderMotos(content) {
   M.content = content;
   if (!M.dia) M.dia = hoyK();
   try {
     M.sel = Number(localStorage.getItem(selKey)) || null;
+    M.vista = localStorage.getItem(vistaKey) || 'planilla';
   } catch {}
   content.innerHTML = '<div class="desp" id="motobox"><div class="cobup"><span class="spin"></span> Cargando pedidos de Lima…</div></div>';
   await cargarM(true);
@@ -325,7 +327,7 @@ export async function renderMotos(content) {
 async function cargarM(forzar) {
   try {
     const d = await H.api('GET', `/motos/tablero?dia=${M.dia}&dias=${M.dias}`);
-    const firma = JSON.stringify([d.filas.map((x) => [x.order_id, x.desp, x.moto_id, x.resultado, x.status, x.moto_aviso_at, x.recup]), d.motos, d.tasa, (d.recup || []).map((x) => [x.order_id, x.recup, x.respondio, x.entrega])]);
+    const firma = JSON.stringify([d.filas.map((x) => [x.order_id, x.desp, x.moto_id, x.resultado, x.status, x.moto_aviso_at, x.recup]), d.motos, d.tasa, (d.recup || []).map((x) => [x.order_id, x.recup, x.respondio, x.entrega]), (d.impresas || []).map((x) => [x.order_id, x.desp, x.moto_id])]);
     if (!forzar && firma === M.firma) return;
     M.firma = firma;
     M.data = d;
@@ -394,9 +396,12 @@ function drawM() {
   }).join('');
   const tasa = (d.tasa || []).map((t) => `<tr><td><b>${e(t.nombre)}</b>${t.activo ? '' : ' <small class="muted">(inactivo)</small>'}</td><td>${t.llevo}</td><td style="color:#2E9E5E">${t.entregados}</td><td style="color:#c0392b">${t.no_entregados}</td><td style="color:#c78a0a">${t.reprogramados}</td><td>${t.pendientes}</td>
     <td><b style="color:${t.tasa == null ? 'inherit' : t.tasa >= 85 ? '#2E9E5E' : t.tasa >= 70 ? '#c78a0a' : '#c0392b'}">${t.tasa == null ? '—' : `${t.tasa}%`}</b></td><td>${sol(t.cobrado)}</td></tr>`).join('');
-  box.innerHTML = `
-    <div class="desphead"><b>Pedidos de Lima del ${e(nomDia(M.dia).toLowerCase() === 'hoy' ? 'día de hoy' : nomDia(M.dia))}</b><span class="desphbtns"><button class="iconbtn sm" data-mmotos>⚙️ Motorizados</button></span></div>
+  const cabeza = `
+    <div class="desphead"><b>Pedidos de Lima del ${e(nomDia(M.dia).toLowerCase() === 'hoy' ? 'día de hoy' : nomDia(M.dia))}</b><span class="desphbtns"><button class="iconbtn sm" data-mxls>⬇️ Descargar Excel</button><button class="iconbtn sm" data-mmotos>⚙️ Motorizados</button></span></div>
     <div class="despdays">${dias.map((k) => `<button class="despday ${k === M.dia ? 'on' : ''}" data-mdia="${k}"><b>${nomDia(k)}</b></button>`).join('')}</div>
+    <div class="seg despvista"><button data-mvista="planilla" aria-pressed="${M.vista === 'planilla'}">📋 Planilla del día</button><button data-mvista="entregas" aria-pressed="${M.vista !== 'planilla'}">🛵 Entregas y recuperar</button></div>`;
+  if (M.vista === 'planilla') box.innerHTML = cabeza + planilla(d);
+  else box.innerHTML = cabeza + `
     <div class="empexpl">${ventana(d)}</div>
     <div class="despcards">
       <div><b>${xs.length}</b><span>Pedidos de hoy</span></div>
@@ -466,6 +471,15 @@ function drawM() {
       M.dia = t.dataset.mdia;
       return cargarM(true);
     }
+    if (t.dataset.mvista) {
+      M.vista = t.dataset.mvista;
+      try {
+        localStorage.setItem(vistaKey, M.vista);
+      } catch {}
+      return drawM();
+    }
+    if (t.hasAttribute('data-mxls')) return descargarExcel(t);
+    if (t.hasAttribute('data-mpick')) return escanearElegir();
     if (t.dataset.msel) {
       M.sel = Number(t.dataset.msel);
       try {
@@ -728,6 +742,212 @@ function editarMotos() {
       H.toast(er.message);
     }
   };
+}
+/* ---------- 📋 Planilla del día (como el Excel del equipo) ---------- */
+const COLMOTO = ['#1f6b3a', '#1f4e9c', '#8a3b12', '#6b2c7a', '#0f6e6e', '#7a5a12'];
+const porDistrito = (a, b) => (a.distrito || '').localeCompare(b.distrito || '', 'es') || (a.nombre || '').localeCompare(b.nombre || '', 'es');
+const esHoy = () => M.dia === hoyK();
+// Hora límite para despachar: corte + 30 min (1:30 p. m. con corte a la 1 p. m.)
+function limiteDespacho(d) {
+  const h = Number(d.corte ?? 13);
+  return Date.parse(`${M.dia}T${String(h).padStart(2, '0')}:30:00-05:00`);
+}
+const horaTxt = (t) => new Date(t).toLocaleTimeString('es-PE', { timeZone: 'America/Lima', hour: 'numeric', minute: '2-digit' });
+function datosPlanilla(d) {
+  const imp = (d.impresas || []).slice().sort(porDistrito);
+  const lim = limiteDespacho(d);
+  const paso = Date.now() >= lim || !esHoy();
+  const listos = imp.filter((x) => x.desp === 'salio' && x.status !== 'cancelado');
+  const noSalen = imp.filter((x) => (x.desp && x.desp !== 'salio') || x.status === 'cancelado');
+  const sinDesp = imp.filter((x) => !x.desp && x.status !== 'cancelado');
+  // Lo que lleva cada motorizado ese día (de la lista del día: también lo impreso otro día)
+  const motos = d.motos.filter((m) => m.activo || d.filas.some((x) => x.moto_id === m.id));
+  const porMoto = motos.map((m, i) => ({ m, color: COLMOTO[i % COLMOTO.length], xs: d.filas.filter((x) => x.moto_id === m.id && x.status !== 'cancelado').sort(porDistrito) })).filter((g) => g.m.activo || g.xs.length);
+  const sinMoto = listos.filter((x) => !d.filas.some((f) => f.order_id === x.order_id && f.moto_id));
+  return { imp, lim, paso, listos, noSalen, sinDesp, porMoto, sinMoto };
+}
+const estDesp = (x) => (x.status === 'cancelado' ? '🚫 Canceló' : x.desp === 'salio' ? '✅ Despachado' : x.desp ? NO_SALE[x.desp] || '❌' : '⏳ Falta');
+function tablaPl(xs, cols, color) {
+  if (!xs.length) return '<p class="muted" style="margin:6px 0">Ninguno.</p>';
+  const head = cols.map((c) => `<th>${c[0]}</th>`).join('');
+  return `<div class="limatbl pltbl"><table><thead><tr${color ? ` style="background:${color};color:#fff"` : ''}>${head}</tr></thead><tbody>${xs.map((x) => `<tr class="${x.desp === 'salio' ? 'pl-ok' : x.desp || x.status === 'cancelado' ? 'pl-no' : 'pl-falta'}">${cols.map((c) => `<td>${c[1](x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+const C_DIS = ['Distrito', (x) => e(x.distrito || '—')];
+const C_CLI = ['Cliente', (x) => `<b>${e(x.nombre)}</b>`];
+const C_PED = ['Pedido', (x) => `<span title="${e(x.pedido)}">${e(x.empaque || x.pedido)}</span>`];
+const C_PRE = ['Cobrar', (x) => sol(x.cobrar)];
+const C_NUM = ['#', (x) => `#${x.number}`];
+function planilla(d) {
+  const P = datosPlanilla(d);
+  const lim = horaTxt(P.lim);
+  const nMoto = (x) => d.filas.find((f) => f.order_id === x.order_id)?.moto || x.moto || '';
+  const despTit = P.paso ? `⚠️ Impresos que NO se despacharon (${P.sinDesp.length})` : `⏳ Impresos por despachar (${P.sinDesp.length}) · hasta las ${lim}`;
+  const motoTabla = (g) => {
+    const cob = g.xs.reduce((s, x) => s + x.cobrar, 0);
+    return `<div class="plmoto"><div class="plmotot" style="background:${g.color}">${e(g.m.nombre.toUpperCase())} · ${g.xs.length} · ${sol(cob)}</div>
+      ${tablaPl(g.xs, [C_DIS, C_CLI, C_PED, C_PRE, ['Tarifa', () => ''], ['Nota', (x) => e(x.resultado ? (RES[x.resultado] || [''])[0] : '')]], g.color)}
+      <button class="iconbtn sm" data-mcopy="${g.m.id}">📋 Copiar lista para ${e(g.m.nombre)}</button></div>`;
+  };
+  return `
+    <div class="empexpl">Todo sale solo: lo que se imprime, lo que el equipo pasa por la cámara de empaque (✅ despachado) y para qué motorizado va cada paquete. Se actualiza cada 30 segundos.</div>
+    <div class="despcards">
+      <div><b>${P.imp.length}</b><span>🖨️ Impresos hoy</span></div>
+      <div class="ok"><b>${P.listos.length}</b><span>✅ Despachados</span></div>
+      <div class="${P.sinDesp.length ? (P.paso ? 'bad' : 'warn') : ''}"><b>${P.sinDesp.length}</b><span>${P.paso ? '⚠️ No despachados' : '⏳ Por despachar'}</span></div>
+      <div class="${P.noSalen.length ? 'bad' : ''}"><b>${P.noSalen.length}</b><span>❌ Sin stock / no salen</span></div>
+      <div class="${P.sinMoto.length ? 'warn' : 'ok'}"><b>${P.sinMoto.length}</b><span>🛵 Listos sin motorizado</span></div>
+    </div>
+
+    <div class="despsep" style="color:inherit">1️⃣ 🖨️ Impresos del día (${P.imp.length})</div>
+    ${tablaPl(P.imp, [C_DIS, C_CLI, C_PED, C_PRE, ['Despacho', (x) => estDesp(x)], ['Impreso', (x) => horaTxt(x.etiqueta_at)], C_NUM], '#5b2333')}
+
+    <div class="plgrid">
+      <div><div class="despsep">${despTit}</div>
+        <small class="muted">${P.paso ? 'Se imprimieron pero nadie les pasó el QR de empaque. Si ya están armados, pásales el QR en Despacho → 🛵 Lima → 📦 Empacar Lima.' : `Después de las ${lim} los que sigan sin check pasan a «No despachados».`}</small>
+        ${tablaPl(P.sinDesp, [C_DIS, C_CLI, C_PED, C_PRE, C_NUM])}</div>
+      <div><div class="despsep">❌ Sin stock / no salen (${P.noSalen.length})</div>
+        <small class="muted">Lo que el equipo marcó en el escáner (falta stock, canceló, reprogramado).</small>
+        ${tablaPl(P.noSalen, [C_DIS, C_CLI, C_PED, ['Motivo', (x) => `${estDesp(x)}${x.desp_nota ? ` · ${e(x.desp_nota)}` : ''}`], C_NUM])}</div>
+    </div>
+
+    <div class="despsep" style="color:#2E9E5E">2️⃣ ✅ Despachados · listos para salir (${P.listos.length})</div>
+    <div class="limasel"><button class="iconbtn btn-solid despscan" data-mpick>📷 Pasar QR y elegir motorizado</button>
+      <small class="muted">Pasa cada paquete por la cámara y toca para quién va (${P.porMoto.map((g) => e(g.m.nombre)).join(' o ') || 'agrega tus motorizados en ⚙️'}). Abajo se arma la lista de cada uno.${P.sinMoto.length ? ` <b>${P.sinMoto.length} todavía sin motorizado.</b>` : ''}</small></div>
+    ${tablaPl(P.listos, [C_DIS, C_CLI, C_PED, C_PRE, ['Motorizado', (x) => (nMoto(x) ? `🛵 ${e(nMoto(x))}` : '<b style="color:#c78a0a">— falta</b>')], C_NUM], '#2E9E5E')}
+
+    <div class="despsep" style="color:inherit">3️⃣ 🛵 Lo que lleva cada motorizado · ${e(nomDia(M.dia))}</div>
+    <div class="plmotos">${P.porMoto.map(motoTabla).join('') || '<p class="muted">Agrega tus motorizados en ⚙️ Motorizados.</p>'}</div>`;
+}
+function escanearElegir() {
+  const motos = () => M.data.motos.filter((m) => m.activo);
+  const cuenta = () => motos().map((m, i) => `<span class="chip" style="border-color:${COLMOTO[i % COLMOTO.length]}">🛵 ${e(m.nombre)} <span class="n">${M.data.filas.filter((x) => x.moto_id === m.id).length}</span></span>`).join('');
+  let actual = null;
+  abrirCamara({
+    titulo: '🛵 Pasa el QR y elige el motorizado',
+    arriba: `<div class="limachips">${cuenta()}</div><div class="empcont">Pasa un paquete por la cámara y toca para quién va.</div>`,
+    alCerrar: () => cargarM(true),
+    onClick: async (t, ov) => {
+      if (!t.dataset.pick || !actual) return;
+      const code = actual;
+      const mid = Number(t.dataset.pick);
+      ov.querySelectorAll('[data-pick]').forEach((b) => (b.disabled = true));
+      try {
+        const r = await H.api('POST', '/motos/asignar', { code, moto_id: mid, dia: M.dia });
+        const p = r.pedido || {};
+        const f = M.data.filas.find((x) => x.order_id === p.order_id);
+        const m = motos().find((x) => x.id === mid);
+        if (f && m) {
+          f.moto_id = m.id;
+          f.moto = m.nombre;
+        } else if (m && p.order_id) M.data.filas.push({ ...p, moto_id: m.id, moto: m.nombre });
+        pito(!r.aviso);
+        ov.querySelector('.plpick')?.remove();
+        nota(ov, r.aviso ? `<div class="empok mal">⚠️ #${p.number} ${e(p.nombre)} · ${e(r.aviso)}</div>` : `<div class="empok">🛵 #${p.number} <b>${e(p.nombre)}</b> · ${e(p.distrito || '')} → <b>${e(r.moto)}</b>${r.antes ? ` (antes ${e(r.antes)})` : ''}</div>`);
+        ov.querySelector('.limatop .limachips').innerHTML = cuenta();
+        actual = null;
+      } catch (er) {
+        pito(false);
+        ov.querySelectorAll('[data-pick]').forEach((b) => (b.disabled = false));
+        H.toast(er.message);
+      }
+    },
+    onCode: async (code, ov) => {
+      try {
+        const r = await H.api('POST', '/motos/asignar', { code, ver: true, dia: M.dia });
+        const p = r.pedido || {};
+        ov.querySelector('.plpick')?.remove();
+        if (r.aviso) {
+          pito(false);
+          actual = null;
+          return nota(ov, `<div class="empok mal">⚠️ #${p.number || ''} ${e(p.nombre || '')} · ${e(r.aviso)}</div>`);
+        }
+        actual = code;
+        pito(true);
+        ov.querySelector('.limatop').insertAdjacentHTML('beforeend', `<div class="plpick"><div><b>#${p.number} ${e(p.nombre)} ${e(p.apellido || '')}</b> · ${e(p.distrito || '')} · ${e(p.empaque || p.pedido || '')} · cobrar ${sol(p.cobrar)}${r.moto ? `<br><small>Ahora va con <b>${e(r.moto)}</b></small>` : ''}</div>
+          <div class="plpickb">${motos().map((m, i) => `<button class="iconbtn" data-pick="${m.id}" style="background:${COLMOTO[i % COLMOTO.length]};color:#fff;border-color:transparent">🛵 ${e(m.nombre)}</button>`).join('')}</div></div>`);
+      } catch (er) {
+        pito(false);
+        nota(ov, `<div class="empok mal">⚠️ ${e(er.message)}</div>`);
+      }
+    },
+  });
+}
+// ⬇️ Excel con los 3 bloques y una tabla por motorizado (lado a lado), como el que armaba el equipo a mano
+async function descargarExcel(btn) {
+  btn.disabled = true;
+  try {
+    await cargarJS('https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js', 'XLSX');
+    const X = window.XLSX;
+    const d = M.data;
+    const P = datosPlanilla(d);
+    const rows = [];
+    const estilos = [];
+    const merges = [];
+    const put = (r, c, v, s) => {
+      rows[r] = rows[r] || [];
+      rows[r][c] = v;
+      if (s) estilos.push([r, c, s]);
+    };
+    const borde = { top: { style: 'thin', color: { rgb: '999999' } }, bottom: { style: 'thin', color: { rgb: '999999' } }, left: { style: 'thin', color: { rgb: '999999' } }, right: { style: 'thin', color: { rgb: '999999' } } };
+    const celda = { border: borde, alignment: { horizontal: 'center', vertical: 'center' }, font: { sz: 10 } };
+    const head = (rgb) => ({ ...celda, fill: { fgColor: { rgb } }, font: { bold: true, color: { rgb: 'FFFFFF' }, sz: 10 } });
+    const titulo = (rgb) => ({ ...celda, fill: { fgColor: { rgb } }, font: { bold: true, color: { rgb: 'FFFFFF' }, sz: 13 } });
+    // Una tabla en (r, c): título + cabeceras + filas
+    const tabla = (r, c, tit, rgb, cols, xs, pinta) => {
+      const n = cols.length;
+      put(r, c, tit, titulo(rgb));
+      for (let k = 1; k < n; k++) put(r, c + k, '', titulo(rgb));
+      merges.push({ s: { r, c }, e: { r, c: c + n - 1 } });
+      cols.forEach((h, k) => put(r + 1, c + k, h[0], head(rgb)));
+      xs.forEach((x, i) => {
+        const fill = pinta?.(x);
+        cols.forEach((h, k) => put(r + 2 + i, c + k, h[1](x), fill ? { ...celda, fill: { fgColor: { rgb: fill } } } : celda));
+      });
+      return r + 2 + xs.length;
+    };
+    const fecha = new Date(`${M.dia}T12:00:00-05:00`).toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' }).toUpperCase();
+    put(0, 1, fecha, { font: { bold: true, sz: 12 }, fill: { fgColor: { rgb: 'D9E2F3' } }, border: borde, alignment: { horizontal: 'center' } });
+    put(0, 2, '', { fill: { fgColor: { rgb: 'D9E2F3' } }, border: borde });
+    merges.push({ s: { r: 0, c: 1 }, e: { r: 0, c: 2 } });
+    const B = [['Distrito', (x) => x.distrito || ''], ['Cliente', (x) => x.nombre || ''], ['Pedido', (x) => x.empaque || x.pedido || ''], ['Precio', (x) => Number(x.cobrar) || 0]];
+    const estado = (x) => estDesp(x).replace(/^[^\p{L}]+/u, '');
+    const moto = (x) => d.filas.find((f) => f.order_id === x.order_id)?.moto || x.moto || '';
+    // Bloque 1: impresos con su despacho
+    let r = tabla(2, 1, `IMPRESOS DEL DÍA · ${P.imp.length}`, '5B2333', [...B, ['Despacho', estado], ['Motorizado', moto], ['Pedido #', (x) => x.number]], P.imp, (x) => (x.desp === 'salio' ? 'E2F0D9' : x.desp || x.status === 'cancelado' ? 'F8CBAD' : 'FFF2CC'));
+    // Bloque 2: no despachados y sin stock, lado a lado
+    const r2 = r + 2;
+    const fin1 = tabla(r2, 1, `${P.paso ? 'NO DESPACHADOS' : 'POR DESPACHAR'} · ${P.sinDesp.length}`, 'C78A0A', [...B, ['Pedido #', (x) => x.number]], P.sinDesp);
+    const fin2 = tabla(r2, 8, `SIN STOCK / NO SALEN · ${P.noSalen.length}`, 'C0392B', [...B, ['Motivo', (x) => `${estado(x)}${x.desp_nota ? ` (${x.desp_nota})` : ''}`]], P.noSalen);
+    // Bloque 3: una tabla por motorizado, lado a lado (Distrito, Cliente, Pedido, Precio, Tarifa, Nota)
+    const r3 = Math.max(fin1, fin2) + 2;
+    put(r3, 1, `${nomDia(M.dia).toUpperCase()} · MOTORIZADOS`, { font: { bold: true, sz: 12 }, fill: { fgColor: { rgb: 'D9E2F3' } }, border: borde, alignment: { horizontal: 'center' } });
+    put(r3, 2, '', { fill: { fgColor: { rgb: 'D9E2F3' } }, border: borde });
+    merges.push({ s: { r: r3, c: 1 }, e: { r: r3, c: 2 } });
+    P.porMoto.forEach((g, i) => {
+      const c0 = 1 + i * 7;
+      const fin = tabla(r3 + 2, c0, g.m.nombre.toUpperCase(), g.color.replace('#', '').toUpperCase(), [...B, ['Tarifa', () => ''], ['Nota', (x) => (x.resultado ? (RES[x.resultado] || [''])[0].replace(/^[^\p{L}]+/u, '') : '')]], g.xs);
+      put(fin, c0 + 2, 'TOTAL', { ...celda, font: { bold: true, sz: 10 } });
+      put(fin, c0 + 3, g.xs.reduce((s, x) => s + (Number(x.cobrar) || 0), 0), { ...celda, font: { bold: true, sz: 10 } });
+    });
+    const W = Math.max(...rows.map((x) => (x ? x.length : 0)));
+    for (let k = 0; k < rows.length; k++) {
+      rows[k] = rows[k] || [];
+      for (let c = 0; c < W; c++) if (rows[k][c] === undefined) rows[k][c] = '';
+    }
+    const ws = X.utils.aoa_to_sheet(rows);
+    for (const [rr, cc, st] of estilos) {
+      const ref = X.utils.encode_cell({ r: rr, c: cc });
+      if (ws[ref]) ws[ref].s = st;
+    }
+    ws['!merges'] = merges;
+    ws['!cols'] = Array.from({ length: W }, (_, c) => ({ wch: c === 0 || c === 7 || c === 14 ? 3 : [16, 12, 22, 8, 14, 12][(c - 1) % 7] || 12 }));
+    const wb = X.utils.book_new();
+    X.utils.book_append_sheet(wb, ws, nomDia(M.dia).slice(0, 28) || 'Lima');
+    X.writeFile(wb, `Lima ${M.dia}.xlsx`);
+  } catch (er) {
+    H.toast(`No se pudo armar el Excel: ${er.message}`);
+  }
+  btn.disabled = false;
 }
 function copiarLista(motoId) {
   const m = motoDe(motoId);

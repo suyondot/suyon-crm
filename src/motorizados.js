@@ -221,12 +221,12 @@ export async function tasaMotos(env, stores, desde, hasta) {
 }
 
 // 📷 Escanear para un motorizado: el QR del paquete → ese pedido va con ese motorizado ese día
-export async function asignarMoto(env, stores, { code, moto_id, dia }, userId) {
+export async function asignarMoto(env, stores, { code, moto_id, dia, ver }, userId) {
   const qr = limpiarQR(code);
   if (qr.length < 4) return { error: 'Ese código no es de una etiqueta.' };
   const ids = stores.map((s) => s.id);
   const moto = (await listaMotos(env, stores)).find((m) => m.id === Number(moto_id));
-  if (!moto) return { error: 'Elige primero el motorizado.' };
+  if (!moto && !ver) return { error: 'Elige primero el motorizado.' };
   const o = await env.DB.prepare(`SELECT * FROM orders WHERE qr = ? AND store_id IN (${ph(ids)})`).bind(qr, ...ids).first();
   if (!o) return { error: `El código ${qr} no es de un pedido de tus tiendas.` };
   const st = stores.find((s) => s.id === o.store_id);
@@ -240,6 +240,8 @@ export async function asignarMoto(env, stores, { code, moto_id, dia }, userId) {
   }
   const d = okDia(dia) ? dia : localDay(now(), TZ);
   const v = await env.DB.prepare('SELECT v.*, m.nombre AS moto FROM moto_viajes v LEFT JOIN motorizados m ON m.id = v.moto_id WHERE v.order_id = ? AND v.dia = ?').bind(o.id, d).first();
+  // Solo ver (escanear y elegir el motorizado después): no asigna nada
+  if (ver) return { pedido, ver: true, moto: v?.moto || null, moto_id: v?.moto_id || null };
   if (v?.moto_id === moto.id) return { pedido, ya: true, moto: moto.nombre };
   const t = now();
   if (v) {
@@ -330,26 +332,36 @@ export async function buscarLima(env, stores, q) {
 }
 
 // Empaque de Lima: cuántos del lote se empacaron (para la pantalla de despacho)
+// Pedidos de Lima impresos ese día (por la hora de la etiqueta), sean o no del lote, con su motorizado de ese día
+export async function impresasLima(env, stores, dia) {
+  const ids = stores.map((s) => s.id);
+  if (!ids.length) return [];
+  const byId = Object.fromEntries(stores.map((s) => [s.id, s]));
+  const ini = Date.parse(`${dia}T00:00:00-05:00`);
+  const { results } = await env.DB.prepare(
+    `SELECT o.*, (SELECT MIN(e.created_at) FROM order_events e WHERE e.order_id = o.id AND (
+        (e.kind = 'estado' AND e.detail LIKE '%→ Confirmado%') OR (e.kind = 'creado' AND e.detail LIKE '%Confirmado%'))) AS ag_at,
+       v.moto_id AS v_moto, v.resultado AS v_res, v.nota AS v_nota, m.nombre AS v_moto_nombre
+     FROM orders o LEFT JOIN moto_viajes v ON v.order_id = o.id AND v.dia = ? LEFT JOIN motorizados m ON m.id = v.moto_id
+     WHERE o.store_id IN (${ph(ids)}) AND o.modo = 'lima' AND o.etiqueta_at >= ? AND o.etiqueta_at < ?
+     ORDER BY o.etiqueta_at LIMIT 1000`
+  ).bind(dia, ...ids, ini, ini + DAY).all();
+  return results.map((o) => {
+    const f = filaLima(o, byId[o.store_id], { agendado_at: o.ag_at || o.created_at });
+    return {
+      order_id: f.order_id, store_id: f.store_id, chat_id: f.chat_id, tienda: f.tienda, number: f.number, nombre: f.nombre, apellido: f.apellido,
+      distrito: f.distrito, direccion: f.direccion, referencia: f.referencia, celular: f.celular, pedido: f.pedido, empaque: f.empaque,
+      total: f.total, adelanto: f.adelanto, cobrar: f.cobrar,
+      desp: o.desp || null, desp_at: o.desp_at || null, desp_nota: o.desp_nota || '', etiqueta_at: o.etiqueta_at,
+      agendado_at: o.ag_at || o.created_at, status: o.status, moto_id: o.v_moto || null, moto: o.v_moto_nombre || '', resultado: o.v_res || null, res_nota: o.v_nota || '',
+    };
+  });
+}
+
 export async function empaqueLima(env, stores, dia) {
   const { filas, desde, hasta } = await loteLima(env, stores, dia);
   const vivas = filas.filter((x) => x.status !== 'entregado' || x.moto_id);
-  // Impresas ese día (por la hora de la etiqueta), sean o no del lote: para ver cuántas se escanearon
-  const ids = stores.map((s) => s.id);
-  const byId = Object.fromEntries(stores.map((s) => [s.id, s]));
-  const ini = Date.parse(`${dia}T00:00:00-05:00`);
-  let impresas = [];
-  if (ids.length) {
-    const { results } = await env.DB.prepare(
-      `SELECT o.*, (SELECT MIN(e.created_at) FROM order_events e WHERE e.order_id = o.id AND (
-          (e.kind = 'estado' AND e.detail LIKE '%→ Confirmado%') OR (e.kind = 'creado' AND e.detail LIKE '%Confirmado%'))) AS ag_at
-       FROM orders o WHERE o.store_id IN (${ph(ids)}) AND o.modo = 'lima' AND o.etiqueta_at >= ? AND o.etiqueta_at < ?
-       ORDER BY o.etiqueta_at LIMIT 1000`
-    ).bind(...ids, ini, ini + DAY).all();
-    impresas = results.map((o) => {
-      const f = filaLima(o, byId[o.store_id], { agendado_at: o.ag_at || o.created_at });
-      return { order_id: f.order_id, store_id: f.store_id, tienda: f.tienda, number: f.number, nombre: f.nombre, apellido: f.apellido, distrito: f.distrito, pedido: f.pedido, empaque: f.empaque, desp: o.desp || null, desp_at: o.desp_at || null, desp_nota: o.desp_nota || '', etiqueta_at: o.etiqueta_at, agendado_at: o.ag_at || o.created_at, status: o.status };
-    });
-  }
+  const impresas = await impresasLima(env, stores, dia);
   return {
     dia,
     desde,
