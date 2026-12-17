@@ -1659,6 +1659,10 @@ try {
     const cg = await call('GET', `/api/control-guias?desde=${hoy}&hasta=${hoy}`);
     assert.ok(cg.tiendas.length === 1 && cg.tiendas[0].id === store.id && Array.isArray(cg.filas), JSON.stringify(cg).slice(0, 300));
     assert.equal((await call('PUT', '/api/me/mis-tiendas', { ids: [] })).user.mis_tiendas, null);
+    // Orden propio de la lista de tiendas (ids ajenos se ignoran; vacío = orden de siempre)
+    const ot = await call('PUT', '/api/me/orden-tiendas', { ids: [store.id, 999999] });
+    assert.deepEqual(ot.user.orden_tiendas, [store.id]);
+    assert.equal((await call('PUT', '/api/me/orden-tiendas', { ids: [] })).user.orden_tiendas, null);
     // Reportes de todas mis tiendas juntas: resumen, dinero y embudo
     const rt = await call('GET', `/api/reportes-total?tipo=resumen&desde=${hoy}&hasta=${hoy}`);
     assert.ok(rt.tiendas.some((x) => x.id === store.id && !x.error), JSON.stringify(rt.tiendas));

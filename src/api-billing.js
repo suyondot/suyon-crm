@@ -594,7 +594,13 @@ r.get('/admin/shalom-transito', async (c) => {
     ).bind(...part).all();
     for (const o of results) pedidos[o.guia] = o;
   }
-  const lista = items.map((x) => ({ guia: String(x.guideNumber), codigo: x.code, fecha: x.shippingDate, destino: x.destination?.name, pedido: pedidos[String(x.guideNumber)] || null }));
+  const crudo = c.req.query('crudo');
+  const lista = items.map((x) => ({ guia: String(x.guideNumber), codigo: x.code, fecha: x.shippingDate, destino: x.destination?.name, pedido: pedidos[String(x.guideNumber)] || null, ...(crudo && crudo.split(',').includes(String(x.guideNumber)) ? { crudo: x } : {}) }));
+  // Detalle de rastreo (lo que Shalom muestra de esa guía), solo para las pedidas en ?crudo=
+  if (crudo) for (const it of lista.filter((x) => x.crudo)) {
+    const r1 = await shpCall(c.env, inst.key, 'POST', '/track', { orderNumber: it.guia, orderCode: String(it.codigo || '').toUpperCase(), instanceId: inst.instanceId });
+    it.track = r1.data || shpError(r1);
+  }
   return c.json({ paginas: last, total: lista.length, sin_pedido: lista.filter((x) => !x.pedido), lista });
 });
 r.post('/admin/shalom-recibidas', async (c) => {

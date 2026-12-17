@@ -87,7 +87,7 @@ async function mePayload(c) {
   const demos = demosRow?.n || 0;
   const soporte = plan?.contact || null;
   return {
-    user: { id: a.user.id, name: a.user.name, email: a.user.email, is_admin: !!a.user.is_admin, email_ok: a.user.email_ok !== 0, mis_tiendas: (() => { try { const x = JSON.parse(a.user.mis_tiendas || 'null'); return Array.isArray(x) ? x : null; } catch { return null; } })() },
+    user: { id: a.user.id, name: a.user.name, email: a.user.email, is_admin: !!a.user.is_admin, email_ok: a.user.email_ok !== 0, mis_tiendas: (() => { try { const x = JSON.parse(a.user.mis_tiendas || 'null'); return Array.isArray(x) ? x : null; } catch { return null; } })(), orden_tiendas: (() => { try { const x = JSON.parse(a.user.orden_tiendas || 'null'); return Array.isArray(x) ? x : null; } catch { return null; } })() },
     demos_nuevas: demos,
     ia_saldo: iaSaldo,
     soporte,
@@ -249,6 +249,21 @@ api.put('/me/mis-tiendas', async (c) => {
   const ids = Array.isArray(b.ids) ? [...new Set(b.ids.map(Number).filter((x) => ok.has(x)))] : [];
   a.user.mis_tiendas = ids.length ? JSON.stringify(ids) : null;
   await c.env.DB.prepare('UPDATE users SET mis_tiendas = ? WHERE id = ?').bind(a.user.mis_tiendas, a.user.id).run();
+  olvidarSesiones(a.user.id);
+  return c.json(await mePayload(c));
+});
+
+// (17 dic) Orden propio de la lista de tiendas (selector de arriba). Vacío = el orden de siempre (por empresa).
+api.put('/me/orden-tiendas', async (c) => {
+  const a = await loadAccess(c);
+  let b = {};
+  try {
+    b = await c.req.json();
+  } catch {}
+  const ok = new Set(a.stores.map((s) => s.id));
+  const ids = Array.isArray(b.ids) ? [...new Set(b.ids.map(Number).filter((x) => ok.has(x)))] : [];
+  a.user.orden_tiendas = ids.length ? JSON.stringify(ids) : null;
+  await c.env.DB.prepare('UPDATE users SET orden_tiendas = ? WHERE id = ?').bind(a.user.orden_tiendas, a.user.id).run();
   olvidarSesiones(a.user.id);
   return c.json(await mePayload(c));
 });

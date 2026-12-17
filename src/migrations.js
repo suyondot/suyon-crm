@@ -1140,6 +1140,15 @@ export const MIGRATIONS = [
     // 16 dic 2026: tokens (cifrados) de los portafolios, cuentas publicitarias y último resumen del gasto leído
     sql: [`ALTER TABLE companies ADD COLUMN meta_ads TEXT`],
   },
+  {
+    id: 71,
+    name: 'orden propio de las tiendas',
+    // 17 dic 2026: cada persona ordena su lista de tiendas (selector de arriba). Angelo pidió el suyo.
+    sql: [
+      `ALTER TABLE users ADD COLUMN orden_tiendas TEXT`,
+      `UPDATE users SET orden_tiendas = '[10,4,11,8,13]' WHERE lower(email) = 'suyonangelo@gmail.com'`,
+    ],
+  },
 ];
 
 let ready = null;

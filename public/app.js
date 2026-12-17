@@ -852,6 +852,18 @@ function updateTitle() {
   document.title = total ? `(${total}) Control Total` : 'Control Total';
 }
 
+// (17 dic) Cada persona puede ordenar sus tiendas a mano (users.orden_tiendas). Con orden propio la lista va
+// de arriba hacia abajo en ese orden, sin separar por empresa; las tiendas nuevas van al final.
+function tiendasEnOrden() {
+  const base = S.me.companies.flatMap((co) => S.me.stores.filter((s) => s.company_id === co.id));
+  const resto = S.me.stores.filter((s) => !base.includes(s));
+  const todas = [...base, ...resto];
+  const orden = S.me.user.orden_tiendas;
+  if (!orden?.length) return null;
+  const pos = new Map(orden.map((id, i) => [id, i]));
+  return [...todas].sort((a, b) => (pos.has(a.id) ? pos.get(a.id) : 1e6 + todas.indexOf(a)) - (pos.has(b.id) ? pos.get(b.id) : 1e6 + todas.indexOf(b)));
+}
+
 function drawStoreMenu() {
   let el = $('#storelayer');
   if (!el) {
@@ -861,16 +873,34 @@ function drawStoreMenu() {
   }
   if (!S.storeMenu || !S.me) return (el.innerHTML = '');
   const canAdd = S.me.companies.some((c) => c.role === 'dueno' || c.role === 'tienda');
-  el.innerHTML = `<div class="scrim" data-act="closestores"></div><div class="storepanel" role="dialog" aria-label="Tiendas">
-    ${S.me.companies.map((co) => {
-      const list = S.me.stores.filter((s) => s.company_id === co.id);
-      if (!list.length && co.role !== 'dueno') return '';
-      return `<h4>${esc(co.name)}</h4>${list.map((s) => `<button class="storeopt" data-store="${s.id}" aria-current="${s.id === S.storeId}">
+  const opt = (s) => `<button class="storeopt" data-store="${s.id}" aria-current="${s.id === S.storeId}">
         <span class="sm" style="background:${esc(s.color)}">${esc(initials(s.name))}</span>
         <span><b>${esc(s.name)}</b><span class="mono">${esc(s.phone_display || 'Sin número')}</span></span>
         ${S.unread[s.id] ? `<span class="unread">${S.unread[s.id]}</span>` : `<span class="st ${s.status === 'activo' ? 'st-on' : 'st-off'}">${s.status === 'activo' ? 'Activo' : 'Pendiente'}</span>`}
-      </button>`).join('') || '<p class="note" style="margin:2px 8px 6px">Sin tiendas todavía</p>'}`;
+      </button>`;
+  if (S.ordenTiendas) {
+    const byId = new Map(S.me.stores.map((s) => [s.id, s]));
+    el.innerHTML = `<div class="scrim" data-act="closestores"></div><div class="storepanel" role="dialog" aria-label="Ordenar tiendas">
+      <h4>Ordena tus tiendas</h4><p class="note" style="margin:0 8px 6px">Toca ▲ o ▼ para subir o bajar. La de arriba va primero.</p>
+      ${S.ordenTiendas.map((id, i) => {
+        const s = byId.get(id);
+        return `<div class="storeord"><span class="sm" style="background:${esc(s.color)}">${esc(initials(s.name))}</span>
+          <span><b>${i + 1}. ${esc(s.name)}</b><span class="mono">${esc(s.phone_display || 'Sin número')}</span></span>
+          <span class="ordbtns"><button class="iconbtn" data-act="ordup" data-i="${i}" ${i ? '' : 'disabled'} aria-label="Subir">▲</button><button class="iconbtn" data-act="orddown" data-i="${i}" ${i < S.ordenTiendas.length - 1 ? '' : 'disabled'} aria-label="Bajar">▼</button></span></div>`;
+      }).join('')}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="send" data-act="ordsave">Guardar orden</button><button class="iconbtn" data-act="ordcancel">Cancelar</button>
+      ${S.me.user.orden_tiendas?.length ? '<button class="iconbtn" data-act="ordreset">Volver al orden de siempre</button>' : ''}</div>
+    </div>`;
+    return;
+  }
+  const propio = tiendasEnOrden();
+  el.innerHTML = `<div class="scrim" data-act="closestores"></div><div class="storepanel" role="dialog" aria-label="Tiendas">
+    ${propio ? `<h4>Tus tiendas</h4>${propio.map(opt).join('')}` : S.me.companies.map((co) => {
+      const list = S.me.stores.filter((s) => s.company_id === co.id);
+      if (!list.length && co.role !== 'dueno') return '';
+      return `<h4>${esc(co.name)}</h4>${list.map(opt).join('') || '<p class="note" style="margin:2px 8px 6px">Sin tiendas todavía</p>'}`;
     }).join('')}
+    ${S.me.stores.length > 1 ? '<button class="addstore" data-act="ordedit">↕️ Ordenar mis tiendas</button>' : ''}
     ${canAdd ? '<button class="addstore" data-act="addstore">+ Agregar nueva tienda</button>' : ''}
   </div>`;
 }
@@ -3181,7 +3211,29 @@ document.addEventListener('click', async (e) => {
       return drawStoreMenu();
     case 'closestores':
       S.storeMenu = false;
+      S.ordenTiendas = null;
       return drawStoreMenu();
+    case 'ordedit':
+      S.ordenTiendas = (tiendasEnOrden() || S.me.companies.flatMap((co) => S.me.stores.filter((s) => s.company_id === co.id)).concat(S.me.stores.filter((s) => !S.me.companies.some((co) => co.id === s.company_id)))).map((s) => s.id);
+      return drawStoreMenu();
+    case 'ordup':
+    case 'orddown': {
+      const i = Number(t.dataset.i), j = d.act === 'ordup' ? i - 1 : i + 1;
+      const o = S.ordenTiendas;
+      if (o && j >= 0 && j < o.length) [o[i], o[j]] = [o[j], o[i]];
+      return drawStoreMenu();
+    }
+    case 'ordcancel':
+      S.ordenTiendas = null;
+      return drawStoreMenu();
+    case 'ordsave':
+    case 'ordreset': {
+      const ids = d.act === 'ordsave' ? S.ordenTiendas : [];
+      S.ordenTiendas = null;
+      setMe(await api('PUT', '/me/orden-tiendas', { ids }));
+      drawStoreMenu();
+      return toast(ids.length ? 'Orden guardado' : 'Volvió al orden de siempre');
+    }
     case 'addstore':
       S.storeMenu = false;
       drawStoreMenu();
