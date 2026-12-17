@@ -143,7 +143,7 @@ function draw(content) {
   const impresas = tod.filter((x) => x.etiqueta_at);
   const ult = impresas.sort((a, b) => b.agendado_at - a.agendado_at)[0] || null;
   const faltan = tod.filter((x) => sinEtiqueta(x) && (!ult || x.agendado_at > ult.agendado_at)).sort((a, b) => b.agendado_at - a.agendado_at);
-  const sueltas = ult ? tod.filter((x) => sinEtiqueta(x) && x.agendado_at < ult.agendado_at).length : 0;
+  const sueltas = ult ? (D.data?.lista || []).filter((x) => sinEtiqueta(x) && x.agendado_at < ult.agendado_at).length : 0;
   D.faltan = faltan;
   const hhmm = (t) => new Date(t).toLocaleTimeString('es-PE', { timeZone: 'America/Lima', hour: 'numeric', minute: '2-digit' });
   const btnFaltan = faltan.length ? `<button class="iconbtn btn-solid" data-dfaltan>🖨️ Imprimir las ${faltan.length} que faltan (de aquí para arriba)</button>` : '';
@@ -202,7 +202,7 @@ function draw(content) {
     <div class="despult" style="margin:10px 0;padding:10px 12px;border-radius:10px;background:var(--surface);border:1px solid var(--line,#ddd)">
       ${ult ? `🏷️ <b>Última impresa:</b> #${ult.number} ${e(ult.nombre || '')} (agendado ${hhmm(ult.agendado_at)}, impresa ${hhmm(ult.etiqueta_at)}). ${faltan.length ? `Faltan <b>${faltan.length}</b> de ahí para arriba.` : '✅ Todas las de arriba ya están impresas.'} <button class="iconbtn sm" data-dirult>📍 Ver dónde quedó</button>` : `🏷️ Todavía no se imprimió ninguna${faltan.length ? `: faltan <b>${faltan.length}</b>.` : '.'}`}
       ${btnFaltan ? `<div style="margin-top:8px">${btnFaltan}</div>` : ''}
-      ${sueltas ? `<div style="margin-top:6px;color:#b45309">⚠️ Hay ${sueltas} más abajo de la línea sin etiqueta (agendadas antes). Revisa si salen hoy.</div>` : ''}
+      ${sueltas ? `<div style="margin-top:6px;color:#b45309">⚠️ De este día hay ${sueltas} más abajo de la línea sin etiqueta (agendadas antes). Revisa si salen hoy.</div>` : ''}
     </div>
     <div class="despprint">
       <button class="iconbtn btn-solid" data-dprint ${nsel ? '' : 'disabled'}>🖨️ Imprimir ${nsel} etiqueta${nsel === 1 ? '' : 's'}</button>
