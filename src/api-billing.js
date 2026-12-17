@@ -617,6 +617,67 @@ r.get('/admin/shalom-voucher', async (c) => {
   if (!res.ok) return c.json({ ok: false, status: res.status, type: res.type, error: res.error || new TextDecoder().decode(res.bytes || new Uint8Array()).slice(0, 500) }, 502);
   return new Response(res.bytes, { headers: { 'content-type': res.type || 'image/jpeg' } });
 });
+// (17 dic) Guía hecha a mano en el mostrador de Shalom → se pone en su pedido, se baja su guía virtual (ticket oficial)
+// y se le manda a la clienta. Si el pedido tenía otra guía (virtual que no se usó), la reemplaza y le dice que esta es la buena.
+// Sin run solo muestra el pedido.
+r.post('/admin/guia-mostrador', async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const b = await body(c);
+  const o0 = await db.prepare('SELECT * FROM orders WHERE store_id = ? AND number = ?').bind(Number(b.store_id), Number(b.number)).first();
+  if (!o0) fail(404, 'No existe ese pedido.');
+  const guia = String(b.guia || '').trim(), codigo = String(b.codigo || '').trim().toUpperCase();
+  if (!/^\d{8,12}$/.test(guia) || !/^[A-Z0-9]{4}$/.test(codigo)) fail(400, 'Guía (8–12 números) y código (4) obligatorios.');
+  const info = { id: o0.id, number: o0.number, nombre: o0.nombre, dni: o0.dni, sede: o0.sede, status: o0.status, guia_antes: o0.guia, codigo_antes: o0.guia_codigo };
+  if (!b.run) return c.json({ ok: true, prueba: true, pedido: info });
+  const { getOrder, addEvent } = await import('./orders.js');
+  const { setOrderStatus, queueAuto } = await import('./automations.js');
+  const { fotoVirtual, mandarFotoGuia } = await import('./guias.js');
+  const { windowOpen, titulo } = await import('./util.js');
+  const store = await db.prepare('SELECT * FROM stores WHERE id = ?').bind(o0.store_id).first();
+  const t = Date.parse(String(b.emitida || '').replace(' ', 'T') + '-05:00') || now();
+  const antes = o0.guia && o0.guia !== guia ? o0.guia : null;
+  await db.prepare(`UPDATE orders SET guia = ?, guia_codigo = ?, guia_ose = ?, guia_qr = NULL, guia_estado = NULL, guia_foto = NULL, guia_foto_at = NULL,
+      aviso_espera = NULL, guia_error = NULL, courier = 'shalom', enviado_at = ?, updated_at = ? WHERE id = ?`)
+    .bind(guia, codigo, b.ose ? String(b.ose) : null, t, now(), o0.id).run();
+  // si había un aviso «Guía enviada» en fila con la guía vieja, se cancela (sale el nuevo)
+  await db.prepare("UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND kind = 'auto:enviado' AND done_at IS NULL AND canceled_at IS NULL").bind(now(), o0.id).run();
+  await addEvent(c.env, o0.id, 'edicion', `Guía hecha a mano en el mostrador de Shalom: orden ${guia} · código ${codigo}${antes ? ` · reemplaza a la guía ${antes} (no se usó)` : ''}`);
+  let o = await getOrder(c.env, o0.id);
+  if (['validado', 'por_pagar'].includes(o.status)) o = await setOrderStatus(c.env, store, o, 'enviado', null, 'guía hecha en el mostrador');
+  const foto = await fotoVirtual(c.env, store, o);
+  o = await getOrder(c.env, o0.id);
+  let envio = 'en fila';
+  const chat = o.chat_id ? await db.prepare('SELECT * FROM chats WHERE id = ?').bind(o.chat_id).first() : null;
+  if (antes && chat && windowOpen(chat) && o.guia_foto) {
+    const n = titulo(String(o.nombre || chat.name || '').trim().split(/\s+/)[0] || '');
+    const cap = `Hola${n ? ` ${n}` : ''} 😊 Te mando tu guía correcta de Shalom 📦\nLa que te llegó antes no se usó: esta es la que vale para tu pedido #${o.number} 🙌 Apenas llegue a tu agencia te aviso por aquí.`;
+    await mandarFotoGuia(c.env, store, chat, o, cap, { auto: 'guia_corregida' });
+    envio = 'guía correcta mandada';
+  } else await queueAuto(c.env, store, o, 'enviado');
+  const { trackOrder } = await import('./rastreo.js');
+  await trackOrder(c.env, store, o).catch(() => {});
+  return c.json({ ok: true, pedido: info, foto: !!foto, envio, ventana: chat ? windowOpen(chat) : null });
+});
+// (17 dic) Anular en Shalom una guía registrada que no se usó (no se puede deshacer). Sin run solo muestra si está pendiente.
+r.post('/admin/shalom-anular', async (c) => {
+  await requireAdmin(c);
+  const b = await body(c);
+  const inst = await shpInstanceFor(c.env, Number(b.empresa) || 1);
+  if (!inst) fail(400, 'Sin cuenta de Shalom Pro conectada.');
+  const guia = String(b.guia || '').trim();
+  if (!/^\d{8,12}$/.test(guia)) fail(400, 'Falta la guía.');
+  const p = await shpCall(c.env, inst.key, 'POST', '/account/pending-shipments', { instanceId: inst.instanceId, solo_guias: true, desde: b.desde || undefined });
+  if (!p.ok) return c.json({ ok: false, error: shpError(p) }, 502);
+  const d = p.data?.data || p.data || {};
+  const lista = Array.isArray(d.guias) ? d.guias : Object.values(d).filter((x) => x && typeof x === 'object');
+  const pend = lista.find((x) => String(x.guia || x.service_order_guia_empresarial || '') === guia) || null;
+  if (!b.run) return c.json({ ok: true, prueba: true, pendiente: pend, total: lista.length });
+  if (!pend) fail(409, 'Esa guía ya no está pendiente en Shalom (ya la recibieron o ya se anuló): no se anula.');
+  const r1 = await shpCall(c.env, inst.key, 'DELETE', '/account/pending-shipments', { instanceId: inst.instanceId, guia });
+  if (!r1.ok) return c.json({ ok: false, error: shpError(r1), data: r1.data }, 502);
+  return c.json({ ok: true, data: r1.data });
+});
 r.post('/admin/shalom-recibidas', async (c) => {
   await requireAdmin(c);
   return c.json(await recibidasPorShalom(c.env));
