@@ -603,6 +603,20 @@ r.get('/admin/shalom-transito', async (c) => {
   }
   return c.json({ paginas: last, total: lista.length, sin_pedido: lista.filter((x) => !x.pedido), lista });
 });
+// Prueba (17 dic): bajar el ticket virtual de cualquier guía de la cuenta (también las hechas en el mostrador).
+// Solo devuelve la imagen: no la guarda en ningún pedido ni la manda a nadie.
+r.get('/admin/shalom-voucher', async (c) => {
+  await requireAdmin(c);
+  const inst = await shpInstanceFor(c.env, Number(c.req.query('empresa')) || 1);
+  if (!inst) fail(400, 'Sin cuenta de Shalom Pro conectada.');
+  const { shpFile } = await import('./shalompro.js');
+  const q = new URLSearchParams({ instanceId: inst.instanceId, format: c.req.query('format') || 'jpg' });
+  if (c.req.query('ose')) q.set('ose_id', c.req.query('ose'));
+  else { q.set('orderNumber', c.req.query('guia') || ''); q.set('orderCode', String(c.req.query('codigo') || '').toUpperCase()); }
+  const res = await shpFile(c.env, inst.key, `/track/voucher?${q}`);
+  if (!res.ok) return c.json({ ok: false, status: res.status, type: res.type, error: res.error || new TextDecoder().decode(res.bytes || new Uint8Array()).slice(0, 500) }, 502);
+  return new Response(res.bytes, { headers: { 'content-type': res.type || 'image/jpeg' } });
+});
 r.post('/admin/shalom-recibidas', async (c) => {
   await requireAdmin(c);
   return c.json(await recibidasPorShalom(c.env));
