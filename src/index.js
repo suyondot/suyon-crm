@@ -9,7 +9,7 @@ import { landingPage } from './landing.js';
 import { loadLanding, serveLandingMedia } from './landing-data.js';
 import { loadPlan, optionsOf } from './billing.js';
 import { currentUser, olvidarSesiones } from './auth.js';
-import { runJobs, cleanJobs } from './bot.js';
+import { runJobs, cleanJobs, rescatarTrabados, olvidarPruebasIA } from './bot.js';
 import { runOrderJobs } from './automations.js';
 import { trackDue } from './rastreo.js';
 import { pedirVentanas } from './guias.js';
@@ -108,7 +108,9 @@ app.post('/__test/jobs', async (c) => {
   await trackDue(c.env);
   const ventanas = await pedirVentanas(c.env);
   const chatGuias = await guiasPorChat(c.env);
-  return c.json({ ok: true, ventanas, fila, chatGuias });
+  if (c.req.query('reprobar')) olvidarPruebasIA();
+  const rescate = c.req.query('rescate') ? await rescatarTrabados(c.env) : undefined;
+  return c.json({ ok: true, ventanas, fila, chatGuias, rescate });
 });
 
 app.get('/__test/order-jobs/:id', async (c) => {
@@ -210,6 +212,8 @@ export default {
       if (min % 2 === 0) await pedirVentanas(env).catch((e) => console.error('ventanas', e));
       // Fotos de guías que el equipo manda por el chat: la guía física manda (no se envía dos veces)
       if (min % 2 === 1) await guiasPorChat(env).catch((e) => console.error('guias por chat', e));
+      // Chats que quedaron en «Estamos validando» porque la IA se cayó: vuelven solos al bot cuando la IA responde
+      if (min % 5 === 2) await rescatarTrabados(env).catch((e) => console.error('rescate', e));
       // Gasto de Meta Ads de cada tienda (7:40 p. m. y 12:20 a. m. de Lima)
       await metaAdsCron(env).catch((e) => console.error('meta ads', e));
       return;

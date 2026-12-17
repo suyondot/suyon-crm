@@ -67,6 +67,7 @@ const meta = http.createServer(async (req, res) => {
     if (String(req.headers['x-api-key']).startsWith('sk-ant-sinsaldo')) return json(400, { error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.' } });
     // Prueba de la clave al conectarla (1 token)
     if (body.max_tokens === 1 && body.messages?.[0]?.content === 'Hola') {
+      if (globalThis.__iaCaida) return json(529, { error: { message: 'Overloaded' } });
       if (iaSinSaldo && req.headers['x-api-key'] === 'ia-test-key') return json(400, { error: { type: 'invalid_request_error', message: 'Your credit balance is too low. Please purchase credits.' } });
       if (req.headers['x-api-key'] === 'ia-test-key' || String(req.headers['x-api-key']).startsWith('sk-ant-alumna')) return json(200, { content: [{ type: 'text', text: 'Hola' }], usage: { input_tokens: 8, output_tokens: 1 } });
       return json(401, { error: { type: 'authentication_error', message: 'invalid x-api-key' } });
@@ -105,7 +106,7 @@ const meta = http.createServer(async (req, res) => {
       return json(200, { content: [{ type: 'text', text: JSON.stringify({ mensajes: cambio ? [{ texto: 'Ya le aviso a tu asesora para que lo revise 💕' }] : [{ texto: 'Mide 95 cm de largo 😊', archivo: null }, { texto: 'Tu pedido ya está separado 💕' }], caso: cambio ? 'cambio' : null, datos: {} }) }], usage: { input_tokens: 900, output_tokens: 40 } });
     }
     if (/sobrecarga/i.test(txt) && !globalThis.__sobre) { globalThis.__sobre = 1; return json(529, { error: { message: 'Overloaded' } }); }
-    if (/falla/i.test(txt)) return json(500, { error: { message: 'overloaded' } });
+    if ((/falla/i.test(txt) || globalThis.__iaCaida) && !globalThis.__iaArreglada) return json(500, { error: { message: 'overloaded' } });
     if (/lento/i.test(txt)) await new Promise((r) => setTimeout(r, 2500)); // la IA demora: la clienta escribe mientras piensa
     const img0 = Array.isArray(last.content) ? last.content.find((x) => x.type === 'image')?.source?.data : '';
     if (/BOLETA de OLVA COURIER/.test(txt)) {
@@ -1154,6 +1155,19 @@ try {
     assert.ok(av.events.some((e) => e.kind === 'ia'));
     await call('POST', `/api/stores/${store.id}/avisos/read`, {});
     assert.ok((await call('GET', `/api/stores/${store.id}/avisos`)).events.every((e) => e.read_at));
+    // Rescate: mientras la IA sigue caída no se reactiva; cuando vuelve, el chat vuelve solo al bot (una vez)
+    globalThis.__iaCaida = 1;
+    let rs = await call('POST', '/__test/jobs?rescate=1&reprobar=1');
+    assert.equal(rs.rescate, 0, JSON.stringify(rs));
+    globalThis.__iaCaida = 0;
+    globalThis.__iaArreglada = 1;
+    rs = await call('POST', '/__test/jobs?rescate=1&reprobar=1');
+    assert.ok(rs.rescate >= 1, JSON.stringify(rs));
+    assert.equal((await call('POST', '/__test/jobs?rescate=1')).rescate, 0, 'no se repite');
+    await call('POST', '/__test/jobs?shift=' + 2 * 60e3);
+    const back = await until(async () => { const x = await chatOf('51911111113'); return x?.bot_paused === 0 ? x : null; });
+    assert.ok(back, 'volvió al bot');
+    globalThis.__iaArreglada = 0;
   });
   await step('dijo que no: la IA responde una vez y no se le mandan más seguimientos', async () => {
     await call('PATCH', `/api/stores/${store.id}/bot/settings`, { test_numbers: '911111111, 911111112, 911111113, 911111129' });

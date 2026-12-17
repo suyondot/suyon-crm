@@ -1821,6 +1821,78 @@ export async function reactivarTrabados(env, desde) {
   return n;
 }
 
+// Rescate automático (17 dic 2026, pedido de Jordan: la IA dejó de contestar de madrugada y las clientas quedaron
+// en «Estamos validando»). Cada 5 min: chats de las últimas 18 h cuyo último mensaje del bot fue ese aviso, en pausa
+// y sin respuesta de nadie después → si la IA de SU tienda ya responde (prueba de 1 token, una vez cada 10 min por
+// tienda) y no llegó a su tope del día, vuelven solos al bot («seguir»), de a 10 por minuto. Una vez por cada aviso.
+const PRUEBA_IA = new Map(); // storeId → { at, ok }
+export const olvidarPruebasIA = () => PRUEBA_IA.clear();
+async function iaFuncionaEn(env, storeId) {
+  const c = PRUEBA_IA.get(storeId);
+  if (c && now() - c.at < 10 * MIN) return c.ok;
+  let ok = false;
+  try {
+    const settings = await loadSettings(env, storeId);
+    const cap = Number(settings.ia_daily_cap) || 0;
+    if (cap > 0) {
+      const u = await env.DB.prepare('SELECT cost FROM ia_usage WHERE store_id = ? AND day = ?').bind(storeId, today(settings.timezone)).first();
+      if (u && u.cost >= cap) { PRUEBA_IA.set(storeId, { at: now(), ok: false }); return false; }
+    }
+    let model = IA_MODELS[settings.ia_model] ? settings.ia_model : 'claude-haiku-5-5';
+    if (!settings.__own && IA_MODELS[model].provider !== 'anthropic') model = 'claude-haiku-5-5';
+    const info = IA_MODELS[model];
+    const secreto = settings.ia_secret || (info.provider === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY');
+    const ajena = settings.__own && settings.__ajena && CLAVES_SISTEMA.includes(secreto);
+    const key = ajena ? null : settings.__own ? env[secreto] : await anthropicKeyFor(env, storeId);
+    if (key) {
+      const res = info.provider === 'openai'
+        ? await fetch((env.OPENAI_API || 'https://api.openai.com') + '/v1/chat/completions', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: info.api || model, max_completion_tokens: 16, messages: [{ role: 'user', content: 'Hola' }] }) })
+        : await fetch((env.ANTHROPIC_API || 'https://api.anthropic.com') + '/v1/messages', { method: 'POST', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 1, messages: [{ role: 'user', content: 'Hola' }] }) });
+      ok = res.ok;
+      if (ok && settings.__own && secreto === 'ANTHROPIC_API_KEY') await marcarRespondio(env).catch(() => null);
+    }
+  } catch { ok = false; }
+  PRUEBA_IA.set(storeId, { at: now(), ok });
+  return ok;
+}
+
+export async function rescatarTrabados(env, t = now()) {
+  const { results: stores } = await env.DB.prepare(
+    "SELECT s.id FROM stores s JOIN bot_settings b ON b.store_id = s.id WHERE b.bot_on = 1 AND s.status = 'activo'"
+  ).all();
+  let n = 0;
+  for (const s of stores) {
+    const { results } = await env.DB.prepare(
+      `SELECT m.chat_id, MAX(m.id) AS mid FROM messages m JOIN chats c ON c.id = m.chat_id
+        WHERE m.store_id = ? AND m.created_at >= ? AND m.bot_node = 'error_ia' AND c.bot_paused = 1 AND c.sim = 0
+        GROUP BY m.chat_id LIMIT 300`
+    ).bind(s.id, t - 18 * 3600e3).all();
+    const lista = [];
+    for (const r of results) {
+      const ch = await env.DB.prepare('SELECT bot_vars FROM chats WHERE id = ?').bind(r.chat_id).first();
+      let v = {};
+      try { v = JSON.parse(ch?.bot_vars || '{}') || {}; } catch {}
+      if (Number(v.__rescate) === r.mid) continue; // ya se intentó con este aviso
+      const otro = await env.DB.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND id > ? AND sender IN ('ase', 'cel', 'ia', 'bot') LIMIT 1").bind(r.chat_id, r.mid).first();
+      if (otro) continue; // alguien ya le respondió
+      const ya = await env.DB.prepare("SELECT 1 FROM bot_jobs WHERE chat_id = ? AND kind = 'seguir' AND done_at IS NULL AND canceled_at IS NULL LIMIT 1").bind(r.chat_id).first();
+      if (ya) continue;
+      lista.push({ ...r, v });
+    }
+    if (!lista.length || !(await iaFuncionaEn(env, s.id))) continue;
+    for (const r of lista) {
+      r.v.__rescate = r.mid;
+      await env.DB.batch([
+        env.DB.prepare('UPDATE chats SET bot_vars = ? WHERE id = ?').bind(JSON.stringify(r.v), r.chat_id),
+        env.DB.prepare(`INSERT INTO bot_jobs (store_id, chat_id, flow_id, kind, cancel_on, run_at, created_at) VALUES (?, ?, 0, 'seguir', 'none', ?, ?)`)
+          .bind(s.id, r.chat_id, now() + 20000 + Math.floor(n / 10) * MIN + (n % 10) * 5000, now()),
+      ]);
+      n++;
+    }
+  }
+  return n;
+}
+
 /* ---------------- Cron: seguimientos y esperas ---------------- */
 
 // Gasto de la IA: por tienda y día (y del saldo del sistema si usa las claves centrales)
