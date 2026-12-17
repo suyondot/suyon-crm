@@ -468,6 +468,30 @@ r.post('/admin/shalom-probar', async (c) => {
   if (!st) fail(404, 'Tienda');
   return c.json(await probarClave(c.env, st, Number(b.order_id), String(b.clave || ''), u?.id || null));
 });
+// Diagnóstico (16 dic): todas las guías que creó Control Total en Shalom desde una fecha y en qué quedaron
+// (la virtual se usó, Shalom hizo otra en el mostrador, o nunca se movió). Solo lectura.
+r.get('/admin/guias-creadas', async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const desde = Number(c.req.query('desde')) || Date.now() - 4 * 86400e3;
+  const { results: ev } = await db.prepare(
+    `SELECT e.order_id, e.created_at FROM order_events e WHERE e.created_at >= ? AND e.detail LIKE 'Guía creada desde Control Total%'`
+  ).bind(desde).all();
+  const ids = [...new Set(ev.map((x) => x.order_id))];
+  const out = [];
+  for (let i = 0; i < ids.length; i += 80) {
+    const part = ids.slice(i, i + 80);
+    const { results } = await db.prepare(
+      `SELECT o.id, o.store_id, s.name AS tienda, o.number, o.nombre, o.dni, o.celular, o.sede, o.status, o.guia, o.guia_codigo, o.guia_ose,
+         o.guia_estado, o.guia_at, o.enviado_at, o.aviso_espera, o.clave, o.chat_id, o.status_at,
+         (SELECT GROUP_CONCAT(e.detail, ' ¦ ') FROM order_events e WHERE e.order_id = o.id AND (e.detail LIKE '%🔁%' OR e.detail LIKE 'Guía creada%' OR e.detail LIKE '%Guía Shalom registrada%' OR e.detail LIKE '%reemplaza%' OR e.detail LIKE '%dos guías%')) AS ev,
+         (SELECT COUNT(*) FROM messages m WHERE m.chat_id = o.chat_id AND m.created_at > o.enviado_at AND json_extract(m.extra,'$.auto') = 'enviado') AS avisos
+       FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.id IN (${part.map(() => '?').join(',')})`
+    ).bind(...part).all();
+    out.push(...results);
+  }
+  return c.json({ total: out.length, guias: out });
+});
 r.post('/admin/clave-dia', async (c) => {
   await requireAdmin(c);
   const db = c.env.DB;
