@@ -444,7 +444,12 @@ export async function crearGuias(env, items, userId) {
   for (const [k, xs] of grupos) {
     const { s, cfg } = xs[0];
     if (!k.startsWith('uno:')) {
-      const clave = claveDelDia(cfg.claves);
+      // (16 dic) Shalom no deja repetir la clave del último día en que se registró («No puede usar la clave del día anterior…
+      // excepto la de ayer»): si pasa, se usa la clave de reserva (2525, la que Jordan usa cuando un día no se pudo
+      // registrar) y si no, la del otro día. La clave usada queda guardada en cada pedido (🔒 y «Enviar clave» la muestran).
+      const candidatas = [...new Set([claveDelDia(cfg.claves), cfg.claves.extra || '2525', cfg.claves.lmv, cfg.claves.mjs].filter((c) => /^\d{4}$/.test(String(c || ''))))];
+      let ci = 0;
+      let clave = candidatas[0];
       // 14 dic 2026: Shalom responde «429 Demasiadas solicitudes» si van muchas seguidas (de 101 solo salieron 29).
       // Ahora van de 5 en 5 con pausa, las que chocan con el 429 se reintentan solas (2 vueltas, esperando más cada vez)
       // y la clienta que Shalom no tiene registrada («El nombre es obligatorio») se crea sola con su nombre y la misma clave.
@@ -461,11 +466,19 @@ export async function crearGuias(env, items, userId) {
             shipments: parte.map((x) => ({ recipientDoc: x.doc, recipientPhone: x.cel, origin: String(cfg.origen.ter_id), destination: String(x.ag.ter_id), content: cfg.contenido, quantity: '1', declaracion_jurada: cfg.declaracion })),
           });
           const res = Array.isArray(r.data?.results) ? r.data.results : [];
+          // Clave rechazada por ser la del día anterior → se cambia de clave y se repite esta parte
+          const txt = JSON.stringify(r.data || r.error || '');
+          if (CLAVE_AYER.test(txt) && !res.some((y) => y?.success) && ci + 1 < candidatas.length) {
+            clave = candidatas[++ci];
+            i -= 5;
+            continue;
+          }
           for (let j = 0; j < parte.length; j++) {
             const x = parte[j];
             const rr = res.find((y) => Number(y.index) === j);
             if (rr?.success && rr.data?.guia) { out.push(await guardarCreada(env, x.store, x.o, rr.data, clave, x.doc, userId)); continue; }
-            const msg = String(rr?.error || rr?.message || (!res.length ? shpError(r) : 'Shalom no la creó'));
+            const det = rr?.error || rr?.message || rr?.data?.message || rr?.errors;
+            const msg = String(typeof det === 'string' ? det : det ? JSON.stringify(det) : !res.length ? shpError(r) : `Shalom no la creó (${JSON.stringify(rr || {}).slice(0, 200)})`);
             if (esLimite(msg) || (!res.length && r.status === 429)) { reintentar.push(x); x.ultimo = msg; continue; }
             if (sinPersona(msg)) {
               await pausa(TEST ? 0 : 2000);
@@ -493,6 +506,7 @@ export async function crearGuias(env, items, userId) {
 }
 
 const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
+const CLAVE_AYER = /clave del d[ií]a anterior|excepto la de ayer/i;
 const esLimite = (m) => /\b429\b|demasiadas solicitudes|too many requests/i.test(String(m || ''));
 const sinPersona = (m) => /saveperson|nombre es obligatorio|first_?name|no existe en shalom|faltan datos/i.test(String(m || ''));
 const FILA_MIN = 3; // minutos entre reintentos del sistema
