@@ -175,7 +175,7 @@ const meta = http.createServer(async (req, res) => {
       // 43330077: la 1.ª vez Shalom responde 429 · 43330088: Shalom no tiene a la persona (falta nombre)
       if (x.recipientDoc === '43330077' && !globalThis.__vez429) { globalThis.__vez429 = 1; return { index: i, success: false, error: 'SearchRecipient failed (429): {"success":false,"message":"Demasiadas solicitudes. Intentelo de nuevo más tarde."}' }; }
       if (x.recipientDoc === '43330099' && (globalThis.__vez429b = (globalThis.__vez429b || 0) + 1) <= 3) return { index: i, success: false, error: 'SearchRecipient failed (429): Demasiadas solicitudes' };
-      if (x.recipientDoc === '43330055' && body.securityCode !== '2525') return { index: i, success: false, error: 'Register failed (422): {"success":false,"message":"No puede usar la clave del día anterior. Puede reutilizar claves de días anteriores, excepto la de ayer."}' };
+      if (x.recipientDoc === '43330055' && body.securityCode !== '2525') return { index: i, success: true, recipientDoc: x.recipientDoc, data: { success: false, message: 'No puede usar la clave del día anterior. Puede reutilizar claves de días anteriores, excepto la de ayer.' } };
       if (x.recipientDoc === '43330088') return { index: i, success: false, error: 'SavePerson failed (422): {"success":false,"message":"El nombre es obligatorio."}' };
       if (x.recipientDoc === '433300009') return { index: i, success: false, error: 'SearchRecipient failed (422): {"success":false,"message":"Documento de identidad no válido."}' };
       return { index: i, success: true, recipientDoc: x.recipientDoc, data: { guia: 50000000 + i, codigo: 'BKX' + i, ose_id: 900 + i, clave: body.securityCode } };

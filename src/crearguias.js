@@ -468,7 +468,7 @@ export async function crearGuias(env, items, userId) {
           const res = Array.isArray(r.data?.results) ? r.data.results : [];
           // Clave rechazada por ser la del día anterior → se cambia de clave y se repite esta parte
           const txt = JSON.stringify(r.data || r.error || '');
-          if (CLAVE_AYER.test(txt) && !res.some((y) => y?.success) && ci + 1 < candidatas.length) {
+          if (CLAVE_AYER.test(txt) && !res.some((y) => y?.success && y.data?.guia) && ci + 1 < candidatas.length) {
             clave = candidatas[++ci];
             i -= 5;
             continue;
@@ -477,7 +477,8 @@ export async function crearGuias(env, items, userId) {
             const x = parte[j];
             const rr = res.find((y) => Number(y.index) === j);
             if (rr?.success && rr.data?.guia) { out.push(await guardarCreada(env, x.store, x.o, rr.data, clave, x.doc, userId)); continue; }
-            const det = rr?.error || rr?.message || rr?.data?.message || rr?.errors;
+            // Ojo (16 dic): Shalom puede responder success:true por fuera y data.success:false con el motivo adentro
+            const det = rr?.error || rr?.data?.message || rr?.message || rr?.errors;
             const msg = String(typeof det === 'string' ? det : det ? JSON.stringify(det) : !res.length ? shpError(r) : `Shalom no la creó (${JSON.stringify(rr || {}).slice(0, 200)})`);
             if (esLimite(msg) || (!res.length && r.status === 429)) { reintentar.push(x); x.ultimo = msg; continue; }
             if (sinPersona(msg)) {
