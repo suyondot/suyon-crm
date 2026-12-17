@@ -15,7 +15,7 @@ import { graphCall } from './whatsapp.js';
 import { loadWallet, saveWallet, addRecarga, iaInfoOf, saveCompanyKey, removeCompanyKey, testAnthropicKey } from './billetera.js';
 import { mailReady, sendCode } from './correo.js';
 import { probarClave, guardarCfg as shpGuardarCfg, cfgDe as shpCfgDe, CONTENIDOS as SHP_CONTENIDOS, DECLARACIONES as SHP_DECLARACIONES } from './crearguias.js';
-import { shpInfo, saveShpKey, removeShpKey, conectar as shpConectar, revisar as shpRevisar, desconectar as shpDesconectar } from './shalompro.js';
+import { shpCall, shpInstanceFor, shpError, shpInfo, saveShpKey, removeShpKey, conectar as shpConectar, revisar as shpRevisar, desconectar as shpDesconectar } from './shalompro.js';
 import { loadAgenda, saveAgenda, freeSlots, bookDemo, dayLabel, timeLabel, gcalLink, DEMO_STATUS } from './agenda.js';
 
 const r = new Hono();
@@ -527,6 +527,47 @@ r.get('/admin/guias-creadas', async (c) => {
     out.push(...results);
   }
   return c.json({ total: out.length, guias: out });
+});
+// Diagnóstico (17 dic): guías PENDIENTES en la cuenta de Shalom Pro (registradas y aún no despachadas) cruzadas
+// con los pedidos: cuáles son de un pedido, cuáles no están en ningún pedido y qué destinatario tiene 2 o más
+// (posibles guías dobles). Solo lectura; 1 operación de Shalom API.
+r.get('/admin/shalom-pendientes', async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const inst = await shpInstanceFor(c.env, Number(c.req.query('empresa')) || 1);
+  if (!inst) fail(400, 'Sin cuenta de Shalom Pro conectada.');
+  const desde = String(c.req.query('desde') || '');
+  const res = await shpCall(c.env, inst.key, 'POST', '/account/pending-shipments', { instanceId: inst.instanceId, ...(desde ? { desde } : {}) });
+  if (!res.ok) fail(502, shpError(res));
+  const items = Object.values(res.data?.data || res.data || {}).filter((x) => x && typeof x === 'object' && x.service_order_guia_empresarial);
+  const guias = items.map((x) => String(x.service_order_guia_empresarial));
+  const pedidos = {};
+  for (let i = 0; i < guias.length; i += 80) {
+    const part = guias.slice(i, i + 80);
+    const { results } = await db.prepare(
+      `SELECT o.id, o.number, o.store_id, s.name AS tienda, o.nombre, o.dni, o.status, o.guia, o.clave, o.desp, o.enviado_at FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.guia IN (${part.map(() => '?').join(',')})`
+    ).bind(...part).all();
+    for (const o of results) pedidos[o.guia] = o;
+  }
+  // Guías que algún pedido tuvo antes (reemplazadas) también cuentan
+  const { results: ev } = await db.prepare(
+    `SELECT e.order_id, e.detail FROM order_events e WHERE e.created_at >= ? AND (e.detail LIKE '%Guía creada%' OR e.detail LIKE '%🔁%' OR e.detail LIKE '%reemplaza%')`
+  ).bind(Date.now() - 20 * 864e5).all();
+  const lista = items.map((x) => {
+    const g = String(x.service_order_guia_empresarial);
+    const o = pedidos[g];
+    const antes = o ? null : ev.find((e) => (e.detail || '').includes(g));
+    return {
+      guia: g, codigo: x.code_service_order_empresarial, fecha: x.shipping_date, ose: x.service_order_id_empresarial,
+      destino: x.destination_station?.name, recipient: x.recipient_id,
+      pedido: o ? { id: o.id, n: o.number, tienda: o.tienda, nombre: o.nombre, dni: o.dni, status: o.status, clave: o.clave, desp: o.desp } : null,
+      antes: antes ? antes.order_id : null,
+    };
+  });
+  const porDest = {};
+  for (const x of lista) (porDest[x.recipient] = porDest[x.recipient] || []).push(x);
+  const dobles = Object.values(porDest).filter((v) => v.length > 1);
+  return c.json({ total: lista.length, cabecera_total: res.data?.total ?? null, sin_pedido: lista.filter((x) => !x.pedido), dobles, lista });
 });
 r.post('/admin/clave-dia', async (c) => {
   await requireAdmin(c);
