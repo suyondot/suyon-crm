@@ -3243,6 +3243,16 @@ try {
         assert.equal(ca.resultados[0].clave, '2525');
         assert.equal((await call('GET', `/api/pedidos/${fa.resultados[0].id}`)).pedido.clave, '2525');
       }
+      // (16 dic) Agencia que no se reconoce («circunvalacion» en Juliaca): el sistema la busca en su zona y la corrige solo
+      {
+        const fc = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Luz Pari Condori\nDNI: 43330066\nCel: 912 000 066' });
+        const cid = fc.resultados[0].id;
+        await call('PATCH', `/api/pedidos/${cid}`, { sede: 'circunvalacion', ciudad: 'Juliaca' });
+        const cc = await call('POST', '/api/guias-pro/crear', { items: [{ order_id: cid, store_id: sid }] });
+        assert.equal(cc.resultados[0].ok, true, JSON.stringify(cc));
+        const pc = (await call('GET', `/api/pedidos/${cid}`)).pedido;
+        assert.match(pc.sede || '', /Juliaca/i, JSON.stringify(pc.sede));
+      }
       // DNI mal escrito: se revisa con Shalom y se arregla desde «Crear guías» sin abrir el pedido
       {
         const fm = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Rosa Quispe\nDNI: 4333009\nCel: 912 000 021' });

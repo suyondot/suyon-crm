@@ -38,7 +38,7 @@ async function pedidosDelDia(env, stores, dia) {
 }
 
 export async function tableroProv(env, stores, dia) {
-  const { agenciaDe, partirNombre, numerosDelChat } = await import('./crearguias.js');
+  const { agenciaDe, resolverAgencia, partirNombre, numerosDelChat } = await import('./crearguias.js');
   const byId = Object.fromEntries(stores.map((s) => [s.id, s]));
   const os = await pedidosDelDia(env, stores, dia);
   const t = now();
@@ -67,7 +67,8 @@ export async function tableroProv(env, stores, dia) {
         r.estado = 'fila';
         r.motivo = o.guia_creando > t ? 'Shalom pidió esperar: el sistema la crea solo en unos minutos.' : 'Se está creando…';
       } else {
-        const ag = await agenciaDe(env, o).catch(() => null);
+        const ag = (await agenciaDe(env, o).catch(() => null)) || (await resolverAgencia(env, o).catch(() => null));
+        if (ag) r.sede = sedeCorta(o.sede || '');
         if (!/^(\d{8}|\d{9,12})$/.test(dig(o.dni))) r.falta.push('DNI');
         if (!/^9\d{8}$/.test(dig(o.celular).slice(-9))) r.falta.push('celular');
         if (!partirNombre(o.nombre)) r.falta.push('nombre');

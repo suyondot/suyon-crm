@@ -161,7 +161,7 @@ export async function agenciaDe(env, o) {
 const ESTADOS_OK = ['validado'];
 
 // Pedidos de agencia (Shalom) agendados sin guía, listos para crear guía, en estas tiendas
-const COLS_CREAR = 'id, store_id, chat_id, number, nombre, dni, celular, sede, ciudad, items, total, adelanto, courier, status, status_at, created_at, guia_creando';
+const COLS_CREAR = 'id, store_id, chat_id, number, nombre, dni, celular, sede, ciudad, distrito, items, total, adelanto, courier, status, status_at, created_at, guia_creando';
 export async function porCrear(env, stores) {
   if (!stores.length) return [];
   const ids = stores.map((s) => s.id);
@@ -188,7 +188,7 @@ function faltaDe(o, ag) {
 
 // Una fila de «Crear guías». Si le falta el DNI o el celular, se buscan en lo que ella escribió en su chat.
 export async function filaCrear(env, o, tienda) {
-  const ag = await agenciaDe(env, o);
+  const ag = (await agenciaDe(env, o)) || (await resolverAgencia(env, o, { ia: false }).catch(() => null));
   const falta = faltaDe(o, ag);
   let it = [];
   try {
@@ -398,7 +398,7 @@ export async function crearGuias(env, items, userId) {
     if (!ESTADOS_OK.includes(o.status)) { no(`El pedido #${o.number} no está agendado (Validado).`); continue; }
     const dat = datosDe(o);
     if (dat.error) { no(dat.error); continue; }
-    const ag = it.ter_id ? { ter_id: Number(it.ter_id) } : await agenciaDe(env, o);
+    const ag = it.ter_id ? { ter_id: Number(it.ter_id) } : (await agenciaDe(env, o)) || (await resolverAgencia(env, o, { userId }));
     if (!ag?.ter_id) { no(`No sé a qué agencia va el pedido #${o.number} («${o.sede || 'sin agencia'}»). Corrige la agencia en el pedido.`); continue; }
     const s = await shpInstanceFor(env, it.store.company_id);
     if (!s) { no('Falta conectar Shalom Pro (Configuración → Shalom Pro).'); continue; }
@@ -625,4 +625,86 @@ export async function probarClave(env, store, orderId, clave, userId) {
   let guardada = null;
   if (rr?.success && rr.data?.guia) guardada = await guardarCreada(env, store, o, rr.data, String(clave), dat.doc, userId);
   return { status: r.status, data: r.data, error: r.error, guardada };
+}
+
+// 🤖 (16 dic, pedido de Jordan) Agencia que no se reconoce («circunvalacion» en Puerto Maldonado): el sistema la resuelve
+// solo. 1) Busca la zona de la clienta (su ciudad o distrito en el nombre, dirección o lugar de las agencias → su
+// departamento). 2) Si en esa zona UNA sola agencia tiene lo que ella escribió, es esa. 3) Si no, la IA elige entre las
+// agencias de su zona (solo si está segura). Lo que elige se guarda en el pedido con un evento. Si no puede, no inventa.
+const RESUELVE = new Map();
+const zonaDe = (rows, texto) => {
+  const ws = pal(texto).filter((w) => w.length >= 4);
+  if (!ws.length) return [];
+  const txt = (r) => ` ${nrm(`${r.name} ${r.address} ${r.dist} ${r.prov} ${r.dep}`)} `;
+  let m = rows.filter((r) => ws.every((w) => txt(r).includes(` ${w} `)));
+  if (!m.length) {
+    const largo = [...ws].sort((a, b) => b.length - a.length)[0];
+    m = rows.filter((r) => txt(r).includes(` ${largo} `));
+  }
+  const deps = new Set(m.map((r) => r.dep));
+  return deps.size && deps.size <= 2 ? rows.filter((r) => deps.has(r.dep)) : [];
+};
+export async function resolverAgencia(env, o, { userId = null, ia = true } = {}) {
+  if (!o?.id || (o.courier && o.courier !== 'shalom') || !String(o.sede || '').trim()) return null;
+  const visto = RESUELVE.get(o.id);
+  if (visto && Date.now() - visto.t < 30 * 60e3 && (!ia || visto.ia)) return null;
+  const rows = await catalogo(env);
+  const zona = zonaDe(rows, [o.ciudad, o.distrito].filter(Boolean).join(' ')).length
+    ? zonaDe(rows, [o.ciudad, o.distrito].filter(Boolean).join(' '))
+    : zonaDe(rows, o.sede);
+  let elegida = null;
+  let como = '';
+  if (zona.length) {
+    const I = await indiceAgencias(env);
+    const zonaW = new Set(pal(`${o.ciudad || ''} ${o.distrito || ''}`));
+    const ws = [...new Set(pal(o.sede).map((w) => corregir(w, I)))].filter((w) => !zonaW.has(w));
+    if (ws.length) {
+      const txt = (r) => ` ${nrm(`${r.name} ${r.address} ${r.dist}`)} `;
+      const m = zona.filter((r) => ws.every((w) => txt(r).includes(` ${w} `)));
+      if (m.length === 1) (elegida = m[0]), (como = 'por lo que escribió');
+    }
+    if (!elegida && ia && zona.length <= 90) {
+      const r = await agenciaConIA(env, o, zona).catch((e) => (console.error('agenciaConIA', e), null));
+      if (r) (elegida = r), (como = 'la IA la eligió');
+    }
+  }
+  if (!elegida?.ext_id) {
+    RESUELVE.set(o.id, { t: Date.now(), ia });
+    return null;
+  }
+  const sede = armarSede(elegida.name, elegida.dist || elegida.prov, elegida.dep);
+  await env.DB.prepare("UPDATE orders SET sede = ?, courier = 'shalom', guia_error = NULL, updated_at = ? WHERE id = ?").bind(sede, now(), o.id).run();
+  await addEvent(env, o.id, 'edicion', `🤖 Agencia corregida sola (${como}): «${o.sede}» → ${sede}`, userId).catch(() => {});
+  o.sede = sede;
+  RESUELVE.delete(o.id);
+  return { ter_id: Number(elegida.ext_id), name: sede, dist: elegida.dist, dep: elegida.dep };
+}
+async function agenciaConIA(env, o, zona) {
+  const { anthropicKeyFor, iaAllowed } = await import('./billetera.js');
+  if (!o.store_id || !(await iaAllowed(env, o.store_id)).ok) return null;
+  const key = await anthropicKeyFor(env, o.store_id);
+  if (!key) return null;
+  let charla = '';
+  if (o.chat_id) {
+    const { results } = await env.DB.prepare("SELECT body FROM messages WHERE chat_id = ? AND direction = 'in' AND body IS NOT NULL ORDER BY id DESC LIMIT 12").bind(o.chat_id).all();
+    charla = results.map((m) => String(m.body).slice(0, 200)).reverse().join('\n');
+  }
+  const lista = zona.map((r) => `${r.id} | ${armarSede(r.name, r.dist || r.prov, r.dep)} | ${r.dist}, ${r.prov}, ${r.dep} | ${String(r.address || '').slice(0, 120)}`).join('\n');
+  const res = await fetch((env.ANTHROPIC_API || 'https://api.anthropic.com') + '/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model: 'claude-haiku-5-5', max_tokens: 80,
+      system: 'Eliges la AGENCIA DE SHALOM donde una clienta de Perú recoge su pedido. Te doy lo que escribió como agencia, su ciudad, sus últimos mensajes y la lista de agencias de su zona (id | nombre | lugar | dirección). Elige SOLO si una coincide claramente (mismo nombre, misma avenida/calle o misma referencia en su ciudad). Si dudas entre dos o ninguna encaja, responde null. Responde SOLO un JSON: {"id": número o null}.',
+      messages: [{ role: 'user', content: `Escribió como agencia: «${o.sede}»\nCiudad: ${o.ciudad || '—'}\nDistrito: ${o.distrito || '—'}\nSus mensajes:\n${charla || '—'}\n\nAgencias de su zona:\n${lista}` }],
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return null;
+  const cost = ((data.usage?.input_tokens || 0) * 0.1 + (data.usage?.output_tokens || 0) * 0.5) / 1e6;
+  const { addSpend } = await import('./saldo.js');
+  await addSpend(env, 'anthropic', cost, 'America/Lima', o.store_id).catch(() => {});
+  const txt = (data.content || []).map((c) => c.text || '').join('');
+  const j = JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1) || '{}');
+  return zona.find((r) => r.id === Number(j.id)) || null;
 }
