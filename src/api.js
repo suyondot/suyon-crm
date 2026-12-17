@@ -1074,14 +1074,25 @@ api.get('/stores/:id/chats', async (c) => {
       const digits = String(q.q).replace(/\D/g, '');
       const words = sinTildes(q.q).replace(/[%_]/g, '').split(/\s+/).filter((w) => w && !/^\d+$/.test(w)).slice(0, 5);
       const parts = [];
-      for (const w of words) {
-        const like = `%${w}%`;
-        parts.push(`(${norm('name')} LIKE ? OR ${norm('profile_name')} LIKE ? OR ${norm('bot_vars')} LIKE ? OR id IN (SELECT chat_id FROM orders WHERE store_id = chats.store_id AND chat_id IS NOT NULL AND ${norm('nombre')} LIKE ?))`);
-        vals.push(like, like, like, like);
+      // (16 dic) Antes los pedidos se buscaban con una subconsulta POR CADA chat y el texto del bot con 9 REPLACE:
+      // en tiendas grandes tardaba 10 s, fallaba y sobrecargaba la base. Ahora los pedidos que coinciden se buscan
+      // una sola vez y el texto del bot usa LIKE (sin mayúsculas) con «_» en vocales y ñ (así «castrejon» halla «Castrejón»).
+      const lista = (ids) => (ids.length ? ids.join(',') : '0');
+      const wild = (w) => `%${w.replace(/[aeioun]/g, '_')}%`;
+      if (words.length) {
+        const oq = await c.env.DB.prepare(`SELECT DISTINCT chat_id FROM orders WHERE store_id = ? AND chat_id IS NOT NULL AND ${words.map(() => `${norm('nombre')} LIKE ?`).join(' AND ')} LIMIT 300`)
+          .bind(st.id, ...words.map((w) => `%${w}%`)).all();
+        const oids = lista(oq.results.map((x) => Number(x.chat_id)).filter(Boolean));
+        for (const w of words) {
+          parts.push(`(${norm('name')} LIKE ? OR ${norm('profile_name')} LIKE ? OR bot_vars LIKE ? OR id IN (${oids}))`);
+          vals.push(`%${w}%`, `%${w}%`, wild(w));
+        }
       }
       if (digits.length >= 4) {
-        parts.push('(wa_id LIKE ? OR bot_vars LIKE ? OR id IN (SELECT chat_id FROM orders WHERE store_id = chats.store_id AND chat_id IS NOT NULL AND (celular LIKE ? OR dni LIKE ?)))');
-        vals.push(...Array(4).fill(`%${digits}%`));
+        const dq = await c.env.DB.prepare('SELECT DISTINCT chat_id FROM orders WHERE store_id = ? AND chat_id IS NOT NULL AND (celular LIKE ? OR dni LIKE ?) LIMIT 300')
+          .bind(st.id, `%${digits}%`, `%${digits}%`).all();
+        parts.push(`(wa_id LIKE ? OR bot_vars LIKE ? OR id IN (${lista(dq.results.map((x) => Number(x.chat_id)).filter(Boolean))}))`);
+        vals.push(`%${digits}%`, `%${digits}%`);
       }
       if (parts.length) where.push(`(${parts.join(' AND ')})`);
     }
