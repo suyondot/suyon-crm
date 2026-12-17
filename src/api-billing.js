@@ -1,7 +1,8 @@
 // Registro de alumnos, «Mi plan» y Panel Suyon (solo administrador)
+import { agregarToken, quitarToken, syncEmpresa, infoMetaAds, ajustesMetaAds } from './metaads.js';
 import { dbTop } from './dbwrap.js';
 import { Hono } from 'hono';
-import { now, fail, hashPassword, insertStore, RUBROS, randomToken, sha256hex } from './util.js';
+import { now, fail, hashPassword, insertStore, RUBROS, randomToken, sha256hex, localDay } from './util.js';
 import { requireUser, companyFor, createSession } from './auth.js';
 import { loadPlan, savePlan, billingOf, statusOf, addPayment, usageOf, priceOf, optionsOf } from './billing.js';
 import { loadLanding, setVideo, removeVideo, addTestimonio, removeTestimonio } from './landing-data.js';
@@ -94,6 +95,41 @@ r.get('/companies/:id/plan', async (c) => {
 r.get('/companies/:id/ia', async (c) => {
   const co = await companyFor(c, c.req.param('id'), 'config', { allowBlocked: true });
   return c.json({ ia: await iaInfoOf(c.env, co.id) });
+});
+
+// Gasto de Meta Ads automático (solo el dueño de la empresa): tokens de sus portafolios, cuentas y palabras por tienda
+r.get('/companies/:id/meta-ads', async (c) => {
+  const co = await companyFor(c, c.req.param('id'), 'config');
+  return c.json(await infoMetaAds(c.env, co.id));
+});
+r.post('/companies/:id/meta-ads/token', async (c) => {
+  const co = await companyFor(c, c.req.param('id'), 'config');
+  const b = await c.req.json().catch(() => ({}));
+  let res;
+  try { res = await agregarToken(c.env, co.id, b.token); } catch (e) { fail(400, e.message); }
+  // trae de una vez lo de ayer y hoy
+  await syncEmpresa(c.env, co.id, [localDay(Date.now() - 86400e3, 'America/Lima'), localDay(Date.now(), 'America/Lima')]).catch(() => null);
+  return c.json({ ok: true, ...res, info: await infoMetaAds(c.env, co.id) });
+});
+r.delete('/companies/:id/meta-ads/token/:tid', async (c) => {
+  const co = await companyFor(c, c.req.param('id'), 'config');
+  await quitarToken(c.env, co.id, c.req.param('tid'));
+  return c.json({ ok: true, info: await infoMetaAds(c.env, co.id) });
+});
+r.patch('/companies/:id/meta-ads', async (c) => {
+  const co = await companyFor(c, c.req.param('id'), 'config');
+  await ajustesMetaAds(c.env, co.id, await c.req.json().catch(() => ({})));
+  return c.json({ ok: true, info: await infoMetaAds(c.env, co.id) });
+});
+// Leer ahora (días de Lima; por defecto ayer y hoy; máx 31 días atrás)
+r.post('/companies/:id/meta-ads/sync', async (c) => {
+  const co = await companyFor(c, c.req.param('id'), 'config');
+  const b = await c.req.json().catch(() => ({}));
+  const n = Math.min(Math.max(Number(b.dias) || 2, 1), 31);
+  const dias = [];
+  for (let i = n - 1; i >= 0; i--) dias.push(localDay(Date.now() - i * 86400e3, 'America/Lima'));
+  const res = await syncEmpresa(c.env, co.id, dias);
+  return c.json({ ...res, info: await infoMetaAds(c.env, co.id) });
 });
 
 // Shalom Pro (crear guías por Shalom API): clave sk_ y cuenta de Shalom Pro de la empresa (solo el dueño)

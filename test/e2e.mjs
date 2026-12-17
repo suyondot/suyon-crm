@@ -36,6 +36,20 @@ const meta = http.createServer(async (req, res) => {
   let body = null;
   if ((req.headers['content-type'] || '').includes('json')) body = JSON.parse(raw.toString());
   calls.push({ method: req.method, path: p, body, ctype: req.headers['content-type'], size: raw.length });
+  // Meta Ads (gasto por campaña): token de prueba «adstoken…»
+  if (/^(me|me\/adaccounts|act_\d+\/insights)$/.test(p) && String(url.searchParams.get('access_token') || '').startsWith('adstoken')) {
+    if (p === 'me') return json(200, { id: '9001', name: 'Usuario sistema Orión' });
+    if (p === 'me/adaccounts') return json(200, { data: [{ id: 'act_111', name: 'cp1', currency: 'PEN', account_status: 1, business: { name: 'Orión' } }, { id: 'act_222', name: 'Cuenta USD', currency: 'USD', account_status: 1 }] });
+    if (!url.searchParams.get('level')) return json(200, { data: [] });
+    const tr = JSON.parse(url.searchParams.get('time_range') || '{}');
+    const d = tr.until;
+    if (p === 'act_111/insights') return json(200, { data: [
+      { campaign_name: 'TESTEO SHORT 16 dic', spend: '40.50', date_start: d },
+      { campaign_name: 'escala sirena cbo', spend: '20', date_start: d },
+      { campaign_name: 'campaña rara', spend: '7', date_start: d },
+    ] });
+    return json(200, { data: [{ campaign_name: 'Jeans Sirene USD', spend: '10', date_start: d }] });
+  }
   if (p === 'v1/messages') {
     // IA falsa (Anthropic): responde según lo que escribió la clienta
     if (/Corrige la ortografía/.test(body.system || '')) {
@@ -1643,6 +1657,35 @@ try {
     await call('PUT', `/api/stores/${store.id}/gasto-ads`, { day: hoy, filas: [{ platform: 'meta', monto: '' }, { platform: 'tiktok', monto: '' }] });
     assert.equal((await call('GET', `/api/stores/${store.id}/ganancia?desde=${hoy}&hasta=${hoy}`)).totales.gasto, 0);
     assert.equal((await call('DELETE', `/api/pedidos/${o.pedido.id}`)).ok, true);
+  });
+  await step('Gasto de Meta automático: token, palabras por tienda y lectura por campaña', async () => {
+    const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const yo = await call('GET', '/api/me');
+    const co = yo.companies[0].id;
+    const otra = yo.stores.find((s) => s.company_id === co && s.id !== store.id) || await (async () => { const n = await call('POST', `/api/companies/${co}/stores`, { name: 'Jean Sirena prueba' }); return n.stores?.find((x) => x.id === n.store_id); })();
+    assert.ok(otra?.id, JSON.stringify(yo.stores.map((x) => [x.id, x.company_id])));
+    assert.equal((await call('GET', `/api/companies/${co}/meta-ads`)).conectado, false);
+    assert.equal((await call('POST', `/api/companies/${co}/meta-ads/token`, { token: 'abc' })).status, 400);
+    await call('PATCH', `/api/companies/${co}/meta-ads`, { palabras: { [store.id]: 'short', [otra.id]: 'sirena' } });
+    const r = await call('POST', `/api/companies/${co}/meta-ads/token`, { token: 'adstoken0123456789012345678901234567' });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(r.cuentas, 2);
+    assert.equal(r.info.conectado, true);
+    assert.ok(!JSON.stringify(r.info).includes('adstoken0123'), 'el token no se devuelve');
+    assert.ok(r.info.sin_tienda.some((x) => x.campana === 'campaña rara'), JSON.stringify(r.info.sin_tienda));
+    const g1 = await call('GET', `/api/stores/${store.id}/gasto-ads?desde=${hoy}&hasta=${hoy}`);
+    assert.equal(g1.gastos.find((x) => x.platform === 'meta')?.amount, 40.5, JSON.stringify(g1));
+    const g2 = await call('GET', `/api/stores/${otra.id}/gasto-ads?desde=${hoy}&hasta=${hoy}`);
+    assert.equal(g2.gastos.find((x) => x.platform === 'meta')?.amount, 58, JSON.stringify(g2)); // 20 + US$10 × 3.8
+    // leer otra vez no duplica
+    const s2 = await call('POST', `/api/companies/${co}/meta-ads/sync`, { dias: 1 });
+    assert.equal(s2.campanas, 4, JSON.stringify(s2));
+    assert.equal((await call('GET', `/api/stores/${store.id}/gasto-ads?desde=${hoy}&hasta=${hoy}`)).gastos.find((x) => x.platform === 'meta')?.amount, 40.5);
+    // se limpia
+    const tid = r.info.tokens[0].id;
+    assert.equal((await call('DELETE', `/api/companies/${co}/meta-ads/token/${tid}`)).info.conectado, false);
+    for (const sid of [store.id, otra.id]) await call('PUT', `/api/stores/${sid}/gasto-ads`, { day: hoy, filas: [{ platform: 'meta', monto: '' }] });
+    await call('PATCH', `/api/companies/${co}/meta-ads`, { palabras: { [store.id]: '', [otra.id]: '' } });
   });
   await step('Seguridad: equipos con la cuenta abierta, cabeceras y archivos protegidos', async () => {
     const se = await call('GET', '/api/me/sesiones');

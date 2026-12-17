@@ -1134,6 +1134,12 @@ export const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS orders_recup ON orders (chat_id, recup_at) WHERE recup IS NOT NULL`,
     ],
   },
+  {
+    id: 70,
+    name: 'gasto de Meta Ads automático',
+    // 16 dic 2026: tokens (cifrados) de los portafolios, cuentas publicitarias y último resumen del gasto leído
+    sql: [`ALTER TABLE companies ADD COLUMN meta_ads TEXT`],
+  },
 ];
 
 let ready = null;

@@ -1,5 +1,6 @@
 // Reportes: números rápidos de la tienda con gráficos simples
 import { misTiendasDe, candidatas, elegirHtml, guardarElegidas } from './mistiendas.js';
+import { metaAdsCard } from './metaads.js';
 let H;
 export function initReportes(ctx) {
   H = ctx;
@@ -498,6 +499,7 @@ function drawGanancia(box, d) {
   const pctTasa = (x) => `${Math.round(x.v * 100)} %${x.real ? '' : ' (supuesto)'}`;
   const filas = d.dias.slice().reverse();
   box.innerHTML = `
+    ${H.jefe?.() ? '<div id="g-metaads"></div>' : ''}
     <section class="rcard rwide gform"><div class="rch"><h3>Anotar gasto en publicidad · ${e(d.tienda || '')}</h3></div>
       <p class="rsub">Copia lo que gastaste ese día en el Administrador de anuncios de Meta y en TikTok Ads para esta tienda. Si cambias un monto, se reemplaza.</p>
       <div class="gfields">
@@ -562,6 +564,7 @@ function drawGanancia(box, d) {
       }
     }).catch(() => {});
   };
+  if (H.jefe?.()) metaAdsCard(H, box.querySelector('#g-metaads'), () => load());
   bindGscope(box);
   fill();
   H.$('#g-day').onchange = () => { R.gday = H.$('#g-day').value; fill(); };

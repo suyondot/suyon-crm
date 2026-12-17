@@ -21,6 +21,7 @@ import { notify } from './bot.js';
 import { guiasEnFila } from './crearguias.js';
 import { guiasPorChat } from './envios.js';
 import { instalarEnvoltura, olvidarMemo } from './dbwrap.js';
+import { metaAdsCron } from './metaads.js';
 
 const app = new Hono();
 
@@ -209,6 +210,8 @@ export default {
       if (min % 2 === 0) await pedirVentanas(env).catch((e) => console.error('ventanas', e));
       // Fotos de guías que el equipo manda por el chat: la guía física manda (no se envía dos veces)
       if (min % 2 === 1) await guiasPorChat(env).catch((e) => console.error('guias por chat', e));
+      // Gasto de Meta Ads de cada tienda (7:40 p. m. y 12:20 a. m. de Lima)
+      await metaAdsCron(env).catch((e) => console.error('meta ads', e));
       return;
     }
     const t = now();

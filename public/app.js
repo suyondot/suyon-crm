@@ -3368,7 +3368,7 @@ initClientes({
   },
 });
 
-initReportes({ api, esc, $, S, store, goChat, owner, toast });
+initReportes({ api, esc, $, S, store, goChat, owner, toast, jefe });
 initPedidos({ api, esc, toast, $, $$, S, store, owner, goChat, fmtPhone, listTime, canChats, kpiBar });
 initEnvios({ api, esc, toast, $, $$, S, store, owner, goChat, fmtPhone, canChats });
 // Cobranzas: todas las tiendas juntas; «Abrir chat» cambia a la tienda de esa clienta
