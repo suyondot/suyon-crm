@@ -3562,21 +3562,18 @@ function pintarIA(ia) {
   let tipo = null;
   let html = '';
   const recargar = '<a class="iab" href="https://console.anthropic.com/settings/billing" target="_blank" rel="noopener">Recargar en Anthropic</a>';
-  if (ia?.caido && ia.equipo) {
-    tipo = 'caido';
-    html = `<b>⚠️ El bot no está respondiendo</b><span>Se acabó el saldo de la IA desde las ${hora(ia.caido)}. Llama al dueño para que lo recargue. Mientras tanto, responde tú los chats.</span>`;
-  } else if (ia?.caido) {
+  // Solo el dueño (admin) ve la alerta, y solo cuando quedan menos de US$2 o ya se acabó el saldo.
+  // El equipo no ve nada (les estorbaba) y ya no sale el «volvió a contestar».
+  if (!S.me?.user?.is_admin || ia?.equipo) ia = null;
+  if (ia?.caido) {
     tipo = 'caido';
     html = `<b>🚨 El bot dejó de contestar desde las ${hora(ia.caido)}</b><span>Anthropic se quedó sin saldo. Las clientas reciben «Estamos validando tu consulta». Recarga ya: apenas vuelva, los chats que se quedaron esperando se reactivan solos.</span><div class="iaacts">${recargar}<button class="iab iab1" data-iaprobar>Ya recargué</button></div>`;
   } else if (ia?.bajo && localStorage.getItem('scrm:ia-luego') < Date.now()) {
     tipo = 'bajo';
     html = `<b>⚠️ Al bot le quedan US$${Number(ia.saldo).toFixed(2)} en Anthropic</b><span>Cuando llegue a 0, el bot deja de contestar. Recarga y luego escribe tu saldo nuevo.</span><div class="iaacts">${recargar}<button class="iab iab1" data-iasaldo>Poner saldo nuevo</button><button class="iab" data-ialuego>Luego</button></div>`;
-  } else if (ia?.recargo) {
-    tipo = 'recargo';
-    html = `<b>✅ El bot volvió a contestar</b><span>Escribe el saldo que ves ahora en Anthropic para que la alerta de saldo bajo te avise a tiempo.</span><div class="iaacts"><button class="iab iab1" data-iasaldo>Poner saldo nuevo</button></div>`;
   }
   if (tipo !== iaEstado) {
-    if (tipo === 'caido' && iaEstado !== null) iaAviso(ia.equipo ? '⚠️ El bot no está respondiendo' : '🚨 El bot dejó de contestar', ia.equipo ? 'Se acabó el saldo de la IA. Avísale al dueño.' : 'Anthropic se quedó sin saldo. Recarga ya.');
+    if (tipo === 'caido' && iaEstado !== null) iaAviso('🚨 El bot dejó de contestar', 'Anthropic se quedó sin saldo. Recarga ya.');
     if (tipo === 'caido' && iaEstado === null) ding();
     if (tipo === 'bajo' && iaEstado !== 'bajo') iaAviso('⚠️ Poco saldo en Anthropic', `Al bot le quedan US$${Number(ia.saldo).toFixed(2)}. Recarga para que no deje de contestar.`);
     iaEstado = tipo;
@@ -3604,7 +3601,7 @@ function pintarIA(ia) {
           const r = await api('POST', '/admin/ia-saldo/probar');
           S.me.ia_saldo = r.saldo;
           toast(`✅ El bot volvió a contestar.${r.reactivados ? ` ${r.reactivados} chats que se quedaron esperando se reactivan solos en los próximos minutos.` : ''}`, 7000);
-          pintarIA({ recargo: true });
+          pintarIA(null);
         } catch (err) {
           toast(err.message, 7000);
           b.disabled = false;
