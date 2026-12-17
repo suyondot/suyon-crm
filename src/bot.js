@@ -769,6 +769,7 @@ export async function onInbound(env, ctx, store, chatId, msg, { sim = false } = 
   if (chat.bot_paused) {
     // Lima ya agendada y pregunta algo (medidas, talla, cuándo llega): la IA le responde en unos minutos si nadie del equipo lo hace
     if (!sim) await postventaQueue(env, store, chat, settings).catch((e) => console.error('postventa', e));
+    if (!sim) await retomarQueue(env, store, chat, msg).catch((e) => console.error('retomar', e));
     return;
   }
 
@@ -1404,6 +1405,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
 - Si pregunta qué talla le queda, pídele su talla de jean (o su peso y estatura) y recomiéndale una. No le muestres colores hasta saber su talla.
 - Nunca digas «déjame confirmar», «te aviso en un momento» ni algo parecido: responde con lo que sabes. Si no tienes una sede en la lista, pregúntale su distrito o la ciudad más cercana.
 - No digas «de nada» si no te agradeció.
+- Si una palabra no tiene sentido o parece un error del corrector del celular (ej. «Soy Calderón y piernona» = caderona), entiéndela por el contexto; NUNCA la tomes como un lugar ni pases a la asesora por eso. Una zona es dudosa solo si dijo un distrito o lugar real; si no sabes si es un lugar, pregúntale su distrito o ciudad.
 - En el formulario, después de «Shalom:» u «Olva:» va solo la ciudad y el nombre de la agencia (ej. «Shalom: Trujillo Liverpool 🚚📦»), nunca la dirección ni referencias.
 - Un número suelto («20», «30», «10») NUNCA es una agencia ni una sede: casi siempre es un monto. La sede sale solo de la lista de agencias o del nombre de una agencia.
 - No prometas regalos, descuentos ni nada que no esté en tu guía.
@@ -1412,6 +1414,10 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   if (vars.__volvio) {
     system += `\n\n## VOLVIÓ DESDE UN ANUNCIO NUEVO\nEsta clienta ya había conversado antes y volvió a escribir desde un anuncio. Salúdala con cariño como alguien que regresa (sin presentarte de nuevo), recuérdale en 1 línea lo que ya había elegido y retoma el paso pendiente con UNA pregunta. No le repitas precios ni fotos que ya vio.`;
   }
+  if (vars.__retoma) {
+    system += `\n\n## LA ASESORA TODAVÍA NO LE RESPONDIÓ\nAntes la pasaste a una compañera, pero nadie le contestó y ella siguió escribiendo. Ahora atiéndela TÚ: responde todo lo que preguntó después (fotos, colores, tallas, precios, su distrito o ciudad) y sigue la venta con el paso que toca. No le digas que la pasaste a nadie ni que «una compañera te confirma». Solo vuelve a pasarla si pide hablar con una persona, es un reclamo o algo que de verdad no está en tu guía.`;
+  }
+  delete vars.__retoma;
   delete vars.__volvio;
   delete vars.__primer;
   if (vars.talla) system += `\n\n## TALLA YA ELEGIDA: ${vars.talla}\nNO le vuelvas a preguntar la talla. Si todavía no vio los colores, muéstrale los de su talla${arows.some((a) => a.key === `colores-${vars.talla}`) ? ` (archivo colores-${vars.talla})` : ''} y pregúntale cuáles quiere.`;
@@ -2215,6 +2221,7 @@ export async function runJob(env, j) {
   if (j.kind === 'postventa') return postventaRun(env, j);
   if (j.kind === 'provincia_rec') return (await import('./provincia.js')).provinciaRecordar(env, j);
   if (j.kind === 'fecha_rec') return fechaRecordar(env, j);
+  if (j.kind === 'retomar') return retomarRun(env, j);
   if (j.kind === 'seguir') {
     // Reactivación después de quedarse sin saldo: solo si sigue en pausa y nadie le escribió
     const st = await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(j.store_id).first();
@@ -2301,4 +2308,48 @@ export async function flowStats(env, flowId) {
   ).bind(flowId).all();
   for (const f of fails.results) (out[f.node] ||= {}).last_error = f.error;
   return out;
+}
+
+
+// 🙋 (16 dic, pedido de Jordan) La IA pasó a la clienta a una asesora (handoff que no es compra ni reclamo), ella siguió
+// escribiendo (pidió fotos, dio su distrito…) y nadie del equipo le contestó en 5 minutos: la IA la retoma sola.
+// Una vez cada 6 h por chat. No si el equipo pausó el bot a mano, si ya le escribió, si es reclamo/pide persona/cancelar,
+// si ya tiene pedido agendado o si compró.
+const RETOMAR_MIN = 5;
+async function retomarQueue(env, store, chat, msg) {
+  if ((store.canal || 'mensajes') !== 'mensajes' || chat.sim) return;
+  if (chat.resolver_at && chat.resolver_motivo && chat.resolver_motivo !== 'asesora') return;
+  const mt = motivoDe(String(msg?.transcript || msg?.body || ''));
+  if (mt && mt !== 'asesora') return;
+  if (!chat.bot_flow_id || !chat.bot_node) return;
+  const flow = await loadFlow(env, chat.bot_flow_id);
+  const node = flow && nodeOf(flow, chat.bot_node);
+  if (!node || node.type !== 'handoff' || node.id === 'error_ia' || (node.labels || []).some((l) => /COMPR[OÓ]/i.test(l))) return;
+  const out = await env.DB.prepare("SELECT sender, created_at FROM messages WHERE chat_id = ? AND direction = 'out' AND sender IN ('bot', 'ia', 'ase', 'cel') ORDER BY id DESC LIMIT 1").bind(chat.id).first();
+  if (!out || !['bot', 'ia'].includes(out.sender) || now() - out.created_at > 24 * 3600e3) return;
+  let bv = {};
+  try {
+    bv = JSON.parse(chat.bot_vars || '{}') || {};
+  } catch {}
+  if (bv.__retomo && now() - bv.__retomo < 6 * 3600e3) return;
+  await env.DB.prepare(`INSERT INTO bot_jobs (store_id, chat_id, flow_id, kind, node_id, cancel_on, run_at, created_at) VALUES (?, ?, ?, 'retomar', NULL, 'reply', ?, ?)`)
+    .bind(store.id, chat.id, chat.bot_flow_id, now() + RETOMAR_MIN * MIN, now()).run();
+}
+async function retomarRun(env, j) {
+  const store = await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(j.store_id).first();
+  const chat = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(j.chat_id).first();
+  if (!store || !chat || !chat.bot_paused || chat.handler !== 'asesora') return;
+  const team = await env.DB.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND direction = 'out' AND sender IN ('ase', 'cel') AND created_at > ? LIMIT 1").bind(chat.id, j.created_at - RETOMAR_MIN * MIN).first();
+  if (team) return; // el equipo ya la está atendiendo
+  if (await pedidoYaAgendado(env, chat.id)) return;
+  if (!windowOpen(chat)) return;
+  let bv = {};
+  try {
+    bv = JSON.parse(chat.bot_vars || '{}') || {};
+  } catch {}
+  if (bv.__retomo && now() - bv.__retomo < 6 * 3600e3) return;
+  bv.__retomo = now();
+  bv.__retoma = 1;
+  await env.DB.prepare('UPDATE chats SET bot_vars = ?, resolver_at = NULL, resuelto_at = ? WHERE id = ?').bind(JSON.stringify(bv), now(), chat.id).run();
+  await seguirBot(env, null, store, chat.id);
 }
