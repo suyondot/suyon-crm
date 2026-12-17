@@ -16,7 +16,16 @@ const parse = (s) => {
   }
 };
 export const ultimoForm = (env, chatId) =>
-  env.DB.prepare("SELECT body FROM messages WHERE chat_id = ? AND direction = 'out' AND body LIKE '%Pedido:%' AND (body LIKE '%Cantidad%' OR body LIKE '%Monto total%') ORDER BY id DESC LIMIT 1").bind(chatId).first();
+  env.DB.prepare("SELECT body, created_at FROM messages WHERE chat_id = ? AND direction = 'out' AND body LIKE '%Pedido:%' AND (body LIKE '%Cantidad%' OR body LIKE '%Monto total%') ORDER BY id DESC LIMIT 1").bind(chatId).first();
+// (16 dic) La clienta cambió de destino DESPUÉS de que se creó el pedido (pedido de Shalom y luego formulario de Lima):
+// manda el formulario nuevo, si el pedido todavía no salió.
+export const SIN_SALIR = ['nuevo', 'por_pagar', 'confirmado', 'validado', 'reprogramado'];
+export function zonaNueva(o, f) {
+  if (!o || o.guia || !SIN_SALIR.includes(o.status) || !f?.body || !(f.created_at > o.created_at)) return null;
+  const z = zonaDeTexto(f.body);
+  const actual = o.modo === 'lima' ? 'lima' : 'provincia';
+  return z && z !== actual ? z : null;
+}
 const abierto = (env, chatId) =>
   env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND status NOT IN ('cancelado') AND created_at > ? ORDER BY id DESC LIMIT 1").bind(chatId, now() - 7 * 864e5).first();
 export const AVISO_CANT = '⚠️ Revisar: el formulario decía';
@@ -37,7 +46,7 @@ async function armar(env, store, chat) {
   const f = await ultimoForm(env, chat.id);
   const fv = f?.body ? varsFromForm(f.body) : {};
   let zona = null;
-  if (o && !o.guia) zona = o.modo === 'lima' ? 'lima' : 'provincia';
+  if (o && !o.guia) zona = zonaNueva(o, f) || (o.modo === 'lima' ? 'lima' : 'provincia');
   else if (!o) zona = zonaDeTexto(f?.body) || (vars.sede_shalom || vars.dni ? 'provincia' : vars.direccion ? 'lima' : null);
   // Lo que completó la asesora en la ventanita de provincia (agencia + DNI) manda: ya es de provincia
   if (fix.sede_shalom && fix.dni) zona = 'provincia';

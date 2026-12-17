@@ -26,6 +26,14 @@ async function limpiarFix(env, chatId) {
   await env.DB.prepare('UPDATE chats SET bot_vars = ? WHERE id = ?').bind(JSON.stringify(v), chatId).run();
 }
 
+// Último formulario mandado DESPUÉS de crear el pedido, si es de Lima (dirección / «Envío para: Lima» y sin agencia, DNI ni adelanto)
+async function formLimaNuevo(env, chatId, o) {
+  const f = await env.DB.prepare("SELECT body, created_at FROM messages WHERE chat_id = ? AND direction = 'out' AND body LIKE '%Pedido:%' AND (body LIKE '%Cantidad%' OR body LIKE '%Monto total%') ORDER BY id DESC LIMIT 1").bind(chatId).first();
+  if (!f?.body || !(f.created_at > o.created_at)) return null;
+  const lima = /env[ií]o\s+para\s*:\s*lima|direcci[oó]n\s*:/i.test(f.body) && !/^\s*(?:shalom|olva|sede)\s*:|\bDNI\s*:|monto\s+restante|adelanto\s*:/im.test(f.body);
+  return lima ? f : null;
+}
+
 export async function pedidoAlAgendar(env, store, chatId, zona, userId) {
   const open = await env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND status NOT IN ('cancelado') AND created_at > ? ORDER BY id DESC LIMIT 1").bind(chatId, now() - 7 * 864e5).first();
   if (open) {
@@ -37,6 +45,31 @@ export async function pedidoAlAgendar(env, store, chatId, zona, userId) {
       await addEvent(env, open.id, 'estado', 'Estaba como Lima → Validado (le pusieron ✅ PROVINCIA): pasó a Agencia', userId);
       await limpiarFix(env, chatId);
       return { id: open.id, num: open.number, ya: true, estado: 'validado' };
+    }
+    // (16 dic, caso Sofía) ✅ LIMA sobre un pedido de agencia que todavía no salió y cuyo último formulario (posterior al
+    // pedido) es de Lima: la clienta cambió de destino → pasa a Lima · Confirmado con los datos del formulario nuevo
+    const fl = zona === 'lima' && open.modo !== 'lima' && ['nuevo', 'por_pagar', 'validado'].includes(open.status) && !open.guia ? await formLimaNuevo(env, chatId, open) : null;
+    if (fl) {
+      const ch = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(chatId).first();
+      let v = {};
+      try {
+        v = JSON.parse(ch?.bot_vars || '{}') || {};
+      } catch {}
+      Object.assign(v, varsFromForm(fl.body));
+      const dist = fl.body.match(/env[ií]o\s+para\s*:\s*lima\s*-\s*([^\n📦]+)/i)?.[1]?.trim();
+      if (dist) v.distrito = dist;
+      v.destino = 'Lima';
+      delete v.sede_shalom;
+      const d = draftFromChat({ ...ch, bot_vars: JSON.stringify(v) }, store);
+      const items = d.items?.length ? d.items : JSON.parse(open.items || '[]');
+      const total = d.items?.length && d.total ? d.total : open.total;
+      await env.DB.prepare("UPDATE orders SET modo = 'lima', sede = NULL, courier = NULL, ciudad = NULL, distrito = ?, direccion = ?, items = ?, total = ?, adelanto = ?, updated_at = ? WHERE id = ?")
+        .bind(d.distrito || open.distrito || null, d.direccion || open.direccion || null, JSON.stringify(items), total, open.status === 'por_pagar' ? 0 : open.adelanto || 0, now(), open.id).run();
+      await addEvent(env, open.id, 'edicion', `Era de agencia (${open.sede || 'Shalom'}) → pasó a Lima${d.distrito ? ` · ${d.distrito}` : ''}: le pusieron ✅ LIMA y su último formulario es de Lima`, userId);
+      await limpiarFix(env, chatId);
+      const cur = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(open.id).first();
+      await setOrderStatus(env, store, cur, 'confirmado', userId, 'Etiqueta ✅ LIMA');
+      return { id: open.id, num: open.number, ya: true, estado: 'confirmado' };
     }
     const to = open.status === 'nuevo' ? 'confirmado' : open.status === 'por_pagar' ? 'validado' : null;
     await limpiarFix(env, chatId);

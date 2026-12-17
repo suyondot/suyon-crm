@@ -3683,6 +3683,24 @@ try {
     const it = (await call('GET', `/api/pedidos/${ok.pedido.id}`)).pedido.items.map((i) => `${i.cantidad} ${i.talla} ${i.color}`).sort();
     assert.deepEqual(it, ['1 M Negro', '1 M Perla', '1 S Negro']);
     await call('DELETE', `/api/pedidos/${ok.pedido.id}`);
+    // (16 dic) Pedido de Shalom y DESPUÉS la clienta pasa a Lima (formulario nuevo): ✅ LIMA vale y el pedido pasa a Lima
+    await inbound('51911111143', 'wamid.ZN4', 'Mejor a Lima');
+    const ch4 = await until(async () => (await call('GET', `/api/stores/${st.id}/chats?q=911111143`)).chats?.[0]);
+    const np4 = await call('POST', `/api/stores/${st.id}/pedidos`, { chat_id: ch4.id, modo: 'agencia', nombre: 'Sofia Trucios Flores', dni: '40726971', celular: '982039015', ciudad: 'Piura', sede: 'Piura Centro', items: [{ talla: 'M', color: 'Gris', cantidad: 2 }, { talla: 'S', color: 'Azul noche', cantidad: 1 }] });
+    assert.equal(np4.pedido.status, 'por_pagar');
+    await new Promise((r) => setTimeout(r, 30));
+    await call('POST', `/api/chats/${ch4.id}/messages`, { text: 'Envío para: Lima - San Juan de Lurigancho 📦\n\n➡️ Nombre: Sofía Trucios Flores\n➡️ CEL: 982039015\n➡️ Dirección: Paradero 3 de Huáscar, San Juan de Lurigancho\n\nPedido: Pantalón formal ✨\n\n✅ Cantidad: 3\n✅ Talla: M (Gris), M (Azul noche), S (Azul noche)\n✅ Color: Gris, Azul noche, Azul noche\n\nMonto total: S/175' });
+    const zp = await call('PUT', `/api/chats/${ch4.id}/labels/${prov.id}`);
+    assert.equal(zp.agendar?.es, 'lima', JSON.stringify(zp));
+    const ok4 = await call('PUT', `/api/chats/${ch4.id}/labels/${lima.id}`);
+    assert.equal(ok4.pedido?.estado, 'confirmado', JSON.stringify(ok4));
+    const o4 = (await call('GET', `/api/pedidos/${np4.pedido.id}`)).pedido;
+    assert.equal(o4.modo, 'lima');
+    assert.equal(o4.status, 'confirmado');
+    assert.ok(/lurigancho/i.test(o4.distrito || ''), JSON.stringify(o4));
+    assert.ok(!o4.sede);
+    assert.equal(o4.adelanto, 0);
+    await call('DELETE', `/api/pedidos/${o4.id}`);
     // Formulario con tallas que no cuadran → ventanita de prendas; se completa a mano y recién se agenda
     await inbound('51911111142', 'wamid.ZN3', 'Soy de Surco');
     const ch3 = await until(async () => (await call('GET', `/api/stores/${st.id}/chats?q=911111142`)).chats?.[0]);
