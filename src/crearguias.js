@@ -604,3 +604,24 @@ export async function dniParecidos(env, companyId, o, extra = []) {
   hallados.sort((a, b) => b.coinciden - a.coinciden);
   return { probados: prueba.length, hallados, error };
 }
+
+// 🔬 Diagnóstico (solo admin): manda UN pedido a Shalom con la clave que se le diga y devuelve la respuesta tal cual.
+// Si Shalom la crea, se guarda como cualquier guía creada.
+export async function probarClave(env, store, orderId, clave, userId) {
+  const o = await env.DB.prepare('SELECT * FROM orders WHERE id = ? AND store_id = ?').bind(orderId, store.id).first();
+  if (!o || o.guia) return { error: 'Pedido sin guía no encontrado' };
+  const dat = datosDe(o);
+  if (dat.error) return { error: dat.error };
+  const ag = await agenciaDe(env, o);
+  const s = await shpInstanceFor(env, store.company_id);
+  const cfg = await cfgEfectivo(env, s.de);
+  const r = await shpCall(env, s.key, 'POST', '/account/register-bulk', {
+    instanceId: s.instanceId,
+    securityCode: String(clave),
+    shipments: [{ recipientDoc: dat.doc, recipientPhone: dat.cel, origin: String(cfg.origen.ter_id), destination: String(ag.ter_id), content: cfg.contenido, quantity: '1', declaracion_jurada: cfg.declaracion }],
+  });
+  const rr = Array.isArray(r.data?.results) ? r.data.results[0] : null;
+  let guardada = null;
+  if (rr?.success && rr.data?.guia) guardada = await guardarCreada(env, store, o, rr.data, String(clave), dat.doc, userId);
+  return { status: r.status, data: r.data, error: r.error, guardada };
+}

@@ -13,7 +13,7 @@ import { repararGuia } from './rastreo.js';
 import { graphCall } from './whatsapp.js';
 import { loadWallet, saveWallet, addRecarga, iaInfoOf, saveCompanyKey, removeCompanyKey, testAnthropicKey } from './billetera.js';
 import { mailReady, sendCode } from './correo.js';
-import { guardarCfg as shpGuardarCfg, cfgDe as shpCfgDe, CONTENIDOS as SHP_CONTENIDOS, DECLARACIONES as SHP_DECLARACIONES } from './crearguias.js';
+import { probarClave, guardarCfg as shpGuardarCfg, cfgDe as shpCfgDe, CONTENIDOS as SHP_CONTENIDOS, DECLARACIONES as SHP_DECLARACIONES } from './crearguias.js';
 import { shpInfo, saveShpKey, removeShpKey, conectar as shpConectar, revisar as shpRevisar, desconectar as shpDesconectar } from './shalompro.js';
 import { loadAgenda, saveAgenda, freeSlots, bookDemo, dayLabel, timeLabel, gcalLink, DEMO_STATUS } from './agenda.js';
 
@@ -461,6 +461,13 @@ r.post('/admin/dar-acceso', async (c) => {
 
 // Clave de recojo de un día (10 dic: el miércoles 9 se usó 1212 en vez de la del día). Cambia `orders.clave` de las guías
 // subidas ese día (hora de Lima) en las tiendas indicadas; sin run solo cuenta. No toca otros días.
+r.post('/admin/shalom-probar', async (c) => {
+  const u = await requireAdmin(c);
+  const b = await body(c);
+  const st = await c.env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(Number(b.store_id)).first();
+  if (!st) fail(404, 'Tienda');
+  return c.json(await probarClave(c.env, st, Number(b.order_id), String(b.clave || ''), u?.id || null));
+});
 r.post('/admin/clave-dia', async (c) => {
   await requireAdmin(c);
   const db = c.env.DB;
