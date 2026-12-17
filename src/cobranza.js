@@ -9,6 +9,7 @@ import { addEvent } from './orders.js';
 import { cfgEfectivo, claveDelDia } from './crearguias.js';
 import { anthropicKeyFor, iaAllowed } from './billetera.js';
 import { addSpend } from './saldo.js';
+import { motivoDe, TRAS_CLAVE, claveYaDada } from './resolver.js';
 
 export const TRIVIAL = /^(ok+|okey|okay|oki|ok gracias|gracias|muchas gracias|mil gracias|listo|perfecto|genial|ya|ya ok|sí|si|dale|de acuerdo|entendido|bendiciones|gracias a ti|👍|👌|🙏|❤️|😊|🥰|🙌|✅|💕)[\s.!👍🙏❤️😊🥰🙌✨💕]*$/i;
 export const EN_CAMINO = ['enviado', 'en_camino', 'en_agencia', 'falta_abonar'];
@@ -129,6 +130,27 @@ export async function cobranzaInbound(env, store, chat, { type, body, msgId }) {
   // Separado sin guía todavía: solo sus preguntas (las fotos y lo demás siguen como siempre: Pagos, equipo)
   if (o.status === 'validado') return pregunta || dia ? aLaIA() : false;
   if (dia) return await anotarDia(env, store, chat, o, dia);
+  // (17 dic, Jordan) Ya se le dio la clave: el chat no se vuelve a abrir. Solo alertan tres quejas (las marca revisarQueja
+  // como 🆘): la clave es incorrecta, quiere que recoja otra persona o la sede está mal. Fotos (también capturas), «gracias»
+  // y lo demás no ponen 🔑 ni 💸 ni quedan sin leer. Si pregunta algo, responde la IA de provincia (sin alertar).
+  if (claveYaDada(chat, o)) {
+    const k = esTexto ? motivoDe(txt) : null;
+    if (k && TRAS_CLAVE.includes(k)) {
+      const first = titulo(String(o.nombre || '').trim().split(/\s+/)[0] || '');
+      await responder(env, store, chat, o, `¡Entendido${first ? `, ${first}` : ''}! 🙌 Ya le aviso a tu asesora para que lo revise enseguida.`, 'tras_clave');
+      await env.DB.prepare('UPDATE chats SET bot_paused = 1, bot_wait = 0, unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(t, chat.id).run();
+      await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+      return true;
+    }
+    if (pregunta) {
+      await aLaIA();
+      await env.DB.prepare('UPDATE chats SET unread = 0 WHERE id = ?').bind(chat.id).run();
+      return true;
+    }
+    await env.DB.prepare('UPDATE chats SET bot_paused = 1, bot_wait = 0, unread = 0, updated_at = ? WHERE id = ?').bind(t, chat.id).run();
+    await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+    return true;
+  }
   // ¿Es de verdad la captura de un pago? (se mira primero: un pago siempre se avisa al equipo, aunque ya tenga su clave)
   let tipo = null;
   if (type === 'image' || type === 'document') {
@@ -281,7 +303,8 @@ export async function listaCobranzas(env, stores) {
     // 🔑✅ Ya se le dio la clave: pasa a su propia bandeja hasta que recoja (pedido de Jordan, 10 dic)
     clave_dada: EN_CAMINO.includes(x.status) && !!(x.clave_dada_at && x.clave_dada_at > (x.enviado_at || 0) && !(x.clave_at > x.clave_dada_at && !['ase', 'cel'].includes(x.last_sender))),
     // …y volvió a escribir después (¿ya recogió?, ¿una queja?)
-    escribio: !!(x.clave_dada_at && x.last_dir === 'in' && x.unread > 0),
+    // (17 dic) Con la clave dada, solo «escribió» si es una de las 3 quejas (🆘)
+    escribio: !!(x.clave_dada_at && x.resolver_at && x.resolver_at > x.clave_dada_at),
   }));
 }
 

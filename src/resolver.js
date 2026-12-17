@@ -9,7 +9,10 @@ const sinTildes = (t) => String(t || '').toLowerCase().normalize('NFD').replace(
 
 // [clave, texto que ve el equipo, palabras] — el orden importa: gana el primero que coincide
 export const MOTIVOS = [
-  ['sede', '🔁 Cambio de agencia o dirección', /cambi\w* (de |la |mi |el |su )?(sede|agencia|direccion|distrito|destino|ciudad)|otra (sede|agencia|direccion)|(sede|agencia|direccion) (equivocad|incorrect|mal puest)|me equivoque de (sede|agencia|direccion)/],
+  // (17 dic, Jordan) Después de darle la clave solo alertan estos tres: clave incorrecta, otra persona recoge, sede mal
+  ['clave_mal', '🔑 La clave no funciona', /(clave|codigo|contrasena)\w* (es |esta |sale |salio |me sale |dice )?(incorrect|equivocad|errone|mal\b|invalid|no (es |esta )?(correct|valid))|(clave|codigo|contrasena) (no (me )?(sirve|funciona|vale|coincide|pasa|abre|acepta|aceptan|reconoce|figura|aparece))|no (me )?(aceptan|acepta|reconocen|reconoce|sirve|funciona|vale|valen|pasa|recibe|reciben) (la |mi |esa |esta |el )?(clave|codigo|contrasena)|(dice|dicen|me dicen|me dijeron|dijeron|dijo|indica|indican|sale|aparece) que (la |mi |esa |el )?(clave|codigo|contrasena) (es |esta |no )?|no es (esa|la|mi) (clave|contrasena)|(otra|nueva|la correcta) clave|clave correcta|(me |le )?(piden|pide|pidieron|pidio) (otra|una) clave/],
+  ['otra_persona', '👥 Que recoja otra persona', /(otra persona|alguien mas|un familiar|un amigo|una amiga|mi (herman|mama|mami|madre|papa|papi|padre|hij|espos|marido|prim|ti[oa]\b|sobrin|amig|cunad|abuel|vecin|novi|pareja|suegr|nuera|yerno|compa)\w*) (va a |iria a |puede |podria |quiere |lo |la |pasara a |pasaria a |ira a |irá a )*(recog|recoj|retir|sacar|ir por|pasar por)|(recog|recoj|retir)\w* (otra persona|alguien mas|un familiar|mi (herman|mama|mami|madre|papa|padre|hij|espos|marido|prim|ti[oa]\b|sobrin|amig|cunad|abuel|vecin|novi|pareja|suegr)\w*)|(agreg|anad|aument|pon|cambi|autoriz)\w* (a )?(otra persona|otro nombre|otro dni|un autorizado|a mi (herman|mama|madre|papa|padre|hij|espos|marido|prim|ti[oa]\b|sobrin|amig|cunad|abuel|vecin|novi|pareja|suegr)\w*)|a nombre de (otra persona|mi (herman|mama|madre|papa|padre|hij|espos|marido|prim|ti[oa]\b|sobrin|amig|cunad|abuel)\w*)|(puede|podria) (recogerlo|recogerla|recoger|retirarlo|retirar) (otra|alguien)/],
+  ['sede', '🔁 Cambio de agencia o dirección', /cambi\w* (de |la |mi |el |su )?(sede|agencia|direccion|distrito|destino|ciudad)|otra (sede|agencia|direccion)|(sede|agencia|direccion) (esta |es |estaba |salio |sale )?(equivocad|incorrect|mal\b|mal puest|errone)|no es (esa|mi|la) (sede|agencia|direccion)|(sede|agencia) (es|era) otra|me equivoque de (sede|agencia|direccion)|(mandaron|enviaron|llego|fue) a otra (sede|agencia|ciudad)|(pusieron|pusiste|registraron) (otra|mal la) (sede|agencia)/],
   ['mal', '⚠️ Llegó mal o incompleto', /llego (mal|rot[oa]|danad|sucio|manchad|incomplet|otr[oa]|equivocad|fallad)|me (mandaron|enviaron|llego) (otr[oa]|un[oa]? distint|el color equivocad|la talla equivocad|mal)|(me )?falt(a|o|aba) (una|un|prenda|pantalon|jean|polo)|no es (el|la) (color|talla|modelo|que pedi)|vino (rot[oa]|fallad|con falla|manchad|descosid)|tiene (una )?falla|esta descosid|esta rot[oa]/],
   ['no_llego', '📦 No le llegó', /no (me )?(ha )?llegad?o|nunca (me )?llego|todavia no (me )?llega|aun no (me )?llega|no (vino|llego) (el )?(motorizado|pedido|delivery)|el motorizado no (vino|llego|aparece)|nadie (vino|llego)/],
   ['cambio', '👕 Cambio de talla o color', /cambi\w* (de |la |el |por )?(talla|color|prenda|modelo)|no me queda|me queda (chic|grand|apretad|ajustad|suelt|pequen)|(es|esta|estan|son) (muy )?(chic|grand|pequen|apretad)|quiero (otra|otro) (talla|color)/],
@@ -18,6 +21,10 @@ export const MOTIVOS = [
   ['persona', '🙋 Pide hablar con una persona', /(hablar|comunicar|atender)\w* con (una |alguien|la |el |un )?(persona|asesor|human|encargad|duen)|quiero (una |un |hablar con )?(persona|asesor|human)|eres (un )?(bot|robot|maquina)|me atiende (un )?(bot|robot)/],
 ];
 const TXT = Object.fromEntries(MOTIVOS.map(([k, t]) => [k, t]));
+// Con la clave ya dada, solo estos alertan (17 dic, Jordan)
+export const TRAS_CLAVE = ['clave_mal', 'otra_persona', 'sede'];
+// ¿Ya se le dio la clave de este pedido? (después de salir su guía)
+export const claveYaDada = (chat, o) => !!(chat?.clave_dada_at && o && chat.clave_dada_at > (o.enviado_at || o.status_at || 0));
 export const motivoTexto = (k) => TXT[k] || '🙋 Necesita una asesora';
 
 export function motivoDe(text) {
@@ -54,9 +61,11 @@ export async function revisarQueja(env, store, chat, { type, body }) {
   const k = motivoDe(body);
   if (!k) return null;
   const o = await env.DB.prepare(
-    `SELECT id, modo, status, status_at, enviado_at, entrega, created_at FROM orders WHERE chat_id = ? AND status IN (${AGENDADOS.map(() => '?').join(',')}) AND created_at > ? ORDER BY id DESC LIMIT 1`
+    `SELECT id, modo, status, status_at, enviado_at, entrega, created_at, guia FROM orders WHERE chat_id = ? AND status IN (${AGENDADOS.map(() => '?').join(',')}) AND created_at > ? ORDER BY id DESC LIMIT 1`
   ).bind(chat.id, ...AGENDADOS, now() - 30 * 864e5).first();
   if (!o) return null;
+  // Ya se le dio su clave: solo alertan la clave incorrecta, que recoja otra persona o la sede mal indicada
+  if (o.modo === 'agencia' && claveYaDada(chat, o) && !TRAS_CLAVE.includes(k)) return null;
   // «¿Todavía no llega?» con la guía recién salida es una pregunta normal (la IA de provincia le dice dónde va)
   if (k === 'no_llego') {
     if (['enviado', 'en_camino'].includes(o.status) && now() - (o.enviado_at || o.status_at || 0) < 4 * 864e5) return null;

@@ -13,7 +13,7 @@ export function resetCobranzas() {}
 const firma = (d) => d.lista.map((x) => `${x.id}.${x.status}.${x.unread}.${x.last_msg_at}.${x.pide_clave ? 1 : 0}${x.clave_dada ? 1 : 0}.${x.guia_codigo || ''}.${x.resolver_at || 0}.${x.pago_antes ? 1 : 0}`).join('|');
 const e = (s) => H.esc(s ?? '');
 const DAY = 864e5;
-const RESM = { sede: '🔁 Cambio de agencia o dirección', mal: '⚠️ Llegó mal o incompleto', no_llego: '📦 No le llegó', cambio: '👕 Cambio de talla o color', cancelar: '❌ Quiere cancelar o devolver', reclamo: '😡 Reclamo o queja', persona: '🙋 Pide hablar con una persona', asesora: '🙋 Necesita una asesora' };
+const RESM = { clave_mal: '🔑 La clave no funciona', otra_persona: '👥 Que recoja otra persona', sede: '🔁 Cambio de agencia o dirección', mal: '⚠️ Llegó mal o incompleto', no_llego: '📦 No le llegó', cambio: '👕 Cambio de talla o color', cancelar: '❌ Quiere cancelar o devolver', reclamo: '😡 Reclamo o queja', persona: '🙋 Pide hablar con una persona', asesora: '🙋 Necesita una asesora' };
 // Estado de cada clienta (mismo nombre que en el filtro 🟢 Provincia de Chats)
 const ST = {
   clave: ['🔑 Pide su clave', '#b07d00'],

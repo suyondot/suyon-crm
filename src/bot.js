@@ -2184,7 +2184,7 @@ ESTADO AHORA (lo dice el sistema, es la verdad): ${estado}
 ${claveDada ? 'YA SE LE DIO SU CLAVE DE RECOJO (está en el chat, la mandó la asesora).\n' : ''}
 CÓMO RESPONDER:
 1. Responde TODO lo que pregunta, claro, completo y con cariño. No la dejes a medias. Nunca digas «déjame confirmar» ni «voy a verificar».
-2. LA CLAVE DE RECOJO: tú NUNCA das una clave ni inventas números.${claveDada ? ' Si la vuelve a pedir, dile que está más arriba en el chat (la mandó su asesora) y pon "caso": "asesora".' : listo ? ' Su pedido ya llegó y ya está pagado: dile que su asesora le pasa su clave en un momento 🔑 y pon "caso": "clave".' : o.status === 'en_agencia' ? ` Dile que apenas pague el saldo de S/${saldo} y mande la captura por aquí, su asesora le pasa la clave 🔑.` : ' Dile: «Cuando tu pedido llegue a la agencia y termines de abonar el saldo, te mandamos tu clave por aquí, no te preocupes 💕».'}
+2. LA CLAVE DE RECOJO: tú NUNCA das una clave ni inventas números.${claveDada ? ' Si la vuelve a pedir, dile con cariño que está más arriba en el chat (se la mandó su asesora) y no pongas caso. Pon "caso": "asesora" SOLO si dice que la clave no funciona o es incorrecta, si quiere que recoja otra persona o si la agencia/sede está mal; para todo lo demás responde tú y no pongas caso.' : listo ? ' Su pedido ya llegó y ya está pagado: dile que su asesora le pasa su clave en un momento 🔑 y pon "caso": "clave".' : o.status === 'en_agencia' ? ` Dile que apenas pague el saldo de S/${saldo} y mande la captura por aquí, su asesora le pasa la clave 🔑.` : ' Dile: «Cuando tu pedido llegue a la agencia y termines de abonar el saldo, te mandamos tu clave por aquí, no te preocupes 💕».'}
 3. ¿Ya llegó? / ¿Cuándo llega? / ¿Dónde está mi pedido?: responde con el ESTADO AHORA. No inventes fechas ni horas.
 4. Dirección o ubicación de la agencia: dale el nombre, la dirección exacta y el horario de arriba. Si no tienes la dirección, dile el nombre de la agencia y pon "caso": "asesora".
 5. ¿El envío se paga? / ¿Pago algo más?: según tu guía de ventas el envío normalmente es GRATIS ✨; dile que solo paga ${saldo > 0 ? `el saldo de S/${saldo}` : 'nada más: ya está todo pagado'}.
@@ -2264,7 +2264,12 @@ async function provIaRun(env, j) {
     await botSend(env, store, chat, { kind: 'text', text: texto }, meta);
   }
   const t = now();
-  if (reply.caso === 'clave' && ['en_agencia', 'falta_abonar'].includes(o.status)) {
+  // (17 dic, Jordan) Con la clave ya dada no se alerta nada, salvo clave incorrecta, otra persona recoge o sede mal (🆘)
+  const qtxt0 = sinResponder(results).map((m) => m.transcript || m.body || '').join(' · ');
+  const mot0 = motivoDe(qtxt0);
+  if (claveDada && !(reply.caso === 'asesora' && ['clave_mal', 'otra_persona', 'sede'].includes(mot0))) {
+    await env.DB.prepare('UPDATE chats SET unread = 0, updated_at = ? WHERE id = ?').bind(t, chat.id).run();
+  } else if (reply.caso === 'clave' && ['en_agencia', 'falta_abonar'].includes(o.status)) {
     // Pide su clave con el pedido en la agencia: SIEMPRE se avisa al equipo (16 dic: la IA le decía «ya le avisé a mi
     // compañera» y no salía nada cuando el pago no se había reconocido o ya figuraba la clave como dada)
     const saldo = Math.max(0, Number(o.total || 0) - Number(o.adelanto || 0));

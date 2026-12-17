@@ -1149,6 +1149,15 @@ export const MIGRATIONS = [
       `UPDATE users SET orden_tiendas = '[10,4,11,8,13]' WHERE lower(email) = 'suyonangelo@gmail.com'`,
     ],
   },
+  {
+    id: 72,
+    name: 'clave dada: sin 🔑 ni 💸 después',
+    // 17 dic 2026 (Jordan): con la clave ya dada, el chat no se vuelve a abrir. Se quitan los 🔑/💸 que quedaron después.
+    sql: [
+      `UPDATE chats SET clave_at = NULL WHERE clave_dada_at IS NOT NULL AND clave_at IS NOT NULL AND clave_at > clave_dada_at`,
+      `UPDATE chats SET pago_at = NULL WHERE clave_dada_at IS NOT NULL AND pago_at IS NOT NULL AND pago_at > clave_dada_at`,
+    ],
+  },
 ];
 
 let ready = null;

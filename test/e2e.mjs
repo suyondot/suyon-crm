@@ -1839,12 +1839,19 @@ try {
     const cb3 = await call('GET', '/api/cobranzas');
     assert.equal(cb3.lista.find((x) => x.chat_id === ch.id)?.pide_clave, false, 'tras darle la clave');
     await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH4', timestamp: ts(), type: 'image', image: { id: 'MEDIA_PRENDA', mime_type: 'image/jpeg' } }] }));
-    await until(async () => (await call('GET', `/api/stores/${store.id}/chats?filter=shalom`)).chats.find((x) => x.id === ch.id && x.unread > 0));
+    // (17 dic) Con la clave dada el chat no se vuelve a abrir: su foto queda leída, sin 🔑 ni 💸
+    await until(async () => (await call('GET', `/api/stores/${store.id}/chats?filter=shalom`)).chats.find((x) => x.id === ch.id && x.last_dir === 'in' && x.unread === 0));
     const cb4 = await call('GET', '/api/cobranzas');
     assert.equal(cb4.lista.find((x) => x.chat_id === ch.id)?.pide_clave, false, 'su foto después de la clave no vuelve a pedirla');
-    // 🔑✅ Clave enviada: pasa a su bandeja y se marca que volvió a escribir
     const c4 = cb4.lista.find((x) => x.chat_id === ch.id);
-    assert.ok(c4.clave_dada && c4.escribio, JSON.stringify(c4));
+    assert.ok(c4.clave_dada && !c4.escribio && !c4.pago_antes, JSON.stringify(c4));
+    // Solo 3 quejas alertan tras la clave: «la clave es incorrecta» → 🆘
+    await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH5', timestamp: ts(), type: 'text', text: { body: 'En la agencia me dicen que la clave es incorrecta' } }] }));
+    const rk = await until(async () => (await call('GET', `/api/stores/${store.id}/chats?filter=resolver`)).chats.find((x) => x.id === ch.id && x.resolver_motivo === 'clave_mal'));
+    assert.ok(rk, 'clave incorrecta = 🆘');
+    const c5 = (await call('GET', '/api/cobranzas')).lista.find((x) => x.chat_id === ch.id);
+    assert.ok(c5.escribio, JSON.stringify(c5));
+    await call('POST', `/api/chats/${ch.id}/resolver`, {});
     // «Te paso la clave cuando abones» NO cuenta como clave dada (antes la marcaba y su captura ya no avisaba)
     const chk = await call('POST', `/api/chats/${ch.id}/messages`, { text: 'Cuando abones te paso la clave, linda' });
     assert.ok(chk);

@@ -979,6 +979,8 @@ const teNecesita = (c) => {
   if (['ase', 'cel'].includes(c.last_sender)) return false;
   if (Date.now() - (c.last_msg_at || c.created_at) > 3 * 864e5) return false;
   if (porAgendar(c) || c.por_confirmar > 0 || pideClave(c) || porResolver(c)) return false; // esas ya tienen su marca (📌 / 🟡 / 🔑 / 🆘)
+  // (17 dic, Jordan) Ya se le dio la clave de su guía: no se vuelve a abrir (solo con 🆘 por las 3 quejas)
+  if (c.shalom && c.clave_dada_at) return false;
   // «OK» / «gracias» a la guía o al aviso de llegada: no necesita respuesta
   if (c.shalom && /^(ok+|okey|okay|oki|gracias|muchas gracias|listo|perfecto|genial|ya|s[ií]|dale|de acuerdo|entendido|bendiciones|👍|👌|🙏|❤️|😊|🥰|🙌|✅|💕)[\s.!👍🙏❤️😊🥰🙌✨💕]*$/i.test(String(c.last_preview || '').trim())) return false;
   return !c.labels.some((id) => /✅\s*(LIMA|PROVINCIA)/i.test(labelById(id)?.name || ''));
@@ -1014,7 +1016,7 @@ const hace = (t) => {
 };
 // 🆘 Por resolver (16 dic): queja, problema o necesita a una asesora (cambio de agencia, no le llegó, llegó mal, cambio de
 // talla, cancelar, reclamo, pide persona). Arriba de todo hasta que alguien toca «✅ Ya lo resolví».
-const RES_TXT = { sede: '🔁 Cambio de agencia o dirección', mal: '⚠️ Llegó mal o incompleto', no_llego: '📦 No le llegó', cambio: '👕 Cambio de talla o color', cancelar: '❌ Quiere cancelar o devolver', reclamo: '😡 Reclamo o queja', persona: '🙋 Pide hablar con una persona', asesora: '🙋 Necesita una asesora' };
+const RES_TXT = { clave_mal: '🔑 La clave no funciona', otra_persona: '👥 Que recoja otra persona', sede: '🔁 Cambio de agencia o dirección', mal: '⚠️ Llegó mal o incompleto', no_llego: '📦 No le llegó', cambio: '👕 Cambio de talla o color', cancelar: '❌ Quiere cancelar o devolver', reclamo: '😡 Reclamo o queja', persona: '🙋 Pide hablar con una persona', asesora: '🙋 Necesita una asesora' };
 const resTxt = (k) => RES_TXT[k] || RES_TXT.asesora;
 // Orden: 🆘 Por resolver → 🔑 Pide su clave → 🙋 Te necesita → 📌 Por agendar → el resto por fecha
 const prio = (c) => (porResolver(c) ? 4 : pideClave(c) ? 3 : teNecesita(c) ? 2 : porAgendar(c) ? 1 : 0);
