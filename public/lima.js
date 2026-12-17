@@ -163,7 +163,7 @@ export async function refrescarEmpaqueLima() {
 async function cargarEL(forzar) {
   try {
     const d = await H.api('GET', `/despacho/lima-empaque?dia=${EL.dia}`);
-    const firma = JSON.stringify(d.filas.map((x) => [x.order_id, x.desp, x.etiqueta_at, x.status]));
+    const firma = JSON.stringify([d.filas.map((x) => [x.order_id, x.desp, x.etiqueta_at, x.status]), (d.impresas || []).map((x) => [x.order_id, x.desp])]);
     if (!forzar && firma === EL.firma) return;
     EL.firma = firma;
     EL.data = d;
@@ -183,6 +183,43 @@ function filaEmp(x, botones) {
     <div class="despacts">${botones}</div>
   </div>`;
 }
+const hora = (t) => new Date(t).toLocaleTimeString('es-PE', { timeZone: 'America/Lima', hour: 'numeric', minute: '2-digit' });
+// Impresas ese día, en tandas (impresiones separadas por menos de 15 min = una tanda): cuántas tienen el check ✅ del QR
+function bloqueImpresas(d) {
+  const im = (d.impresas || []).filter((x) => x.status !== 'cancelado');
+  const hoy = EL.dia === new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+  if (!im.length) return `<div class="despsep">🖨️ Impresas ${hoy ? 'hoy' : 'este día'}: ninguna todavía</div>`;
+  const tandas = [];
+  for (const x of im) {
+    const u = tandas[tandas.length - 1];
+    if (u && x.etiqueta_at - u.fin < 15 * 60e3) {
+      u.xs.push(x);
+      u.fin = x.etiqueta_at;
+    } else tandas.push({ ini: x.etiqueta_at, fin: x.etiqueta_at, xs: [x] });
+  }
+  const cuenta = (xs) => ({ ok: xs.filter((x) => x.desp === 'salio').length, no: xs.filter((x) => x.desp && x.desp !== 'salio').length, sin: xs.filter((x) => !x.desp) });
+  const t = cuenta(im);
+  const fila = (x) => `<div class="desprow ${x.desp === 'salio' ? 'ok' : x.desp ? 'bad' : ''}"><div class="despinfo"><b>#${x.number} ${e(x.nombre)} ${e(x.apellido)}</b>
+      <span>${e(x.distrito || '—')} · <span class="despprend">${e(x.pedido)}</span></span>
+      <small class="muted">${e(x.tienda)} · agendado ${e(fh(x.agendado_at))} · 🖨️ ${e(hora(x.etiqueta_at))}${x.desp === 'salio' ? ` · ✅ ${e(fh(x.desp_at))}` : x.desp ? ` · ${NO_SALE[x.desp] || ''}` : ' · ⏳ sin check'}</small></div></div>`;
+  return `<div class="despsep">🖨️ Impresas ${hoy ? 'hoy' : 'este día'} y su check de empacado</div>
+    <div class="despcards">
+      <div><b>${im.length}</b><span>🖨️ Impresas</span></div>
+      <div class="ok"><b>${t.ok}</b><span>✅ Con check (QR)</span></div>
+      <div class="${t.sin.length ? 'warn' : ''}"><b>${t.sin.length}</b><span>⏳ Sin check</span></div>
+      ${t.no ? `<div class="bad"><b>${t.no}</b><span>❌ No salen</span></div>` : ''}
+    </div>
+    ${tandas
+      .map((tn) => {
+        const c = cuenta(tn.xs);
+        const rango = tn.ini === tn.fin ? hora(tn.ini) : `${hora(tn.ini)} a ${hora(tn.fin)}`;
+        return `<details class="limtanda" ${c.sin.length ? 'open' : ''}><summary><b>🖨️ ${e(rango)}</b> · ${tn.xs.length} impresas · ✅ ${c.ok} con check${c.sin.length ? ` · <b style="color:#C0392B">⏳ ${c.sin.length} sin check</b>` : ''}${c.no ? ` · ❌ ${c.no}` : ''}</summary>
+          ${c.sin.length ? `<div class="desplist">${c.sin.map(fila).join('')}</div>` : '<p class="muted">Todas con su check ✅</p>'}
+          ${c.ok + c.no ? `<details><summary class="muted">Ver las ${c.ok + c.no} con check o marca</summary><div class="desplist">${tn.xs.filter((x) => x.desp).map(fila).join('')}</div></details>` : ''}
+        </details>`;
+      })
+      .join('')}`;
+}
 function drawEL() {
   const d = EL.data;
   const box = EL.box;
@@ -197,6 +234,7 @@ function drawEL() {
   const falta = xs.filter((x) => !x.desp);
   const k = (x) => `data-o="${x.order_id}" data-s="${x.store_id}"`;
   box.innerHTML = `
+    ${bloqueImpresas(d)}
     <div class="empexpl">${ventana(d)}<br>Pasa cada paquete <b>una sola vez</b> por la cámara. Si lo vuelven a pasar, sale la alerta con el día y la hora en que ya se empacó.</div>
     <div class="despcards">
       <div><b>${xs.length}</b><span>Pedidos de Lima</span></div>
