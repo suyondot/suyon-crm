@@ -569,6 +569,34 @@ r.get('/admin/shalom-pendientes', async (c) => {
   const dobles = Object.values(porDest).filter((v) => v.length > 1);
   return c.json({ total: lista.length, cabecera_total: res.data?.total ?? null, sin_pedido: lista.filter((x) => !x.pedido), dobles, lista });
 });
+// Diagnóstico (17 dic): guías EN TRÁNSITO de la cuenta Shalom Pro que no son de ningún pedido (hechas en el
+// mostrador o a mano) y pedidos con más de una guía. Solo lectura; 1 operación por página (20 por página).
+r.get('/admin/shalom-transito', async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const inst = await shpInstanceFor(c.env, Number(c.req.query('empresa')) || 1);
+  if (!inst) fail(400, 'Sin cuenta de Shalom Pro conectada.');
+  const max = Math.min(20, Number(c.req.query('paginas')) || 10);
+  const items = [];
+  let last = 1;
+  for (let p = 1; p <= Math.min(last, max); p++) {
+    const res = await shpCall(c.env, inst.key, 'GET', `/account/tracking-list?instanceId=${encodeURIComponent(inst.instanceId)}&page=${p}`);
+    if (!res.ok) fail(502, shpError(res));
+    items.push(...(res.data?.data?.items || []));
+    last = Number(res.data?.data?.meta?.last_page) || 1;
+  }
+  const guias = items.map((x) => String(x.guideNumber));
+  const pedidos = {};
+  for (let i = 0; i < guias.length; i += 80) {
+    const part = guias.slice(i, i + 80);
+    const { results } = await db.prepare(
+      `SELECT o.id, o.number, s.name AS tienda, o.nombre, o.guia, o.sede FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.guia IN (${part.map(() => '?').join(',')})`
+    ).bind(...part).all();
+    for (const o of results) pedidos[o.guia] = o;
+  }
+  const lista = items.map((x) => ({ guia: String(x.guideNumber), codigo: x.code, fecha: x.shippingDate, destino: x.destination?.name, pedido: pedidos[String(x.guideNumber)] || null }));
+  return c.json({ paginas: last, total: lista.length, sin_pedido: lista.filter((x) => !x.pedido), lista });
+});
 r.post('/admin/clave-dia', async (c) => {
   await requireAdmin(c);
   const db = c.env.DB;
