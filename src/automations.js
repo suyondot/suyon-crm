@@ -21,9 +21,9 @@ export const AUTOS = [
     text: '¡Listo, {nombre}! ✅ Tu pedido #{pedido} quedó agendado. {cuando}' },
   { key: 'en_ruta', title: 'En ruta', when: 'El pedido pasa a En ruta (sale con el motorizado).', cat: 'UTILITY',
     text: '{nombre}, tu pedido #{pedido} ya está en camino 🛵 Llega hoy {horario}. Ten listo {total} para pagar al recibir 💕' },
-  { key: 'enviado', title: 'Guía enviada (agencia)', when: 'Se registra la guía en Envíos (el pedido pasa a Enviado). Sale desde el número de la tienda, uno cada 2 minutos (de 8 a.m. a 10 p.m.).', cat: 'UTILITY',
+  { key: 'enviado', title: 'Guía enviada (agencia)', when: 'Se registra la guía en Envíos (el pedido pasa a Enviado). Sale desde el número de la tienda, uno por minuto (de 8 a.m. a 10 p.m.).', cat: 'UTILITY',
     text: 'Hola {nombre} 👋 ¡Tu pedido #{pedido} fue enviado con éxito por {courier}! 🚚✨\n\n📍 Destino: {sede}\n\nTe avisaremos apenas llegue a la agencia 📦, con el saldo que te falta abonar y el día en que ya puedes recogerlo.\n\n👉 Respóndeme *OK* para avisarte por aquí apenas llegue. ¡Gracias por tu compra! 💕' },
-  { key: 'en_agencia', title: 'Llegó a la agencia', when: 'El rastreo de Shalom dice que llegó a la agencia de destino. Sale desde el número de la tienda, uno cada 2 minutos (de 8 a.m. a 10 p.m.).', cat: 'UTILITY',
+  { key: 'en_agencia', title: 'Llegó a la agencia', when: 'El rastreo de Shalom dice que llegó a la agencia de destino. Sale desde el número de la tienda, uno por minuto (de 8 a.m. a 10 p.m.).', cat: 'UTILITY',
     text: 'Hola {nombre}, {saludo} 👋\n\n{courier} nos notifica que tu pedido #{pedido} ya se encuentra en la agencia *{sede}*, listo para recoger 📦✅\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
   { key: 'recordatorio_recojo', title: 'Recordatorio para recoger · día 1', when: 'Al día siguiente de llegar a la agencia (10 a. m.), si todavía no mandó su captura ni pidió la clave. Si ella escribió en las últimas 3 horas, ese recordatorio no sale.', cat: 'UTILITY',
     text: 'Hola {nombre}, {saludo} 👋\n\nTe recordamos que tu pedido #{pedido} ya te espera en la agencia *{sede}* 📦\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
@@ -283,7 +283,7 @@ export async function onOrderStatus(env, store, order, prev) {
 
 // Guías y «llegó a la agencia»: no salen todas de golpe (pueden ser 70 al día); van en fila, una cada 2 minutos por número
 // (pedido de Jordan: si sube 50 guías, que salgan pausadas para que WhatsApp no lo tome como spam)
-export const PAUSA_AVISOS = 2 * 60e3;
+export const PAUSA_AVISOS = 60e3; // (17 dic, Jordan) 1 por minuto por número
 const EN_FILA = ['enviado', 'en_agencia'];
 export async function queueAuto(env, store, order, key) {
   const a = (await loadAutos(env, store.id)).find((x) => x.key === key);

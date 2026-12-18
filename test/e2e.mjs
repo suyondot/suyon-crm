@@ -195,6 +195,11 @@ const meta = http.createServer(async (req, res) => {
       if (x.recipientDoc === '433300009') return { index: i, success: false, error: 'SearchRecipient failed (422): {"success":false,"message":"Documento de identidad no válido."}' };
       return { index: i, success: true, recipientDoc: x.recipientDoc, data: { guia: 50000000 + i, codigo: 'BKX' + i, ose_id: 900 + i, clave: body.securityCode } };
     }) });
+    if (p === 'shpro/account/tracking-list') {
+      // Guía hecha a mano en el mostrador (no está en ningún pedido): la clienta del DNI 43339966
+      const d = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
+      return json(200, { success: true, data: { items: globalThis.__mostrador ? [{ id: 777001, serviceOrderIdEmpresarial: 777001, guideNumber: '108700001', code: 'TT11', shippingDate: d, destination: { name: 'Puno Av Costanera' }, receiver: { name: 'Mostrador', document: '43339966', phone: '919993366' } }] : [], meta: { last_page: 1 } } });
+    }
     if (p === 'shpro/track/voucher') {
       if (!url.searchParams.get('instanceId') || url.searchParams.get('format') !== 'jpg') return json(400, { error: 'faltan datos' });
       res.writeHead(200, { 'content-type': 'image/jpeg' });
@@ -3533,6 +3538,23 @@ try {
         const gd = await call('POST', '/api/guias-pro/datos', { order_id: mid, store_id: sid, agencia: ags[0].id, guardar: true });
         assert.deepEqual(gd.fila?.falta, [], JSON.stringify(gd));
         assert.equal((await call('GET', `/api/pedidos/${mid}`)).pedido.sede, ags[0].sede);
+      }
+      // Guía hecha a mano en el mostrador: el sistema la encuentra en la cuenta de Shalom, la junta por DNI y baja su guía virtual
+      {
+        const fm2 = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Av Costanera\nNombre: Rosa Mostrador Quispe\nDNI: 43339966\nCel: 919 993 366' });
+        const mo = fm2.resultados[0].id;
+        globalThis.__mostrador = 1;
+        const vista = await call('POST', '/api/admin/mostrador', {});
+        assert.ok(vista.puestas.some((x) => x.guia === '108700001' && x.prueba), JSON.stringify(vista));
+        assert.ok(!(await call('GET', `/api/pedidos/${mo}`)).pedido.guia, 'en prueba no cambia nada');
+        const hecho = await call('POST', '/api/admin/mostrador', { run: true });
+        assert.ok(hecho.puestas.some((x) => x.guia === '108700001'), JSON.stringify(hecho));
+        const pm = (await call('GET', `/api/pedidos/${mo}`)).pedido;
+        assert.ok(pm.guia === '108700001' && pm.guia_codigo === 'TT11' && ['enviado', 'en_camino'].includes(pm.status) && /virtual/.test(pm.guia_foto || ''), JSON.stringify(pm));
+        // la segunda vez ya no la vuelve a tocar
+        assert.equal((await call('POST', '/api/admin/mostrador', { run: true })).revisadas, 0);
+        globalThis.__mostrador = 0;
+        assert.ok(typeof (await call('POST', '/api/admin/mostrador', { no_dejadas: true })).total === 'number');
       }
       // Rastreo con la Shalom API nueva: una guía sola al crearla y luego en lote (1 operación por 50)
       const antes = calls.filter((x) => x.path === 'shpro/track/batch').length;

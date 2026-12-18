@@ -12,6 +12,7 @@ import { currentUser, olvidarSesiones } from './auth.js';
 import { runJobs, cleanJobs, rescatarTrabados, olvidarPruebasIA } from './bot.js';
 import { runOrderJobs } from './automations.js';
 import { trackDue, recibidasPorShalom } from './rastreo.js';
+import { mostradorAuto, noDejadas, tocaRevisar, tocaMostrador, tocaNoDejadas } from './mostrador.js';
 import { pedirVentanas } from './guias.js';
 import { handleShopify } from './shopify.js';
 import { handlePagoIn } from './api-pagos.js';
@@ -209,7 +210,15 @@ export default {
       const min = new Date(event.scheduledTime || Date.now()).getUTCMinutes();
       if (min % 10 === 0) await trackDue(env).catch((e) => console.error('rastreo', e));
       // Guías creadas por Control Total que Shalom ya recibió (salieron de pendientes): sale «Guía enviada» (cada 20 min)
-      if (min % 20 === 5) await recibidasPorShalom(env).catch((e) => console.error('recibidas shalom', e));
+      // (17 dic, Jordan) de 5 a 9 p. m. cada 5 minutos (cuando dejan los paquetes), el resto cada 20
+      const tt = event.scheduledTime || Date.now();
+      if (tocaMostrador(tt, min) && (await env.DB.prepare("SELECT value FROM platform_settings WHERE key = 'mostrador_on'").first())?.value === '1') await mostradorAuto(env).catch((e) => console.error('mostrador', e));
+      if (tocaRevisar(tt, min)) await recibidasPorShalom(env).catch((e) => console.error('recibidas shalom', e));
+      // 9 p. m.: paquetes con guía registrada que Shalom no recibió
+      if (await tocaNoDejadas(env, tt).catch(() => false)) {
+        await recibidasPorShalom(env).catch(() => {});
+        await noDejadas(env).catch((e) => console.error('no dejadas', e));
+      }
       // Provincia esperando su guía con la ventana por cerrarse: «escríbeme algo para mandarte tu guía» (uno por número cada 2 min)
       if (min % 2 === 0) await pedirVentanas(env).catch((e) => console.error('ventanas', e));
       // Fotos de guías que el equipo manda por el chat: la guía física manda (no se envía dos veces)

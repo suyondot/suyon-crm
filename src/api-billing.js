@@ -630,34 +630,22 @@ r.post('/admin/guia-mostrador', async (c) => {
   if (!/^\d{8,12}$/.test(guia) || !/^[A-Z0-9]{4}$/.test(codigo)) fail(400, 'Guía (8–12 números) y código (4) obligatorios.');
   const info = { id: o0.id, number: o0.number, nombre: o0.nombre, dni: o0.dni, sede: o0.sede, status: o0.status, guia_antes: o0.guia, codigo_antes: o0.guia_codigo };
   if (!b.run) return c.json({ ok: true, prueba: true, pedido: info });
-  const { getOrder, addEvent } = await import('./orders.js');
-  const { setOrderStatus, queueAuto } = await import('./automations.js');
-  const { fotoVirtual, mandarFotoGuia } = await import('./guias.js');
-  const { windowOpen, titulo } = await import('./util.js');
+  const { ponerGuiaMostrador } = await import('./mostrador.js');
   const store = await db.prepare('SELECT * FROM stores WHERE id = ?').bind(o0.store_id).first();
-  const t = Date.parse(String(b.emitida || '').replace(' ', 'T') + '-05:00') || now();
-  const antes = o0.guia && o0.guia !== guia ? o0.guia : null;
-  await db.prepare(`UPDATE orders SET guia = ?, guia_codigo = ?, guia_ose = ?, guia_qr = NULL, guia_estado = NULL, guia_foto = NULL, guia_foto_at = NULL,
-      aviso_espera = NULL, guia_error = NULL, courier = 'shalom', enviado_at = ?, updated_at = ? WHERE id = ?`)
-    .bind(guia, codigo, b.ose ? String(b.ose) : null, t, now(), o0.id).run();
-  // si había un aviso «Guía enviada» en fila con la guía vieja, se cancela (sale el nuevo)
-  await db.prepare("UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND kind = 'auto:enviado' AND done_at IS NULL AND canceled_at IS NULL").bind(now(), o0.id).run();
-  await addEvent(c.env, o0.id, 'edicion', `Guía hecha a mano en el mostrador de Shalom: orden ${guia} · código ${codigo}${antes ? ` · reemplaza a la guía ${antes} (no se usó)` : ''}`);
-  let o = await getOrder(c.env, o0.id);
-  if (['validado', 'por_pagar'].includes(o.status)) o = await setOrderStatus(c.env, store, o, 'enviado', null, 'guía hecha en el mostrador');
-  const foto = await fotoVirtual(c.env, store, o);
-  o = await getOrder(c.env, o0.id);
-  let envio = 'en fila';
-  const chat = o.chat_id ? await db.prepare('SELECT * FROM chats WHERE id = ?').bind(o.chat_id).first() : null;
-  if (antes && chat && windowOpen(chat) && o.guia_foto) {
-    const n = titulo(String(o.nombre || chat.name || '').trim().split(/\s+/)[0] || '');
-    const cap = `Hola${n ? ` ${n}` : ''} 😊 Te mando tu guía correcta de Shalom 📦\nLa que te llegó antes no se usó: esta es la que vale para tu pedido #${o.number} 🙌 Apenas llegue a tu agencia te aviso por aquí.`;
-    await mandarFotoGuia(c.env, store, chat, o, cap, { auto: 'guia_corregida' });
-    envio = 'guía correcta mandada';
-  } else await queueAuto(c.env, store, o, 'enviado');
-  const { trackOrder } = await import('./rastreo.js');
-  await trackOrder(c.env, store, o).catch(() => {});
-  return c.json({ ok: true, pedido: info, foto: !!foto, envio, ventana: chat ? windowOpen(chat) : null });
+  const res = await ponerGuiaMostrador(c.env, store, o0, { guia, codigo, ose: b.ose, emitida: b.emitida });
+  return c.json({ ok: true, pedido: info, ...res });
+});
+// (17 dic) Correr a mano: guías del mostrador (dry = solo mirar) y el aviso de las 9 p. m.
+r.post('/admin/mostrador', async (c) => {
+  await requireAdmin(c);
+  const b = await body(c);
+  const { mostradorAuto, noDejadas } = await import('./mostrador.js');
+  if (b.no_dejadas) return c.json(await noDejadas(c.env));
+  if (typeof b.activar === 'boolean') {
+    await c.env.DB.prepare("INSERT INTO platform_settings (key, value, updated_at) VALUES ('mostrador_on', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").bind(b.activar ? '1' : '0', now()).run();
+    return c.json({ ok: true, activo: b.activar });
+  }
+  return c.json(await mostradorAuto(c.env, { dry: !b.run, dias: Number(b.dias) || 2, paginas: Number(b.paginas) || 6 }));
 });
 // (17 dic) Anular en Shalom una guía registrada que no se usó (no se puede deshacer). Sin run solo muestra si está pendiente.
 r.post('/admin/shalom-anular', async (c) => {
