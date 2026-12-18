@@ -82,9 +82,9 @@ export async function listarDespacho(env, stores, { modo = 'prov', desde, hasta 
   const sts = AGENDADO[modo] || AGENDADO.prov;
   const modos = modo === 'lima' ? ['lima'] : ['agencia'];
   const { results } = await env.DB.prepare(
-    `SELECT o.*, (SELECT MIN(e.created_at) FROM order_events e WHERE e.order_id = o.id AND (
+    `SELECT o.*, COALESCE(o.reagendado_at, (SELECT MIN(e.created_at) FROM order_events e WHERE e.order_id = o.id AND (
         (e.kind = 'estado' AND (e.detail LIKE '%→ Confirmado%' OR e.detail LIKE '%→ Validado%'))
-        OR (e.kind = 'creado' AND (e.detail LIKE '%Confirmado%' OR e.detail LIKE '%Validado%')))) AS ag_at
+        OR (e.kind = 'creado' AND (e.detail LIKE '%Confirmado%' OR e.detail LIKE '%Validado%'))))) AS ag_at
      FROM orders o
      WHERE o.store_id IN (${ids.map(() => '?').join(',')}) AND o.modo IN (${modos.map(() => '?').join(',')})
        AND o.status IN (${sts.map(() => '?').join(',')}) AND o.created_at >= ? AND o.created_at < ?
@@ -286,9 +286,9 @@ export async function buscarDespacho(env, stores, q, modo = 'prov') {
   }
   if (!conds.length) return [];
   const { results } = await env.DB.prepare(
-    `SELECT o.*, (SELECT MIN(e.created_at) FROM order_events e WHERE e.order_id = o.id AND (
+    `SELECT o.*, COALESCE(o.reagendado_at, (SELECT MIN(e.created_at) FROM order_events e WHERE e.order_id = o.id AND (
         (e.kind = 'estado' AND (e.detail LIKE '%→ Confirmado%' OR e.detail LIKE '%→ Validado%'))
-        OR (e.kind = 'creado' AND (e.detail LIKE '%Confirmado%' OR e.detail LIKE '%Validado%')))) AS ag_at
+        OR (e.kind = 'creado' AND (e.detail LIKE '%Confirmado%' OR e.detail LIKE '%Validado%'))))) AS ag_at
      FROM orders o
      WHERE o.store_id IN (${ids.map(() => '?').join(',')}) AND o.modo IN (${modos.map(() => '?').join(',')})
        AND o.status NOT IN ('cancelado', 'por_pagar', 'nuevo') AND o.created_at >= ? AND (${conds.map((c) => `(${c})`).join(' OR ')})

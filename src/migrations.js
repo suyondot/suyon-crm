@@ -1171,6 +1171,12 @@ export const MIGRATIONS = [
     // 17 dic 2026: cambiar quién recoge o la agencia de una guía ya creada (Shalom manda un código de 10 minutos)
     sql: [`ALTER TABLE orders ADD COLUMN autog TEXT`],
   },
+  {
+    id: 75,
+    name: 'reagendado: el envío se reinició y cuenta como agendado de nuevo',
+    // 17 dic 2026: 10 paquetes de Jean Sirena con guía del lunes que nunca se dejaron en Shalom (venció el plazo de 24 h)
+    sql: [`ALTER TABLE orders ADD COLUMN reagendado_at INTEGER`],
+  },
 ];
 
 let ready = null;

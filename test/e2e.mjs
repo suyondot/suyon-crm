@@ -3656,6 +3656,12 @@ try {
         const cf = await call('POST', `/api/chats/${ch2}/guia-gestion/confirmar`, { codigo: '123 456' });
         assert.equal(cf.ok, true, JSON.stringify(cf));
         assert.match((await call('GET', `/api/pedidos/${fr2.resultados[0].id}`)).pedido.notas || '', /Puede recoger.*43330009/);
+        // ♻️ Reiniciar el envío (guía que nunca se dejó en Shalom): sin guía, sin etiqueta y agendado de nuevo
+        const oidR = fr2.resultados[0].id;
+        assert.equal((await call('POST', '/api/admin/reiniciar-envio', { order_ids: [oidR] })).prueba, true);
+        assert.equal((await call('POST', '/api/admin/reiniciar-envio', { order_ids: [oidR], run: true })).ok, true);
+        const pr = (await call('GET', `/api/pedidos/${oidR}`)).pedido;
+        assert.ok(!pr.guia && pr.status === 'validado' && !pr.etiqueta_at && !pr.desp && pr.reagendado_at, JSON.stringify(pr));
       }
     }
     // Avisos de otra tienda (admin): sin run solo muestra

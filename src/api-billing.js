@@ -666,6 +666,33 @@ r.post('/admin/shalom-anular', async (c) => {
   if (!r1.ok) return c.json({ ok: false, error: shpError(r1), data: r1.data }, 502);
   return c.json({ ok: true, data: r1.data });
 });
+// (17 dic 2026, pedido de Jordan) Reiniciar el envío de pedidos de provincia cuya guía nunca se dejó en Shalom (venció el
+// plazo de 24 h): quedan como agendados ahora, sin guía, sin etiqueta y sin empacar, para imprimir, empacar y registrar de nuevo.
+// La guía vieja en Shalom no se toca. Sin run solo muestra.
+r.post('/admin/reiniciar-envio', async (c) => {
+  const u = await requireAdmin(c);
+  const db = c.env.DB;
+  const b = await body(c);
+  const ids = [...new Set((b.order_ids || []).map(Number).filter(Boolean))].slice(0, 50);
+  if (!ids.length) fail(400, 'Faltan los pedidos.');
+  const { results } = await db.prepare(`SELECT id, number, store_id, chat_id, nombre, status, modo, guia, guia_codigo, desp, etiqueta_at FROM orders WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
+  const malos = results.filter((o) => o.modo !== 'agencia' || !['validado', 'enviado', 'en_camino'].includes(o.status));
+  if (malos.length) fail(409, `Estos no se pueden reiniciar: ${malos.map((o) => `#${o.number} (${o.status})`).join(', ')}`);
+  if (!b.run) return c.json({ prueba: true, pedidos: results });
+  const t = now();
+  const stmts = [];
+  for (const o of results) {
+    stmts.push(db.prepare(`UPDATE orders SET status = 'validado', status_at = ?, reagendado_at = ?, guia = NULL, guia_codigo = NULL, guia_ose = NULL, guia_estado = NULL,
+      guia_at = NULL, guia_foto = NULL, guia_foto_at = NULL, guia_error = NULL, guia_error_at = NULL, guia_creando = NULL, aviso_espera = NULL, autog = NULL,
+      clave = NULL, enviado_at = NULL, etiqueta_at = NULL, desp = NULL, desp_at = NULL, desp_by = NULL, desp_nota = NULL, updated_at = ? WHERE id = ?`).bind(t, t, t, o.id));
+    stmts.push(db.prepare("DELETE FROM order_jobs WHERE order_id = ?").bind(o.id));
+    stmts.push(db.prepare("INSERT INTO order_events (order_id, kind, detail, user_id, created_at) VALUES (?, 'estado', ?, ?, ?)").bind(o.id, `♻️ Envío reiniciado: la guía ${o.guia || '—'}${o.guia_codigo ? ` (${o.guia_codigo})` : ''} nunca se dejó en Shalom y venció. Queda como agendado ahora → Validado, para imprimir, empacar y registrar otra vez`, u.id, t));
+    if (o.chat_id) stmts.push(db.prepare('UPDATE chats SET updated_at = ? WHERE id = ?').bind(t, o.chat_id));
+  }
+  for (const sid of new Set(results.map((o) => o.store_id))) stmts.push(db.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(sid));
+  await db.batch(stmts);
+  return c.json({ ok: true, reiniciados: results.map((o) => ({ id: o.id, n: o.number, antes: o.guia })) });
+});
 r.post('/admin/shalom-recibidas', async (c) => {
   await requireAdmin(c);
   return c.json(await recibidasPorShalom(c.env));
