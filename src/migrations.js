@@ -821,7 +821,8 @@ export const MIGRATIONS = [
       `ALTER TABLE companies ADD COLUMN descartada INTEGER NOT NULL DEFAULT 0`,
       `ALTER TABLE companies ADD COLUMN prev_status TEXT`,
     ],
-  },  {
+  },
+  {
     id: 43,
     name: 'Compra a Meta se prende sola al conectar el número (capi_auto)',
     sql: [
@@ -1157,6 +1158,12 @@ export const MIGRATIONS = [
       `UPDATE chats SET clave_at = NULL WHERE clave_dada_at IS NOT NULL AND clave_at IS NOT NULL AND clave_at > clave_dada_at`,
       `UPDATE chats SET pago_at = NULL WHERE clave_dada_at IS NOT NULL AND pago_at IS NOT NULL AND pago_at > clave_dada_at`,
     ],
+  },
+  {
+    id: 73,
+    name: 'enlace de la planilla de Lima para Google Sheets',
+    // 17 dic 2026: el Apps Script de la hoja de Jordan pide la planilla del día con este enlace secreto
+    sql: [`ALTER TABLE companies ADD COLUMN planilla_key TEXT`],
   },
 ];
 

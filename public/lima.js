@@ -397,7 +397,7 @@ function drawM() {
   const tasa = (d.tasa || []).map((t) => `<tr><td><b>${e(t.nombre)}</b>${t.activo ? '' : ' <small class="muted">(inactivo)</small>'}</td><td>${t.llevo}</td><td style="color:#2E9E5E">${t.entregados}</td><td style="color:#c0392b">${t.no_entregados}</td><td style="color:#c78a0a">${t.reprogramados}</td><td>${t.pendientes}</td>
     <td><b style="color:${t.tasa == null ? 'inherit' : t.tasa >= 85 ? '#2E9E5E' : t.tasa >= 70 ? '#c78a0a' : '#c0392b'}">${t.tasa == null ? '—' : `${t.tasa}%`}</b></td><td>${sol(t.cobrado)}</td></tr>`).join('');
   const cabeza = `
-    <div class="desphead"><b>Pedidos de Lima del ${e(nomDia(M.dia).toLowerCase() === 'hoy' ? 'día de hoy' : nomDia(M.dia))}</b><span class="desphbtns"><button class="iconbtn sm" data-mxls>⬇️ Descargar Excel</button><button class="iconbtn sm" data-mmotos>⚙️ Motorizados</button></span></div>
+    <div class="desphead"><b>Pedidos de Lima del ${e(nomDia(M.dia).toLowerCase() === 'hoy' ? 'día de hoy' : nomDia(M.dia))}</b><span class="desphbtns"><button class="iconbtn sm" data-mxls>⬇️ Descargar Excel</button><button class="iconbtn sm" data-msheet>🔗 Google Sheets</button><button class="iconbtn sm" data-mmotos>⚙️ Motorizados</button></span></div>
     <div class="despdays">${dias.map((k) => `<button class="despday ${k === M.dia ? 'on' : ''}" data-mdia="${k}"><b>${nomDia(k)}</b></button>`).join('')}</div>
     <div class="seg despvista"><button data-mvista="planilla" aria-pressed="${M.vista === 'planilla'}">📋 Planilla del día</button><button data-mvista="entregas" aria-pressed="${M.vista !== 'planilla'}">🛵 Entregas y recuperar</button></div>`;
   if (M.vista === 'planilla') box.innerHTML = cabeza + planilla(d);
@@ -479,6 +479,7 @@ function drawM() {
       return drawM();
     }
     if (t.hasAttribute('data-mxls')) return descargarExcel(t);
+    if (t.hasAttribute('data-msheet')) return conectarSheet();
     if (t.hasAttribute('data-mpick')) return escanearElegir();
     if (t.dataset.msel) {
       M.sel = Number(t.dataset.msel);
@@ -873,6 +874,43 @@ function escanearElegir() {
   });
 }
 // ⬇️ Excel con los 3 bloques y una tabla por motorizado (lado a lado), como el que armaba el equipo a mano
+// 🔗 Planilla en el Google Sheet del equipo: el Apps Script pide los datos con el enlace secreto (17 dic)
+async function conectarSheet(renovar = false) {
+  let d;
+  try {
+    d = await H.api(renovar ? 'POST' : 'GET', renovar ? '/motos/sheet/renovar' : '/motos/sheet');
+  } catch (er) {
+    return H.toast(er.message);
+  }
+  H.modal(`<h3 style="margin:0 0 6px">🔗 Tu planilla en Google Sheets, sola</h3>
+    <p class="note" style="margin:0 0 8px">Tu hoja le pregunta a Control Total cada 5 minutos y arma la pestaña del día («JUEVES 17 DE DIC»): una tabla por motorizado con Distrito, Cliente, Pedido, Precio, Tarifa y Nota, los listos sin motorizado, los que no salen y los de otro día. Lo que escribas en Tarifa y Nota se queda.</p>
+    <ol class="note" style="margin:0 0 8px 18px;padding:0">
+      <li>Abre tu Google Sheet (con la cuenta que puede editarla).</li>
+      <li>Menú <b>Extensiones → Apps Script</b>.</li>
+      <li>Borra lo que haya, pega el código de abajo y toca 💾 <b>Guardar</b>.</li>
+      <li>Arriba elige la función <b>instalar</b> y toca <b>▶ Ejecutar</b>. Google te pide permiso: <b>Revisar permisos → tu cuenta → Avanzado → Ir (no seguro) → Permitir</b>.</li>
+      <li>Listo: vuelve a la hoja y verás la pestaña de hoy.</li>
+    </ol>
+    <textarea id="shcode" readonly style="width:100%;height:150px;font:11px monospace">${e(d.script)}</textarea>
+    <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px"><button class="send" id="shcopy">📋 Copiar el código</button><button class="iconbtn" id="shnew">🔁 Cambiar el enlace secreto</button></div>
+    <small class="muted">El código lleva un enlace secreto solo de tu empresa: no lo compartas. Si se filtra, toca «Cambiar el enlace» y vuelve a pegar el código.</small>`);
+  const box = document.querySelector('#layer .modal');
+  box?.querySelector('#shcopy')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(d.script);
+      H.toast('Código copiado ✅');
+    } catch {
+      box.querySelector('#shcode').select();
+      document.execCommand('copy');
+      H.toast('Código copiado ✅');
+    }
+  });
+  box?.querySelector('#shnew')?.addEventListener('click', () => {
+    if (!confirm('¿Cambiar el enlace? La hoja deja de actualizarse hasta que pegues el código nuevo.')) return;
+    H.closeModal();
+    conectarSheet(true);
+  });
+}
 async function descargarExcel(btn) {
   btn.disabled = true;
   try {

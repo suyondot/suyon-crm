@@ -15,6 +15,7 @@ import { windowOpen, titulo } from './util.js';
 import { porCrear, crearGuias, cfgEfectivo, claveDelDia, filaCrear, nombreDeDni, cuantasCoinciden, corregirDatos, pedidoParaGuia, agenciaCorta, buscarAgenciasFlex, dniParecidos, numerosDelChat } from './crearguias.js';
 import { shpInstanceFor, shpKeyFor } from './shalompro.js';
 import { leerBoleta, cruzarOlva } from './olva-boleta.js';
+import { planillaKey, scriptSheet } from './planilla-sheet.js';
 import { guardarPend, resolverPend, marcarPend, listaPend } from './guias-pend.js';
 import { tableroProv, empacar, quitarEmpacados, paraRegistrar } from './empaque-prov.js';
 import { loteLima, tasaMotos, listaMotos, guardarMoto, asignarMoto, quitarMoto, marcarResultado, empaqueLima, buscarLima, impresasLima } from './motorizados.js';
@@ -623,6 +624,15 @@ r.get('/motos/tablero', async (c) => {
   const recup = await listaRecup(c.env, stores);
   return c.json({ ...lote, motos, tasa, tasa_desde: desde, recup, impresas });
 });
+// 📋 Planilla de Lima en Google Sheets: enlace secreto de la empresa + el Apps Script para pegar en la hoja
+async function sheetResp(c, renovar) {
+  const { companyId } = await tiendasMotos(c);
+  const key = await planillaKey(c.env, companyId, renovar);
+  const url = `${(c.env.PUBLIC_URL || new URL(c.req.url).origin).replace(/\/$/, '')}/planilla/${companyId}/${key}`;
+  return c.json({ url, script: scriptSheet(url) });
+}
+r.get('/motos/sheet', (c) => sheetResp(c, false));
+r.post('/motos/sheet/renovar', (c) => sheetResp(c, true));
 // 🔎 Buscar una clienta de Lima para marcar que no recibió o avisarle que el motorizado la llama
 r.get('/motos/buscar', async (c) => {
   const { stores } = await tiendasMotos(c);

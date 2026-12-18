@@ -1948,6 +1948,15 @@ try {
     assert.ok(!(await (await fetch(`${BASE}/__test/order-jobs/${p.id}`)).json()).jobs.some((x) => x.kind.startsWith('recup:') && !x.canceled_at && !x.done_at), 'se cancelan los mensajes que faltaban');
     const tb2 = await call('GET', `/api/motos/tablero?dia=${pd.entrega}`);
     assert.ok(tb2.filas.some((x) => x.order_id === p.id), 'sale en los pedidos de ese día');
+    // 📋 Planilla para Google Sheets: enlace secreto + datos del día (el reagendado sale en «Para el …»)
+    const sh = await call('GET', '/api/motos/sheet');
+    assert.match(sh.url, /\/planilla\/\d+\/[a-z0-9]{16,}$/);
+    assert.match(sh.script, /function instalar/);
+    const camino = sh.url.replace(/^https?:\/\/[^/]+/, '');
+    const pl = await (await fetch(`${BASE}${camino}?dia=${hoyK}`)).json();
+    assert.ok(pl.titulo && Array.isArray(pl.motos), JSON.stringify(pl).slice(0, 300));
+    assert.ok(pl.otro_dia.some((g) => g.filas.some((x) => x.id === p.id)), JSON.stringify(pl.otro_dia));
+    assert.equal((await fetch(`${BASE}${camino.replace(/[a-z0-9]+$/, 'x'.repeat(20))}`)).status, 403);
     // 🚫 Rechazó en puerta → no se le escribe
     await call('POST', '/api/motos/resultado', { order_id: p.id, store_id: store.id, estado: '' });
     n0 = toWa().length;

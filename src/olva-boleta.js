@@ -7,6 +7,7 @@ import { addSpend } from './saldo.js';
 import { iaAllowed, anthropicKeyFor } from './billetera.js';
 import { strip } from './catalogo.js';
 import { ventanaGuia } from './envios.js';
+import { reniec } from './factiliza.js';
 
 const nrm = (s) => strip(String(s || '')).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 const STOP = new Set(['shalom', 'olva', 'agencia', 'sede', 'tienda', 'con', 'clave', 'av', 'jr', 'calle', 'centro']);
@@ -134,15 +135,35 @@ export async function cruzarOlva(env, stores, envio, fecha) {
   const desde = v ? v.desde : now() - 8 * 864e5;
   const hasta = v ? v.hasta : now();
   const { results } = await env.DB.prepare(
-    `SELECT id, store_id, number, nombre, sede, ciudad, distrito, direccion, courier, items, created_at, status_at, status, guia, guia_estado FROM orders
+    `SELECT id, store_id, number, nombre, dni, sede, ciudad, distrito, direccion, courier, items, created_at, status_at, status, guia, guia_estado FROM orders
      WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia'
        AND (status = 'validado' AND guia IS NULL OR (status IN ('enviado','en_camino','en_agencia','falta_abonar','recogido') AND guia IS NOT NULL))
        AND COALESCE(status_at, created_at) BETWEEN ? AND ? ORDER BY id DESC LIMIT 1500`
   ).bind(...ids, desde, hasta).all();
   const pueblos = await pueblosDe(env, envio.destino);
+  // (17 dic) Olva pone el nombre de RENIEC («ISELA MIL» = Isela Milagro López Aylas) y el pedido a veces solo
+  // «Isela López»: se compara también con el nombre de su DNI (guardado; si no está, se consulta para los que
+  // ya coinciden por lugar, máx 4)
+  const reni = new Map();
+  const docs = [...new Set(results.map((o) => String(o.dni || '').replace(/\D/g, '')).filter((d) => d.length >= 8))];
+  for (let i = 0; i < docs.length; i += 80) {
+    const part = docs.slice(i, i + 80);
+    const { results: rr } = await env.DB.prepare(`SELECT doc, nombre FROM dni_cache WHERE nombre IS NOT NULL AND doc IN (${part.map(() => '?').join(',')})`).bind(...part).all().catch(() => ({ results: [] }));
+    for (const x of rr) reni.set(x.doc, x.nombre);
+  }
+  let consultas = 0;
+  for (const o of results) {
+    const d = String(o.dni || '').replace(/\D/g, '');
+    if (consultas >= 4 || o.guia || d.length < 8 || reni.has(d)) continue;
+    if (puntosLugar(envio.destino, o, pueblos) < 3 || puntosNombre(envio.nombre, o.nombre) >= 5) continue;
+    consultas++;
+    const r = await reniec(env, d).catch(() => null);
+    if (r?.nombre) reni.set(d, r.nombre);
+  }
   const sc = results
     .map((o) => {
-      const n = puntosNombre(envio.nombre, o.nombre);
+      const rn = reni.get(String(o.dni || '').replace(/\D/g, ''));
+      const n = Math.max(puntosNombre(envio.nombre, o.nombre), rn ? puntosNombre(envio.nombre, rn) : 0);
       const l = puntosLugar(envio.destino, o, pueblos);
       return { o, s: n + l + (o.courier === 'olva' ? 1 : 0), n, l };
     })
