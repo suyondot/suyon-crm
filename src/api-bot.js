@@ -634,6 +634,20 @@ r.get('/admin/tiendas/:id/conversaciones', async (c) => {
   return c.json({ store: st, chats: chats.results, messages: msgs.results, orders: orders.results, labels: labs.results });
 });
 
+// (18 dic) Copiar un producto guardado de una tienda a la caja fuerte de otra (solo admin). Los archivos usan la misma copia en R2.
+r.post('/admin/guardado-copiar', async (c) => {
+  const u = await requireUser(c);
+  if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');
+  const b = await body(c);
+  const row = await c.env.DB.prepare('SELECT * FROM bot_guardados WHERE id = ?').bind(Number(b.gid)).first();
+  if (!row) fail(404, 'No existe ese producto guardado.');
+  const to = await c.env.DB.prepare('SELECT id, name FROM stores WHERE id = ?').bind(Number(b.to)).first();
+  if (!to) fail(404, 'No existe esa tienda.');
+  if (!b.run) return c.json({ prueba: true, de: row.store_id, guardado: row.name, a: to });
+  const r2 = await c.env.DB.prepare('INSERT INTO bot_guardados (store_id, name, data, user_id, created_at) VALUES (?, ?, ?, ?, ?)').bind(to.id, String(b.name || row.name), row.data, u.id, now()).run();
+  return c.json({ ok: true, gid: r2.meta.last_row_id, guardados: await listarGuardados(c.env, to.id) });
+});
+
 r.post('/admin/bot-ajustes', async (c) => {
   const u = await requireUser(c);
   if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');
