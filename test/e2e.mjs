@@ -218,6 +218,9 @@ const meta = http.createServer(async (req, res) => {
       if (!url.searchParams.get('instanceId')) return json(400, { error: 'falta instanceId' });
       return p.endsWith('/43330009') ? json(200, { success: true, data: { nombres: 'ROSA ELENA', apellidoPaterno: 'QUISPE', apellidoMaterno: 'MAMANI' } }) : json(404, { success: false, message: 'DNI no encontrado' });
     }
+    if (p === 'shpro/shipments/pickup-code') return json(200, { success: true, tipo: 'cambio_clave', guia: body?.guia, message: 'Clave de recojo actualizada', resultado: {} });
+    if (p === 'shpro/shipments/self-management') return json(200, { success: true, challengeId: 'ch-1', expiresAt: 'x', tipo: body?.tipo, guia: body?.guia, canal: body?.canal || 'sms', mensaje: 'Código enviado' });
+    if (p === 'shpro/shipments/self-management/confirm') return body?.clave === '123456' ? json(200, { success: true, tipo: 'cambiar_contacto', guia: '1', message: 'ok', resultado: {} }) : json(400, { success: false, message: 'Código incorrecto' });
     if (p === 'shpro/account/register') return json(200, { success: true, data: { guia: 51000000, codigo: 'UN1', ose_id: 990, precio: 8 } });
     return json(404, { error: 'no existe' });
   }
@@ -3626,6 +3629,20 @@ try {
         const cl = (await call('GET', `/api/stores/${sid}/chats?q=911111111`)).chats.find((x) => x.id === ch2);
         assert.equal(cl?.clave_recojo, '2525', JSON.stringify(cl));
         assert.match((await call('POST', `/api/chats/${ch2}/clave`, { clave: '12' })).error || '', /4 números/);
+        // 🛠️ Gestionar la guía en Shalom: cambiar la clave (un paso) y que recoja otra persona (con código)
+        const gg = await call('GET', `/api/chats/${ch2}/guia-gestion`);
+        assert.ok(gg.guia?.guia && gg.shalom_pro, JSON.stringify(gg));
+        const ck = await call('POST', `/api/chats/${ch2}/guia-clave`, { clave: '4826' });
+        assert.equal(ck.clave, '4826', JSON.stringify(ck));
+        assert.ok(calls.some((x) => x.path === 'shpro/shipments/pickup-code' && x.body.clave === '4826' && x.body.instanceId), 'cambió la clave en Shalom');
+        assert.match((await call('POST', `/api/chats/${ch2}/guia-clave`, { clave: '1111' })).error || '', /fáciles/);
+        const sm = await call('POST', `/api/chats/${ch2}/guia-gestion`, { tipo: 'cambiar_contacto', dni: '43330009', telefono: '987 654 321' });
+        assert.equal(sm.a, '987654321', JSON.stringify(sm));
+        assert.equal((await call('GET', `/api/chats/${ch2}/guia-gestion`)).pendiente?.dni, '43330009');
+        assert.match((await call('POST', `/api/chats/${ch2}/guia-gestion/confirmar`, { codigo: '999999' })).error || '', /no es correcto/);
+        const cf = await call('POST', `/api/chats/${ch2}/guia-gestion/confirmar`, { codigo: '123 456' });
+        assert.equal(cf.ok, true, JSON.stringify(cf));
+        assert.match((await call('GET', `/api/pedidos/${fr2.resultados[0].id}`)).pedido.notas || '', /Puede recoger.*43330009/);
       }
     }
     // Avisos de otra tienda (admin): sin run solo muestra

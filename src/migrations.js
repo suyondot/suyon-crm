@@ -1165,6 +1165,12 @@ export const MIGRATIONS = [
     // 17 dic 2026: el Apps Script de la hoja de Jordan pide la planilla del día con este enlace secreto
     sql: [`ALTER TABLE companies ADD COLUMN planilla_key TEXT`],
   },
+  {
+    id: 74,
+    name: 'autogestión de guías en Shalom (código pendiente)',
+    // 17 dic 2026: cambiar quién recoge o la agencia de una guía ya creada (Shalom manda un código de 10 minutos)
+    sql: [`ALTER TABLE orders ADD COLUMN autog TEXT`],
+  },
 ];
 
 let ready = null;

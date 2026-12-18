@@ -34,6 +34,8 @@ import { signupInfo, connectSignup, coexSync, parseCoex } from './signup.js';
 import { cfgEfectivo, claveDelDia } from './crearguias.js';
 import { provVigente, PROV_DESDE, claveEntregada } from './cobranza.js';
 import { addEvent } from './orders.js';
+import { guiaDeChat, cambiarClave, iniciarGestion, confirmarGestion, estadoGestion } from './autogestion.js';
+import { shpInstanceFor } from './shalompro.js';
 
 const api = new Hono();
 const H24 = 24 * 3600e3;
@@ -1182,6 +1184,45 @@ api.post('/chats/:id/clave', async (c) => {
   await c.env.DB.prepare('UPDATE chats SET updated_at = ? WHERE id = ?').bind(now(), chat.id).run();
   await bump(c.env, store.id);
   return c.json({ ok: true });
+});
+
+// 🛠️ Gestionar la guía en Shalom (17 dic 2026): cambiar la clave, que recoja otra persona o cambiar la agencia
+api.get('/chats/:id/guia-gestion', async (c) => {
+  const { chat, store } = await chatFor(c, c.req.param('id'));
+  const o = await guiaDeChat(c.env, chat.id);
+  if (!o) return c.json({ guia: null });
+  const inst = await shpInstanceFor(c.env, store.company_id).catch(() => null);
+  return c.json({
+    guia: { order_id: o.id, number: o.number, guia: o.guia, codigo: o.guia_codigo || null, sede: o.sede || null, status: o.status, clave: o.clave || null, nombre: o.nombre, dni: o.dni, creada: !!o.guia_ose },
+    shalom_pro: !!inst,
+    pendiente: estadoGestion(o),
+  });
+});
+api.post('/chats/:id/guia-clave', async (c) => {
+  const { chat, store } = await chatFor(c, c.req.param('id'));
+  const o = await guiaDeChat(c.env, chat.id);
+  if (!o) fail(404, 'Esta clienta no tiene una guía de Shalom en camino.');
+  const u = await requireUser(c);
+  const r = await cambiarClave(c.env, store, o, (await body(c)).clave, u.id);
+  await c.env.DB.prepare('UPDATE chats SET updated_at = ? WHERE id = ?').bind(now(), chat.id).run();
+  await bump(c.env, store.id);
+  return c.json(r);
+});
+api.post('/chats/:id/guia-gestion', async (c) => {
+  const { chat, store } = await chatFor(c, c.req.param('id'));
+  const o = await guiaDeChat(c.env, chat.id);
+  if (!o) fail(404, 'Esta clienta no tiene una guía de Shalom en camino.');
+  const u = await requireUser(c);
+  return c.json(await iniciarGestion(c.env, store, o, await body(c), u.id));
+});
+api.post('/chats/:id/guia-gestion/confirmar', async (c) => {
+  const { chat, store } = await chatFor(c, c.req.param('id'));
+  const o = await guiaDeChat(c.env, chat.id);
+  if (!o) fail(404, 'Esta clienta no tiene una guía de Shalom en camino.');
+  const u = await requireUser(c);
+  const r = await confirmarGestion(c.env, store, o, (await body(c)).codigo, u.id);
+  await bump(c.env, store.id);
+  return c.json(r);
 });
 
 api.get('/chats/:id', async (c) => {
