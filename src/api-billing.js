@@ -605,6 +605,23 @@ r.get('/admin/shalom-transito', async (c) => {
   }
   return c.json({ paginas: last, total: lista.length, sin_pedido: lista.filter((x) => !x.pedido), lista });
 });
+// (18 dic) Fotos guardadas de la guía de un pedido (solo admin): sin ?key lista lo que hay; con ?key devuelve la imagen
+r.get('/admin/pedido-fotos/:id', async (c) => {
+  await requireAdmin(c);
+  const id = Number(c.req.param('id'));
+  const key = c.req.query('key');
+  if (key) {
+    if (!key.startsWith('guias/')) fail(400, 'Ruta no permitida.');
+    const obj = await c.env.MEDIA.get(key);
+    if (!obj) fail(404, 'No está.');
+    return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType || 'image/jpeg' } });
+  }
+  const o = await c.env.DB.prepare('SELECT id, guia, guia_foto FROM orders WHERE id = ?').bind(id).first();
+  if (!o) fail(404, 'No existe.');
+  const l = await c.env.MEDIA.list({ prefix: `guias/o${id}/` });
+  const pend = o.guia ? (await c.env.DB.prepare('SELECT id, foto_key, estado, created_at FROM guias_pend WHERE orden = ? OR order_id = ?').bind(o.guia, id).all()).results : [];
+  return c.json({ guia_foto: o.guia_foto, r2: l.objects.map((x) => ({ key: x.key, size: x.size })), pend });
+});
 // Prueba (17 dic): bajar el ticket virtual de cualquier guía de la cuenta (también las hechas en el mostrador).
 // Solo devuelve la imagen: no la guarda en ningún pedido ni la manda a nadie.
 r.get('/admin/shalom-voucher', async (c) => {
