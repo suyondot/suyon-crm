@@ -533,12 +533,20 @@ r.get('/admin/guias-creadas', async (c) => {
 // Diagnóstico (17 dic): guías PENDIENTES en la cuenta de Shalom Pro (registradas y aún no despachadas) cruzadas
 // con los pedidos: cuáles son de un pedido, cuáles no están en ningún pedido y qué destinatario tiene 2 o más
 // (posibles guías dobles). Solo lectura; 1 operación de Shalom API.
+// Shalom API pide «desde» como AAAA-MM-DD (aviso de su soporte, 18 dic): un número (ms) o una fecha con hora se pasan a ese formato
+function fechaShalom(v) {
+  if (v == null || v === '') return '';
+  const n = Number(v);
+  if (Number.isFinite(n) && n > 1e11) return new Date(n - 5 * 3600e3).toISOString().slice(0, 10);
+  const m = String(v).match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : '';
+}
 r.get('/admin/shalom-pendientes', async (c) => {
   await requireAdmin(c);
   const db = c.env.DB;
   const inst = await shpInstanceFor(c.env, Number(c.req.query('empresa')) || 1);
   if (!inst) fail(400, 'Sin cuenta de Shalom Pro conectada.');
-  const desde = String(c.req.query('desde') || '');
+  const desde = fechaShalom(c.req.query('desde'));
   const res = await shpCall(c.env, inst.key, 'POST', '/account/pending-shipments', { instanceId: inst.instanceId, ...(desde ? { desde } : {}) });
   if (!res.ok) fail(502, shpError(res));
   const items = Object.values(res.data?.data || res.data || {}).filter((x) => x && typeof x === 'object' && x.service_order_guia_empresarial);
@@ -693,7 +701,7 @@ r.post('/admin/shalom-anular', async (c) => {
   if (!inst) fail(400, 'Sin cuenta de Shalom Pro conectada.');
   const guia = String(b.guia || '').trim();
   if (!/^\d{8,12}$/.test(guia)) fail(400, 'Falta la guía.');
-  const p = await shpCall(c.env, inst.key, 'POST', '/account/pending-shipments', { instanceId: inst.instanceId, solo_guias: true, desde: b.desde || undefined });
+  const p = await shpCall(c.env, inst.key, 'POST', '/account/pending-shipments', { instanceId: inst.instanceId, solo_guias: true, desde: fechaShalom(b.desde) || undefined });
   if (!p.ok) return c.json({ ok: false, error: shpError(p) }, 502);
   const d = p.data?.data || p.data || {};
   const lista = Array.isArray(d.guias) ? d.guias : Object.values(d).filter((x) => x && typeof x === 'object');
