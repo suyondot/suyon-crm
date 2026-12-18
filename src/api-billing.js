@@ -1,7 +1,8 @@
 // Registro de alumnos, «Mi plan» y Panel Suyon (solo administrador)
 import { agregarToken, quitarToken, syncEmpresa, infoMetaAds, ajustesMetaAds } from './metaads.js';
 import { dbTop } from './dbwrap.js';
-import { listaCobranzas } from './cobranza.js';
+import { listaCobranzas, provVigente } from './cobranza.js';
+import { loadAutos } from './automations.js';
 import { Hono } from 'hono';
 import { now, fail, hashPassword, insertStore, RUBROS, randomToken, sha256hex, localDay } from './util.js';
 import { requireUser, companyFor, createSession } from './auth.js';
@@ -678,6 +679,44 @@ r.get('/admin/cobranzas', async (c) => {
   const { results: st } = await c.env.DB.prepare(`SELECT id, name FROM stores WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
   const lista = await listaCobranzas(c.env, st);
   return c.json({ tiendas: st, lista });
+});
+
+// (17 dic) Diagnóstico de envíos en camino / en agencia: rastreo, avisos y recordatorios (solo admin, lectura)
+r.get('/admin/envios-diag', async (c) => {
+  await requireAdmin(c);
+  const ids = String(c.req.query('stores') || '').split(',').map(Number).filter(Boolean);
+  if (!ids.length) fail(400, 'Faltan tiendas.');
+  const ph = ids.map(() => '?').join(',');
+  const db = c.env.DB;
+  const { results: ords } = await db.prepare(
+    `SELECT o.id, o.number, o.store_id, o.chat_id, o.nombre, o.sede, o.status, o.status_at, o.enviado_at, o.guia, o.guia_codigo, o.guia_estado, o.guia_at, o.aviso_espera, o.guia_ose, o.courier, o.total, o.adelanto,
+            c.clave_dada_at, c.last_inbound_at
+     FROM orders o LEFT JOIN chats c ON c.id = o.chat_id
+     WHERE o.store_id IN (${ph}) AND o.modo = 'agencia' AND o.status IN ('enviado','en_camino','en_agencia','falta_abonar') AND ${provVigente('o')}`
+  ).bind(...ids).all();
+  const chats = [...new Set(ords.map((o) => o.chat_id).filter(Boolean))];
+  const autos = [];
+  for (let i = 0; i < chats.length; i += 80) {
+    const part = chats.slice(i, i + 80);
+    const { results } = await db.prepare(
+      `SELECT chat_id, created_at, status, error, json_extract(extra, '$.auto') AS auto, json_extract(extra, '$.template') IS NOT NULL AS tpl
+       FROM messages WHERE chat_id IN (${part.map(() => '?').join(',')}) AND direction = 'out' AND json_extract(extra, '$.auto') IS NOT NULL AND created_at > ?`
+    ).bind(...part, now() - 25 * 864e5).all();
+    autos.push(...results);
+  }
+  const oids = ords.map((o) => o.id);
+  const jobs = [];
+  for (let i = 0; i < oids.length; i += 80) {
+    const part = oids.slice(i, i + 80);
+    const { results } = await db.prepare(
+      `SELECT order_id, kind, run_at, done_at, canceled_at FROM order_jobs WHERE order_id IN (${part.map(() => '?').join(',')}) AND (kind LIKE 'auto:%' OR kind LIKE 'cobro%')`
+    ).bind(...part).all();
+    jobs.push(...results);
+  }
+  const { results: st } = await db.prepare(`SELECT id, name FROM stores WHERE id IN (${ph})`).bind(...ids).all();
+  const avisos = {};
+  for (const s of st) avisos[s.id] = (await loadAutos(c.env, s.id)).filter((a) => /enviado|en_agencia|recordatorio/.test(a.key)).map((a) => ({ key: a.key, on: !!a.on, tpl: a.tpl_status || null }));
+  return c.json({ ahora: now(), tiendas: st, avisos, pedidos: ords, autos, jobs });
 });
 
 r.post('/admin/reiniciar-envio', async (c) => {
