@@ -141,7 +141,7 @@ async function armarCobranzas(c, user, stores) {
   const coDe = Object.fromEntries(mias.map((s) => [s.id, s.company_id]));
   for (const x of lista) {
     const t = x.enviado_at || x.guia_at;
-    x.clave_recojo = x.guia ? x.clave || (t ? claveDelDia(cfgs.get(coDe[x.store_id])?.claves, t) : null) || null : null;
+    x.clave_recojo = x.guia ? x.clave || (t && x.courier !== 'olva' ? claveDelDia(cfgs.get(coDe[x.store_id])?.claves, t) : null) || null : null;
   }
   return { lista, tiendas: mias.map((s) => ({ id: s.id, name: s.name, color: s.color })), t: Date.now() };
 }

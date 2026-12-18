@@ -320,12 +320,12 @@ export async function claveEntregada(env, store, chat, text) {
   if (!nums) return false;
   const palabra = /\bclaves?\b[^\n]{0,70}\b\d{4}\b|\b\d{4}\b[^\n]{0,20}\bclaves?\b/i.test(s);
   const o = await env.DB.prepare(
-    `SELECT id, clave, enviado_at, status_at FROM orders WHERE chat_id = ? AND modo = 'agencia' AND status IN (${EN_CAMINO.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT 1`
+    `SELECT id, clave, courier, enviado_at, status_at FROM orders WHERE chat_id = ? AND modo = 'agencia' AND status IN (${EN_CAMINO.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT 1`
   ).bind(chat.id, ...EN_CAMINO).first();
   if (!o) return false;
   if (!palabra) {
     let clave = o.clave;
-    if (!clave) {
+    if (!clave && o.courier !== 'olva') {
       const cfg = await cfgEfectivo(env, store.company_id).catch(() => null);
       clave = claveDelDia(cfg?.claves, o.enviado_at || o.status_at || now());
     }

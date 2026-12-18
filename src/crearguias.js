@@ -86,6 +86,7 @@ export function claveDelDia(claves, t = now(), tz = 'America/Lima') {
 // Clave de una guía ya enviada: la guardada o la del día en que salió
 export function claveDe(o, claves) {
   if (o?.clave) return o.clave;
+  if (o?.courier === 'olva') return null; // Olva: su clave es la que se puso en la tienda Olva, no la del día de Shalom
   const t = o?.enviado_at || o?.guia_at;
   return t ? claveDelDia(claves, t) : null;
 }
