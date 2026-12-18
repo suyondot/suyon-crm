@@ -634,6 +634,33 @@ r.get('/admin/tiendas/:id/conversaciones', async (c) => {
   return c.json({ store: st, chats: chats.results, messages: msgs.results, orders: orders.results, labels: labs.results });
 });
 
+// (18 dic) Diagnóstico de la IA de una tienda (solo admin): ajustes sin el prompt, gasto por día, últimos avisos y una prueba de 1 token con SU clave
+r.get('/admin/tiendas/:id/ia', async (c) => {
+  const u = await requireUser(c);
+  if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');
+  const id = Number(c.req.param('id'));
+  const db = c.env.DB;
+  const s = await loadSettings(c.env, id);
+  const { ia_prompt, ia_knowledge, ...ajustes } = s || {};
+  const [uso, avisos] = await Promise.all([
+    db.prepare('SELECT day, cost, calls FROM ia_usage WHERE store_id = ? ORDER BY day DESC LIMIT 5').bind(id).all().catch(() => db.prepare('SELECT * FROM ia_usage WHERE store_id = ? ORDER BY day DESC LIMIT 5').bind(id).all()),
+    db.prepare("SELECT kind, title, body, created_at FROM notifications WHERE store_id = ? ORDER BY id DESC LIMIT 15").bind(id).all(),
+  ]);
+  let prueba = null;
+  if (c.req.query('probar')) {
+    let model = IA_MODELS[s.ia_model] ? s.ia_model : 'claude-haiku-5-5';
+    const secreto = s.ia_secret || 'ANTHROPIC_API_KEY';
+    const key = s.__own ? c.env[secreto] : null;
+    if (!key) prueba = { ok: false, msg: 'sin clave (' + secreto + ')' };
+    else {
+      const res = await fetch((c.env.ANTHROPIC_API || 'https://api.anthropic.com') + '/v1/messages', { method: 'POST', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: JSON.stringify({ model: IA_MODELS[model].provider === 'anthropic' ? model : 'claude-haiku-5-5', max_tokens: 1, messages: [{ role: 'user', content: 'Hola' }] }) });
+      const d = await res.json().catch(() => ({}));
+      prueba = { ok: res.ok, status: res.status, msg: d?.error?.message || null, secreto };
+    }
+  }
+  return c.json({ ajustes, uso: uso.results, avisos: avisos.results, prueba });
+});
+
 // (18 dic) Copiar un producto guardado de una tienda a la caja fuerte de otra (solo admin). Los archivos usan la misma copia en R2.
 r.post('/admin/guardado-copiar', async (c) => {
   const u = await requireUser(c);
