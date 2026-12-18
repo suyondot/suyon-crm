@@ -82,8 +82,12 @@ export async function mostradorAuto(env, { dias = 2, paginas = 6, dry = false } 
     if (!nuevas.length) continue;
     // ¿cuáles ya están en algún pedido?
     const gs = nuevas.map((x) => String(x.guideNumber));
-    const { results: ya } = await db.prepare(`SELECT guia FROM orders WHERE guia IN (${gs.map(() => '?').join(',')})`).bind(...gs).all();
-    const yaSet = new Set(ya.map((x) => x.guia));
+    const yaSet = new Set();
+    for (let i = 0; i < gs.length; i += 80) {
+      const part = gs.slice(i, i + 80);
+      const { results: ya } = await db.prepare(`SELECT guia FROM orders WHERE guia IN (${part.map(() => '?').join(',')})`).bind(...part).all();
+      for (const x of ya) yaSet.add(x.guia);
+    }
     // Pedidos de provincia que pueden ser de estas guías (20 días)
     const { results: peds } = await db.prepare(
       `SELECT * FROM orders WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia' AND status IN ('validado', 'enviado', 'en_camino')
