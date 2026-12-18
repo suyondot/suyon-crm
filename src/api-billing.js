@@ -726,7 +726,8 @@ r.post('/admin/reiniciar-envio', async (c) => {
   const ids = [...new Set((b.order_ids || []).map(Number).filter(Boolean))].slice(0, 50);
   if (!ids.length) fail(400, 'Faltan los pedidos.');
   const { results } = await db.prepare(`SELECT id, number, store_id, chat_id, nombre, status, modo, guia, guia_codigo, desp, etiqueta_at FROM orders WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
-  const malos = results.filter((o) => o.modo !== 'agencia' || !['validado', 'enviado', 'en_camino'].includes(o.status));
+  // (18 dic) también «Yape por validar» que ya mandó su captura y nadie agendó: queda agendado ahora (Validado)
+  const malos = results.filter((o) => o.modo !== 'agencia' || !['validado', 'enviado', 'en_camino', 'por_pagar'].includes(o.status));
   if (malos.length) fail(409, `Estos no se pueden reiniciar: ${malos.map((o) => `#${o.number} (${o.status})`).join(', ')}`);
   if (!b.run) return c.json({ prueba: true, pedidos: results });
   const t = now();
@@ -736,8 +737,18 @@ r.post('/admin/reiniciar-envio', async (c) => {
       guia_at = NULL, guia_foto = NULL, guia_foto_at = NULL, guia_error = NULL, guia_error_at = NULL, guia_creando = NULL, aviso_espera = NULL, autog = NULL,
       clave = NULL, enviado_at = NULL, etiqueta_at = NULL, desp = NULL, desp_at = NULL, desp_by = NULL, desp_nota = NULL, updated_at = ? WHERE id = ?`).bind(t, t, t, o.id));
     stmts.push(db.prepare("DELETE FROM order_jobs WHERE order_id = ?").bind(o.id));
-    stmts.push(db.prepare("INSERT INTO order_events (order_id, kind, detail, user_id, created_at) VALUES (?, 'estado', ?, ?, ?)").bind(o.id, `♻️ Envío reiniciado: la guía ${o.guia || '—'}${o.guia_codigo ? ` (${o.guia_codigo})` : ''} nunca se dejó en Shalom y venció. Queda como agendado ahora → Validado, para imprimir, empacar y registrar otra vez`, u.id, t));
-    if (o.chat_id) stmts.push(db.prepare('UPDATE chats SET updated_at = ? WHERE id = ?').bind(t, o.chat_id));
+    const det = o.status === 'por_pagar'
+      ? '♻️ Agendado ahora (ya había pagado el adelanto y nadie lo agendó) → Validado, para imprimir, empacar y registrar'
+      : `♻️ Envío reiniciado: la guía ${o.guia || '—'}${o.guia_codigo ? ` (${o.guia_codigo})` : ''} nunca se dejó en Shalom y venció. Queda como agendado ahora → Validado, para imprimir, empacar y registrar otra vez`;
+    stmts.push(db.prepare("INSERT INTO order_events (order_id, kind, detail, user_id, created_at) VALUES (?, 'estado', ?, ?, ?)").bind(o.id, det, u.id, t));
+    if (o.chat_id) {
+      stmts.push(db.prepare('UPDATE chats SET updated_at = ? WHERE id = ?').bind(t, o.chat_id));
+      if (o.status === 'por_pagar') {
+        // Etiqueta ✅ PROVINCIA (sin YAPE PENDIENTE ni ASESOR), sin mandar el mensaje de agendado
+        stmts.push(db.prepare("INSERT OR IGNORE INTO chat_labels (chat_id, label_id, user_id, created_at) SELECT ?, id, ?, ? FROM labels WHERE store_id = ? AND name = '✅ PROVINCIA'").bind(o.chat_id, u.id, t, o.store_id));
+        stmts.push(db.prepare("DELETE FROM chat_labels WHERE chat_id = ? AND label_id IN (SELECT id FROM labels WHERE store_id = ? AND name IN ('YAPE PENDIENTE', 'ASESOR'))").bind(o.chat_id, o.store_id));
+      }
+    }
   }
   for (const sid of new Set(results.map((o) => o.store_id))) stmts.push(db.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(sid));
   await db.batch(stmts);
