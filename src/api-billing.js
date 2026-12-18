@@ -1,6 +1,7 @@
 // Registro de alumnos, «Mi plan» y Panel Suyon (solo administrador)
 import { agregarToken, quitarToken, syncEmpresa, infoMetaAds, ajustesMetaAds } from './metaads.js';
 import { dbTop } from './dbwrap.js';
+import { listaCobranzas } from './cobranza.js';
 import { Hono } from 'hono';
 import { now, fail, hashPassword, insertStore, RUBROS, randomToken, sha256hex, localDay } from './util.js';
 import { requireUser, companyFor, createSession } from './auth.js';
@@ -669,6 +670,16 @@ r.post('/admin/shalom-anular', async (c) => {
 // (17 dic 2026, pedido de Jordan) Reiniciar el envío de pedidos de provincia cuya guía nunca se dejó en Shalom (venció el
 // plazo de 24 h): quedan como agendados ahora, sin guía, sin etiqueta y sin empacar, para imprimir, empacar y registrar de nuevo.
 // La guía vieja en Shalom no se toca. Sin run solo muestra.
+// (17 dic) Cobranzas de cualquier tienda (solo admin, lectura): resumen de saldo por cobrar en provincia
+r.get('/admin/cobranzas', async (c) => {
+  await requireAdmin(c);
+  const ids = String(c.req.query('stores') || '').split(',').map(Number).filter(Boolean);
+  if (!ids.length) fail(400, 'Faltan tiendas.');
+  const { results: st } = await c.env.DB.prepare(`SELECT id, name FROM stores WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
+  const lista = await listaCobranzas(c.env, st);
+  return c.json({ tiendas: st, lista });
+});
+
 r.post('/admin/reiniciar-envio', async (c) => {
   const u = await requireAdmin(c);
   const db = c.env.DB;
