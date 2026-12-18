@@ -61,6 +61,17 @@ async function guiaStores(c, st) {
   return out;
 }
 
+// Diagnóstico (17 dic): cruzar envíos de una boleta de Olva escritos a mano (sin foto) — solo mira, no registra
+r.post('/admin/olva/cruzar', async (c) => {
+  const u = await requireUser(c);
+  if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');
+  const b = await c.req.json().catch(() => ({}));
+  const st = await storeFor(c, b.store_id, 'any');
+  const stores = await guiaStores(c, st);
+  const out = [];
+  for (const e of b.envios || []) out.push({ ...e, ...(await cruzarOlva(c.env, stores, e, b.fecha || '')) });
+  return c.json({ envios: out });
+});
 r.get('/admin/grupo-guias', async (c) => {
   const u = await requireUser(c);
   if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');
@@ -352,7 +363,7 @@ r.post('/stores/:id/envios/olva', async (c) => {
     const ok = await c.env.MEDIA.put(k, await f.arrayBuffer(), { httpMetadata: { contentType: f.type || 'image/jpeg' } }).then(() => true).catch(() => false);
     for (const e of sueltos) {
       const guia = { orden: e.tracking, courier: 'olva', boleta: true, nombre: e.nombre, destino: e.destino, fecha: b.fecha, y0: e.y0, y1: e.y1, entrega: e.entrega };
-      e.pend_id = await guardarPend(c.env, { st, userId: u.id, fotoKey: ok ? k : null, guia, motivo: `Boleta de Olva ${e.tracking}: no encontré con seguridad a quién corresponde (${e.nombre || '?'} · ${e.destino || '?'}).`, candidatos: e.candidatos }).catch(() => null);
+      e.pend_id = await guardarPend(c.env, { st, userId: u.id, fotoKey: ok ? k : null, guia, motivo: e.doble ? `⚠️ Boleta de Olva ${e.tracking} (${e.nombre || '?'} · ${e.destino || '?'}): ${e.doble.nombre} (#${e.doble.number}, ${e.doble.tienda}) YA salió con su guía ${e.doble.guia} · ${e.doble.estado}. Este paquete puede ser REPETIDO: revísalo.` : `Boleta de Olva ${e.tracking}: no encontré con seguridad a quién corresponde (${e.nombre || '?'} · ${e.destino || '?'}).`, candidatos: e.candidatos }).catch(() => null);
     }
   }
   return c.json({ fecha: b.fecha, envios: b.envios });

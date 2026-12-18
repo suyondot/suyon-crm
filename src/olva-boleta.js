@@ -82,8 +82,38 @@ function puntosNombre(corto, completo) {
   if (c[1] && w.some((x, k) => k !== i && x.startsWith(c[1]))) p += 2;
   return p;
 }
-function puntosLugar(destino, o) {
+// Pueblos y distritos de una provincia según las agencias guardadas de Shalom y Olva (17 dic, boleta de Jordan:
+// «UCAYALI, CORONEL PORTILLO» es Pucallpa y «HUANUCO, LEONCIO PRADO» es Tingo María; el pedido dice la ciudad, no la provincia)
+let AGS = null;
+async function agenciasTodas(env) {
+  if (AGS && AGS.at > Date.now() - 10 * 60e3 && !env.TEST_MODE) return AGS.rows;
+  const rows = [];
+  for (const t of ['shalom_agencies', 'olva_agencies']) {
+    const { results } = await env.DB.prepare(`SELECT dep, prov, dist, name FROM ${t}`).all().catch(() => ({ results: [] }));
+    rows.push(...results);
+  }
+  AGS = { at: Date.now(), rows };
+  return rows;
+}
+export async function pueblosDe(env, destino) {
+  const [depRaw, ...provRaw] = String(destino || '').split(',');
+  const dep = nrm(depRaw);
+  const prov = nrm(provRaw.join(' '));
+  if (!dep || !prov) return [];
+  const out = new Set();
+  for (const a of await agenciasTodas(env)) {
+    if (nrm(a.dep) !== dep || nrm(a.prov) !== prov) continue;
+    const partes = [a.dist, ...String(a.name || '').split(/[\/|,–-]/)];
+    for (const x of partes) {
+      const f = nrm(x).split(' ').filter((w) => !STOP.has(w)).join(' ');
+      if (f.length >= 4 && f !== dep && f !== prov) out.add(f);
+    }
+  }
+  return [...out];
+}
+function puntosLugar(destino, o, pueblos = []) {
   const lugar = ` ${nrm(`${o.sede || ''} ${o.ciudad || ''} ${o.distrito || ''} ${o.direccion || ''}`)} `;
+  if (pueblos.some((x) => lugar.includes(` ${x} `))) return 3 + (lugar.includes(` ${nrm(String(destino || '').split(',')[0])} `) ? 1 : 0);
   const [depRaw, ...provRaw] = String(destino || '').split(',');
   const dep = nrm(depRaw);
   const prov = nrm(provRaw.join(' ')).split(' ').filter((x) => x.length >= 3 && !STOP.has(x));
@@ -104,15 +134,16 @@ export async function cruzarOlva(env, stores, envio, fecha) {
   const desde = v ? v.desde : now() - 8 * 864e5;
   const hasta = v ? v.hasta : now();
   const { results } = await env.DB.prepare(
-    `SELECT id, store_id, number, nombre, sede, ciudad, distrito, direccion, courier, items, created_at, status_at, guia FROM orders
+    `SELECT id, store_id, number, nombre, sede, ciudad, distrito, direccion, courier, items, created_at, status_at, status, guia, guia_estado FROM orders
      WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia'
        AND (status = 'validado' AND guia IS NULL OR (status IN ('enviado','en_camino','en_agencia','falta_abonar','recogido') AND guia IS NOT NULL))
        AND COALESCE(status_at, created_at) BETWEEN ? AND ? ORDER BY id DESC LIMIT 1500`
   ).bind(...ids, desde, hasta).all();
+  const pueblos = await pueblosDe(env, envio.destino);
   const sc = results
     .map((o) => {
       const n = puntosNombre(envio.nombre, o.nombre);
-      const l = puntosLugar(envio.destino, o);
+      const l = puntosLugar(envio.destino, o, pueblos);
       return { o, s: n + l + (o.courier === 'olva' ? 1 : 0), n, l };
     })
     // por nombre, o por lugar aunque el nombre sea otro (la guía puede ir a nombre de quien recoge)
@@ -131,5 +162,11 @@ export async function cruzarOlva(env, stores, envio, fecha) {
   const libres = sc.filter((x) => !x.o.guia);
   const top = libres[0];
   const seguro = top && top.n >= 3 && top.l >= 3 && (!libres[1] || libres[1].s <= top.s - 2);
-  return { match: seguro ? fmt(top) : null, candidatos: seguro ? [] : [...libres.slice(0, 12), ...sc.filter((x) => x.o.guia).slice(0, 6)].map(fmt) };
+  // (17 dic) Nombre y lugar coinciden SOLO con alguien que ya salió con su guía → posible paquete repetido
+  let doble = null;
+  if (!seguro && !libres.some((x) => x.n >= 3 && x.l >= 3)) {
+    const d = sc.find((x) => x.o.guia && x.n >= 5 && x.l >= 1);
+    if (d) doble = { order_id: d.o.id, number: d.o.number, nombre: d.o.nombre, tienda: st.get(d.o.store_id) || '', guia: `${d.o.courier === 'olva' ? 'Olva' : 'Shalom'} ${d.o.guia}`, estado: d.o.guia_estado || d.o.status, at: d.o.status_at || d.o.created_at };
+  }
+  return { doble, match: seguro ? fmt(top) : null, candidatos: seguro ? [] : [...libres.slice(0, 12), ...sc.filter((x) => x.o.guia).slice(0, 6)].map(fmt) };
 }

@@ -292,6 +292,7 @@ function panelOlva() {
       <div class="obtxt"><b>${e(x.tracking)}</b> · ${e(x.destino)} · ${e(x.nombre)}*****
         ${x.ya ? `<div class="note">Ya registrada: ${e(x.ya)}</div>` : x.hecho ? `<div class="gpos">✅ ${e(x.hecho)}</div>` : x.err ? `<div class="needb">${e(x.err)}</div>` : ''}
         ${!x.ya && !x.hecho && x.pick ? `<div>→ <b>${e(x.pick.nombre)}</b> · #${x.pick.number} · ${e(x.pick.sede)} · ${e(x.pick.producto)} · ${e(x.pick.tienda)}</div>` : ''}
+        ${!x.ya && !x.hecho && x.doble ? `<div class="needb">⚠️ <b>${e(x.doble.nombre)}</b> (#${x.doble.number} · ${e(x.doble.tienda)}) ya salió con su guía ${e(x.doble.guia)} · ${e(x.doble.estado)}${x.doble.at ? ` · agendado ${e(diaCorto(x.doble.at))}` : ''}. <b>Este paquete puede ser repetido</b>: revísalo antes de registrarlo.</div>` : ''}
         ${!x.ya && !x.hecho && !x.match && x.candidatos?.length ? `<div class="note">¿Es alguna de estas?</div>${x.candidatos.map((k, j) => (k.ya_guia ? `<span class="candya">✈️ Ya salió (${e(k.ya_guia)}) · ${e(k.nombre)} · #${k.number} · ${e(k.sede)}${k.at ? ` · agendado ${e(diaCorto(k.at))}` : ''}</span>` : `<button class="chip" data-obpick="${i}:${j}" aria-pressed="${x.pick?.order_id === k.order_id}">${e(k.nombre)} · #${k.number} · ${e(k.sede)}${k.at ? ` · agendado ${e(diaCorto(k.at))}` : ''} · ${e(k.tienda)}</button>`)).join(' ')}` : ''}
         ${!x.ya && !x.hecho && !x.match && !x.candidatos?.length ? '<div class="needb">No encontré su pedido (agendado y sin guía). Revísalo a mano.</div>' : ''}
       </div></div>`).join('')}
