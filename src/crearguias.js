@@ -387,7 +387,7 @@ async function guardarCreada(env, store, o, d, clave, doc, userId) {
 }
 
 // Crea las guías de varios pedidos. items: [{ order_id, store, ter_id? }]. Devuelve un resultado por pedido.
-export async function crearGuias(env, items, userId) {
+export async function crearGuias(env, items, userId, opts = {}) {
   const out = [];
   // 1) revisar cada pedido y poner el candado (que no se cree dos veces)
   const listos = [];
@@ -448,7 +448,9 @@ export async function crearGuias(env, items, userId) {
       // (16 dic) Shalom no deja repetir la clave del último día en que se registró («No puede usar la clave del día anterior…
       // excepto la de ayer»): si pasa, se usa la clave de reserva (2525, la que Jordan usa cuando un día no se pudo
       // registrar) y si no, la del otro día. La clave usada queda guardada en cada pedido (🔒 y «Enviar clave» la muestran).
-      const candidatas = [...new Set([claveDelDia(cfg.claves), cfg.claves.extra || '2525', cfg.claves.lmv, cfg.claves.mjs].filter((c) => /^\d{4}$/.test(String(c || ''))))];
+      // (18 dic) Clave elegida a mano para todo el lote (ej. 1515): solo esa, sin cambiar a otra
+      const candidatas = /^\d{4}$/.test(String(opts.clave || '')) ? [String(opts.clave)]
+        : [...new Set([claveDelDia(cfg.claves), cfg.claves.extra || '2525', cfg.claves.lmv, cfg.claves.mjs].filter((c) => /^\d{4}$/.test(String(c || ''))))];
       let ci = 0;
       let clave = candidatas[0];
       // 14 dic 2026: Shalom responde «429 Demasiadas solicitudes» si van muchas seguidas (de 101 solo salieron 29).

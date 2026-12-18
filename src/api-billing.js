@@ -649,6 +649,34 @@ r.get('/admin/olva-claves', async (c) => {
   }
   return c.json({ n: out.length, lista: out });
 });
+// (18 dic) Registrar en Shalom con una clave elegida (ej. 1515) los paquetes empacados de un día que no se pudieron
+// registrar (Shalom rechazó la clave del día). Solo Shalom (no Olva), validados, sin guía y marcados «Salió/empacado».
+// Sin run solo lista; con run crea las guías de los ids que se manden (de a pocos, para no chocar con el límite de Shalom).
+r.post('/admin/registrar-clave', async (c) => {
+  const u = await requireAdmin(c);
+  const db = c.env.DB;
+  const b = await body(c);
+  const clave = String(b.clave || '');
+  if (!/^\d{4}$/.test(clave) || ['1111', '1234', '8002'].includes(clave)) fail(400, 'Clave de 4 números no válida.');
+  const dia = String(b.dia || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) fail(400, 'Falta el día (AAAA-MM-DD).');
+  const ini = Date.parse(dia + 'T00:00:00-05:00');
+  const { results } = await db.prepare(
+    `SELECT o.id, o.number, o.store_id, o.nombre, o.sede, o.guia_error, s.name AS tienda, s.company_id FROM orders o JOIN stores s ON s.id = o.store_id
+     WHERE o.modo = 'agencia' AND o.guia IS NULL AND o.status = 'validado' AND COALESCE(o.courier, 'shalom') != 'olva'
+       AND o.desp = 'salio' AND o.desp_at >= ? AND o.desp_at < ? ORDER BY o.desp_at`
+  ).bind(ini, ini + 864e5).all();
+  const ids = Array.isArray(b.ids) ? b.ids.map(Number) : null;
+  if (!b.run) return c.json({ dia, clave, total: results.length, lista: results.map((o) => ({ id: o.id, n: o.number, tienda: o.tienda, nombre: o.nombre, error: (o.guia_error || '').slice(0, 80) })) });
+  const sel = results.filter((o) => !ids || ids.includes(o.id)).slice(0, 25);
+  if (!sel.length) return c.json({ creadas: 0, resultados: [] });
+  // Se cancelan los reintentos que estaban en fila para estos pedidos (se crean ahora con la clave elegida)
+  await db.prepare(`UPDATE order_jobs SET canceled_at = ? WHERE kind = 'crear_guia' AND done_at IS NULL AND canceled_at IS NULL AND order_id IN (${sel.map(() => '?').join(',')})`).bind(Date.now(), ...sel.map((o) => o.id)).run();
+  const { crearGuias } = await import('./crearguias.js');
+  const items = sel.map((o) => ({ order_id: o.id, store: { id: o.store_id, company_id: o.company_id }, fila: true }));
+  const out = await crearGuias(c.env, items, u.id, { clave });
+  return c.json({ creadas: out.filter((x) => x.ok).length, resultados: out.map((x) => ({ id: x.order_id, ok: !!x.ok, guia: x.guia || x.data?.guia || null, error: x.error || null })) });
+});
 // Prueba (17 dic): bajar el ticket virtual de cualquier guía de la cuenta (también las hechas en el mostrador).
 // Solo devuelve la imagen: no la guarda en ningún pedido ni la manda a nadie.
 r.get('/admin/shalom-voucher', async (c) => {
