@@ -622,6 +622,25 @@ r.get('/admin/pedido-fotos/:id', async (c) => {
   const pend = o.guia ? (await c.env.DB.prepare('SELECT id, foto_key, estado, created_at FROM guias_pend WHERE orden = ? OR order_id = ?').bind(o.guia, id).all()).results : [];
   return c.json({ guia_foto: o.guia_foto, r2: l.objects.map((x) => ({ key: x.key, size: x.size })), pend });
 });
+// (18 dic) Guías de Olva y qué claves les dio el equipo (solo admin): para saber qué clave se usó en la tienda Olva
+r.get('/admin/olva-claves', async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const desde = Date.now() - 25 * 864e5;
+  const { results: os } = await db.prepare(
+    `SELECT o.id, o.number, o.store_id, o.chat_id, o.nombre, o.status, o.guia, o.guia_estado, o.enviado_at, o.clave FROM orders o
+     WHERE o.courier = 'olva' AND o.guia IS NOT NULL AND o.created_at >= ? ORDER BY o.enviado_at`
+  ).bind(desde).all();
+  const out = [];
+  for (const o of os) {
+    const { results: ms } = await db.prepare(
+      `SELECT sender, body, created_at FROM messages WHERE chat_id = ? AND created_at >= ? AND (
+        (sender IN ('ase','cel') AND body GLOB '*[0-9][0-9][0-9][0-9]*') OR (sender = 'cli' AND body LIKE '%clave%')) ORDER BY id LIMIT 12`
+    ).bind(o.chat_id, o.enviado_at || desde).all();
+    out.push({ ...o, msgs: ms.map((m) => [m.sender, new Date(m.created_at - 5 * 36e5).toISOString().slice(5, 16), String(m.body || '').slice(0, 120)]) });
+  }
+  return c.json({ n: out.length, lista: out });
+});
 // Prueba (17 dic): bajar el ticket virtual de cualquier guía de la cuenta (también las hechas en el mostrador).
 // Solo devuelve la imagen: no la guarda en ningún pedido ni la manda a nadie.
 r.get('/admin/shalom-voucher', async (c) => {
