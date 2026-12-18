@@ -1361,7 +1361,13 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   // pedía la talla y no decía cuándo llega; en una zona con cobertura a medias (Carabayllo) la pasaba a la asesora
   // y la clienta se iba. Ahora: con cobertura → le dice ya el día y el horario; a medias → pregunta ella el punto.
   let horarioLima = null;
-  if (!(zonaTxt && lugarLima(zonaTxt) === 'prov')) {
+  // Caso real (Cajamarca, 14 dic): «Shalom av independencia barrio Santa Elena» se tomó como el distrito limeño
+  // Independencia y la IA le prometió motorizado. Si pide agencia, ya habló de Shalom o su destino es de provincia, no es Lima.
+  const insRec = results.filter((m) => m.direction === 'in').slice(-8).map((m) => String(m.transcript || m.body || ''));
+  const destinoProv = vars.destino && !/lima|callao/i.test(normL(vars.destino)) && lugarLima(vars.destino) !== 'metro';
+  const vaPorAgencia = !!vars.sede_shalom || insRec.some((t) => /shal?l?o[mn]|salom|agencia|olva|\bsede\b|recoj|recog/i.test(t))
+    || results.some((m) => m.direction === 'out' && /(^|\n)\s*(Shalom|Olva):/i.test(m.body || '') && /Pedido:/.test(m.body || ''));
+  if (!(zonaTxt && lugarLima(zonaTxt) === 'prov') && !destinoProv && !vaPorAgencia) {
     const txtLima = [...nuevos.slice(-3), vars.distrito].filter(Boolean).join(' ');
     const dLima = distritoLimaDe(txtLima);
     if (dLima) {

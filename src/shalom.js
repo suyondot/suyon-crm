@@ -347,7 +347,9 @@ export async function agenciesNear(env, text, sinCobertura = '', quiereAgencia =
 // La clienta escribió su agencia («Shalom Av grau», «Shalon Tambopata av Ucayali»): se busca UNA agencia real que coincida,
 // dentro de su zona (destino/distrito/lo que dijo). Devuelve null si no hay agencias o no se sabe su zona,
 // { agencia } si hay una clara, o { ninguna: true } si no coincide o hay varias parecidas.
-const SEDE_STOP = new Set(['shalom', 'shalon', 'salom', 'chalom', 'agencia', 'agencias', 'sede', 'sucursal', 'recojo', 'recoger', 'recogo', 'recojer', 'oficina', 'avenida', 'jiron', 'calle', 'los', 'las', 'del', 'por', 'para', 'quiero', 'queda', 'cerca', 'frente', 'nro', 'numero', 'dni', 'con', 'que', 'una', 'uno', 'esta', 'este', 'seria', 'mejor', 'envio', 'envia', 'enviar', 'manden', 'mande', 'gracias', 'hola', 'porfavor', 'favor', 'nombre', 'celular']);
+const SEDE_STOP = new Set(['shalom', 'shalon', 'salom', 'chalom', 'agencia', 'agencias', 'sede', 'sucursal', 'recojo', 'recoger', 'recogo', 'recojer', 'oficina', 'avenida', 'jiron', 'calle', 'los', 'las', 'del', 'por', 'para', 'quiero', 'queda', 'cerca', 'frente', 'nro', 'numero', 'dni', 'con', 'que', 'una', 'uno', 'esta', 'este', 'seria', 'mejor', 'envio', 'envia', 'enviar', 'manden', 'mande', 'gracias', 'hola', 'porfavor', 'favor', 'nombre', 'celular',
+  // genéricas de dirección: «Barrio Santa Elena» no es la agencia «Barrio San José» (caso real Cajamarca, 14 dic)
+  'barrio', 'urb', 'urbanizacion', 'psje', 'pasaje', 'esquina', 'altura', 'cuadra', 'cdra', 'referencia', 'ref', 'lote', 'manzana', 'sector', 'centro', 'plaza']);
 export async function matchAgency(env, sedeText, zonaText = '', courier = 'shalom') {
   const ix = await index(env, courier);
   if (!ix) return null;
@@ -366,6 +368,9 @@ export async function matchAgency(env, sedeText, zonaText = '', courier = 'shalo
     const esLugar = (w) => [r.n.dist, r.n.prov, r.n.dep].some((x) => x && W(w).test(x));
     let pal = 0; // por palabras del nombre o la dirección
     for (const w of words) if (!esLugar(w)) pal += (has(r.name, w) ? 3 : 0) + (has(r.address, w) ? 1 : 0);
+    // Dos palabras seguidas que están igual en la dirección («Santa Elena», «Av Independencia») valen más
+    const seq = norm(sedeText).split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !/^\d+$/.test(w));
+    for (let i = 0; i + 1 < seq.length; i++) if (!SEDE_STOP.has(seq[i]) && !SEDE_STOP.has(seq[i + 1]) && W(`${seq[i]} ${seq[i + 1]}`).test(norm(r.address || ''))) pal += 1;
     const lugar = words.filter(esLugar).length;
     return { r, pal, total: pal + lugar + (zona.length && inHits(r, zona) ? 2 : 0) };
   }).sort((a, b) => b.total - a.total);

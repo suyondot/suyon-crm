@@ -244,6 +244,10 @@ const meta = http.createServer(async (req, res) => {
         // San Martín: «SAN MARTIN BELLAVISTA» no debe ganarle al distrito Tarapoto (pasó con una clienta real)
         { id: 11, nombre: 'SAN MARTIN / SAN MARTIN / TARAPOTO / JR. TAHUANTINSUYO', lugar_over: 'JR. TAHUANTINSUYO', departamento: 'SAN MARTIN', provincia: 'SAN MARTIN', direccion: 'Jr. Tahuantinsuyo 158', habilitado: true },
         { id: 12, nombre: 'SAN MARTIN / BELLAVISTA / BELLAVISTA / SAN MARTIN BELLAVISTA', lugar_over: 'SAN MARTIN BELLAVISTA', departamento: 'SAN MARTIN', provincia: 'BELLAVISTA', direccion: 'Jr. Bellavista 1', habilitado: true },
+        // Cajamarca (caso real 14 dic): «Shalom av independencia barrio Santa Elena» = la agencia «Co» de Av. Independencia, no «Barrio San José»
+        { id: 13, nombre: 'CAJAMARCA / CAJAMARCA / CAJAMARCA / CAJAMARCA CO', lugar_over: 'CAJAMARCA CO', departamento: 'CAJAMARCA', provincia: 'CAJAMARCA', direccion: 'Av. Independencia N° 787 Barrio Santa Elena', habilitado: true },
+        { id: 14, nombre: 'CAJAMARCA / CAJAMARCA / CAJAMARCA / BARRIO SAN JOSE', lugar_over: 'BARRIO SAN JOSE', departamento: 'CAJAMARCA', provincia: 'CAJAMARCA', direccion: 'Jr. Chanchamayo N° 1162 - Barrio San José', habilitado: true },
+        { id: 15, nombre: 'CAJAMARCA / CAJAMARCA / CAJAMARCA / BARRIO SAN MARTIN', lugar_over: 'BARRIO SAN MARTIN', departamento: 'CAJAMARCA', provincia: 'CAJAMARCA', direccion: 'Jr. San Martín 200 - Barrio San Martín', habilitado: true },
         // La Libertad: 12 agencias en 3 provincias (más de 10 → primero se pregunta la provincia)
         ...Array.from({ length: 12 }, (_, i) => {
           const [prov, dist] = i < 8 ? ['TRUJILLO', i < 5 ? 'TRUJILLO' : 'VICTOR LARCO'] : i < 11 ? ['PACASMAYO', 'PACASMAYO'] : ['CHEPEN', 'CHEPEN'];
@@ -2993,7 +2997,7 @@ try {
     assert.equal(pr.shape.items, 'lista de 2');
     assert.equal((await call('POST', '/api/admin/shalom/probar', { path: 'http://otro.com/x' })).status, 400, 'solo rutas del servicio');
     const sy = await call('POST', '/api/admin/shalom/agencias');
-    assert.equal(sy.total, 24);
+    assert.equal(sy.total, 27);
     let f = await call('GET', '/api/shalom/agencias?q=juliaca');
     assert.equal(f.agencias.length, 1);
     assert.equal(f.agencias[0].prov, 'SAN ROMÁN');
@@ -3165,6 +3169,15 @@ try {
     assert.match(sm.chat.vars.sede_shalom, /^Juliaca Terminal$/i, 'la que escribió = la agencia real');
     assert.match(iaCalls.slice(n).pop().system, /ELEGIR SU AGENCIA: JULIACA TERMINAL[\s\S]*La escribió ella/i);
     assert.ok(!sm.messages.some((m) => /Agencias Shalom en/.test(m.body || '')), 'ya la eligió: no manda la lista');
+    // Cajamarca: escribe la dirección de la agencia («Av independencia barrio Santa Elena») → esa agencia, sin prometer motorizado de Lima
+    await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
+    await conDatos(await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' }));
+    await call('POST', `/api/stores/${sid}/sim/send`, { text: 'Para Cajamarca' });
+    n = iaCalls.length;
+    sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'Shalom av independencia barrio  Santa Elena' });
+    assert.match(sm.chat.vars.sede_shalom || '', /Cajamarca Co/i, JSON.stringify(sm.chat.vars));
+    assert.doesNotMatch(iaCalls.slice(n).pop().system, /LA CLIENTA ES DE INDEPENDENCIA/, 'no es el distrito limeño');
+    assert.ok(!sm.messages.some((m) => /motorizado/i.test(m.body || '') && m.sender !== 'cli'), 'no le promete motorizado');
     // Escribe una agencia que no está en el sistema: no se guarda, sale la lista y el formulario espera a que elija
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
     await conDatos(await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' }));
