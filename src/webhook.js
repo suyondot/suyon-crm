@@ -103,6 +103,12 @@ export async function processWebhook(env, payload, ctx) {
         await handleAccountUpdate(env, entry, v);
         continue;
       }
+      // (17 dic) Meta aprobó o rechazó una plantilla: se actualiza al toque (antes solo al abrir Configuración,
+      // y los recordatorios con plantilla «en revisión» no salían aunque Meta ya la había aprobado)
+      if (change.field === 'message_template_status_update') {
+        await plantillaCambio(env, entry.id, v).catch((e) => console.error('plantilla', e));
+        continue;
+      }
       const pid = v.metadata?.phone_number_id;
       if (!pid) continue;
       const store = await storeByPhoneId(pid);
@@ -479,4 +485,20 @@ export async function handleAccountUpdate(env, entry, v) {
     await env.DB.prepare("UPDATE stores SET status = 'pendiente', connect_error = ?, rev = rev + 1 WHERE id = ?").bind(clip(`${msg} Vuelve a tocar «Conectar WhatsApp».`, 300), s.id).run();
     await notify(env, s.id, { kind: 'error', title: 'Tu número de WhatsApp se desconectó de Control Total', body: `${msg} Los mensajes ya no llegan aquí. Entra a Configuración → Número de WhatsApp y toca «Ya uso WhatsApp Business en el celular» para conectarlo otra vez.` }).catch(() => {});
   }
+}
+
+async function plantillaCambio(env, wabaId, v) {
+  const name = v.message_template_name;
+  const status = String(v.event || '').toUpperCase();
+  if (!name || !status) return;
+  const reason = v.reason && v.reason !== 'NONE' ? String(v.reason) : null;
+  const { results } = await env.DB.prepare(
+    `SELECT a.store_id, a.key FROM automations a JOIN stores s ON s.id = a.store_id WHERE a.tpl_name = ? AND (s.waba_id = ? OR ? = '')`
+  ).bind(name, String(wabaId || ''), String(wabaId || '')).all();
+  for (const r of results) {
+    await env.DB.prepare(
+      `UPDATE automations SET tpl_status = ?, tpl_reason = ?, tpl_prev = CASE WHEN ? = 'APPROVED' THEN NULL ELSE tpl_prev END, updated_at = ? WHERE store_id = ? AND key = ?`
+    ).bind(status, reason, status, Date.now(), r.store_id, r.key).run();
+  }
+  await logWebhook(env, 'plantilla_' + status.toLowerCase(), String(wabaId || ''), { name, status, reason, autos: results.length });
 }

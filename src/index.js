@@ -10,7 +10,7 @@ import { loadLanding, serveLandingMedia } from './landing-data.js';
 import { loadPlan, optionsOf } from './billing.js';
 import { currentUser, olvidarSesiones } from './auth.js';
 import { runJobs, cleanJobs, rescatarTrabados, olvidarPruebasIA } from './bot.js';
-import { runOrderJobs } from './automations.js';
+import { runOrderJobs, syncPendientes } from './automations.js';
 import { trackDue, recibidasPorShalom } from './rastreo.js';
 import { mostradorAuto, noDejadas, tocaRevisar, tocaMostrador, tocaNoDejadas } from './mostrador.js';
 import { pedirVentanas } from './guias.js';
@@ -236,6 +236,8 @@ export default {
       if (min % 2 === 1) await guiasPorChat(env).catch((e) => console.error('guias por chat', e));
       // Chats que quedaron en «Estamos validando» porque la IA se cayó: vuelven solos al bot cuando la IA responde
       if (min % 5 === 2) await rescatarTrabados(env).catch((e) => console.error('rescate', e));
+      // Plantillas que Meta ya aprobó y el sistema no se enteró
+      if (min % 15 === 8) await syncPendientes(env).catch((e) => console.error('plantillas', e));
       // Gasto de Meta Ads de cada tienda (7:40 p. m. y 12:20 a. m. de Lima)
       await metaAdsCron(env).catch((e) => console.error('meta ads', e));
       return;

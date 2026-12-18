@@ -466,6 +466,18 @@ export async function submitTemplate(env, store, key) {
   return saveAuto(env, store.id, key, { tpl_name: name, tpl_status: st, tpl_vars: vars, tpl_reason: null, tpl_prev: st === 'APPROVED' ? null : prevFrom(a) });
 }
 
+// (17 dic) Cron: plantillas «en revisión» se revisan solas cada 15 min (por si el aviso de Meta no llegó)
+export async function syncPendientes(env) {
+  const { results } = await env.DB.prepare(
+    "SELECT DISTINCT a.store_id FROM automations a JOIN stores s ON s.id = a.store_id WHERE a.tpl_name IS NOT NULL AND a.tpl_status = 'PENDING' AND s.status = 'activo' AND s.waba_id IS NOT NULL LIMIT 20"
+  ).all();
+  for (const r of results) {
+    const st = await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(r.store_id).first();
+    if (st) await syncTemplates(env, st).catch(() => {});
+  }
+  return results.length;
+}
+
 export async function syncTemplates(env, store) {
   for (const a of await loadAutos(env, store.id)) {
     if (!a.tpl_name) continue;
@@ -531,7 +543,13 @@ export async function runOrderJobs(env) {
           const autos = await loadAutos(env, store.id);
           let key = j.kind === 'cobro_dia' ? 'recordatorio_fecha' : j.kind.startsWith('cobro:') ? KEY_COBRO(Number(j.kind.slice(6)) || 1) : 'recordatorio_recojo';
           // Si el texto de ese día está apagado (o su plantilla aún no está), sale el del día 1
-          if (!autos.find((x) => x.key === key)?.on) key = 'recordatorio_recojo';
+          const ax = autos.find((x) => x.key === key);
+          if (!ax?.on) key = 'recordatorio_recojo';
+          else if (!tplUsable(ax) && o.chat_id) {
+            // (17 dic) Plantilla de ese día todavía no aprobada y la ventana cerrada: sale el del día 1 (sí aprobado)
+            const chx = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(o.chat_id).first();
+            if (chx && !windowOpen(chx)) key = 'recordatorio_recojo';
+          }
           await sendAuto(env, store, key, { order: o });
         } else {
           await notify(env, store.id, { kind: 'asesora', chatId: o.chat_id, title: `📞 ${o.nombre || 'Una clienta'} lleva 7 días sin recoger (pedido #${o.number})`, body: `Está en la agencia ${titulo(o.sede || '')}. Llámala para que recoja.` });
