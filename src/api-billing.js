@@ -506,6 +506,34 @@ r.post('/admin/shalom-probar', async (c) => {
   if (!st) fail(404, 'Tienda');
   return c.json(await probarClave(c.env, st, Number(b.order_id), String(b.clave || ''), u?.id || null));
 });
+// Diagnóstico (19 dic): cada foto de guía y aviso de guía que salió a una clienta desde una fecha, con su pedido y
+// los cambios de guía de ese pedido (para ver si a alguien le llegó una guía que no es suya). Solo lectura.
+r.get('/admin/guias-mandadas', async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const desde = Number(c.req.query('desde')) || Date.now() - 864e5;
+  const { results: ms } = await db.prepare(
+    `SELECT m.id, m.chat_id, m.store_id, m.created_at, m.status, m.type, m.media_key, substr(m.body, 1, 160) AS body,
+            json_extract(m.extra, '$.auto') AS auto, json_extract(m.extra, '$.order') AS oid, json_extract(m.extra, '$.guia') AS esguia,
+            ch.name AS chat_name, ch.wa_id
+     FROM messages m JOIN chats ch ON ch.id = m.chat_id
+     WHERE m.created_at > ? AND m.direction = 'out'
+       AND (json_extract(m.extra, '$.guia') = 1 OR json_extract(m.extra, '$.auto') IN ('enviado', 'guia_foto', 'guia_corregida'))
+     ORDER BY m.id LIMIT 600`
+  ).bind(desde).all();
+  const oids = [...new Set(ms.map((m) => Number(m.oid)).filter(Boolean))];
+  const ords = {}, evs = {};
+  for (let i = 0; i < oids.length; i += 80) {
+    const part = oids.slice(i, i + 80);
+    const ph = part.map(() => '?').join(',');
+    const { results } = await db.prepare(`SELECT id, number, store_id, chat_id, nombre, dni, sede, status, guia, guia_codigo, guia_foto, guia_ose, enviado_at, created_at FROM orders WHERE id IN (${ph})`).bind(...part).all();
+    for (const o of results) ords[o.id] = o;
+    const { results: ev } = await db.prepare(`SELECT order_id, created_at, substr(detail, 1, 220) AS detail FROM order_events WHERE order_id IN (${ph}) AND created_at > ? AND (detail LIKE '%uía%' OR detail LIKE '%mostrador%' OR detail LIKE '%Shalom%')`).bind(...part, desde - 3 * 864e5).all();
+    for (const e of ev) (evs[e.order_id] = evs[e.order_id] || []).push({ t: e.created_at, d: e.detail });
+  }
+  return c.json({ desde, total: ms.length, lista: ms.map((m) => ({ ...m, pedido: ords[m.oid] || null, otro_chat: ords[m.oid] ? ords[m.oid].chat_id !== m.chat_id : null, eventos: evs[m.oid] || [] })) });
+});
+
 // Diagnóstico (16 dic): todas las guías que creó Control Total en Shalom desde una fecha y en qué quedaron
 // (la virtual se usó, Shalom hizo otra en el mostrador, o nunca se movió). Solo lectura.
 r.get('/admin/guias-creadas', async (c) => {
