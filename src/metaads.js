@@ -29,7 +29,7 @@ async function g(env, path, token) {
   if (!r.ok || j.error) {
     const e = j.error || {};
     const msg = e.code === 190 ? 'El token venció o lo borraron: vuelve a pegar uno nuevo.'
-      : (e.code === 200 || e.code === 10 || /permission/i.test(e.message || '')) && !/insights/.test(path) ? 'Al token le falta el permiso ads_read (leer anuncios).'
+      : (e.code === 200 || e.code === 10) && !/insights/.test(path) ? 'Al token le falta el permiso ads_read (leer anuncios).'
       : e.message || `Meta respondió ${r.status}`;
     // (19 dic) se guarda lo que dijo Meta de verdad, para no adivinar
     const err = new Error(`${msg}${e.message && msg !== e.message ? ` [Meta: ${e.message}${e.code ? ` · código ${e.code}` : ''}]` : ''}`);
@@ -56,7 +56,7 @@ export async function agregarToken(env, companyId, raw) {
   const token = String(raw || '').trim();
   if (token.length < 30 || /\s/.test(token)) throw new Error('Eso no parece un token de Meta. Cópialo completo.');
   const yo = await g(env, 'me?fields=id,name', token);
-  const cuentas = await todas(env, 'me/adaccounts?fields=id,name,currency,account_status,business{name}&limit=200', token);
+  const cuentas = await todas(env, 'me/adaccounts?fields=id,name,currency,account_status&limit=200', token);
   if (!cuentas.length) throw new Error('Ese token no tiene ninguna cuenta publicitaria asignada. En el portafolio, asígnale las cuentas al usuario del sistema y genera el token otra vez.');
   // prueba de lectura real (insights): basta con que UNA cuenta se pueda leer (19 dic: alguna puede estar cerrada)
   let leida = false, ultimo = null;
