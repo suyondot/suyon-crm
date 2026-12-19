@@ -82,8 +82,9 @@ export async function guiaPendiente(env, store, chat) {
   if (store.status !== 'activo' || chat.sim) return false;
   const o = await env.DB.prepare(
     `SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND guia_foto IS NOT NULL AND guia_foto_at IS NULL AND (COALESCE(courier, 'shalom') != 'olva' OR guia_foto LIKE '%olva-recorte%')
-       AND status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') ORDER BY id DESC LIMIT 1`
-  ).bind(chat.id).first();
+       AND status IN ('enviado', 'en_camino') AND COALESCE(enviado_at, 0) > ? ORDER BY id DESC LIMIT 1`
+  ).bind(chat.id, now() - 4 * 864e5).first();
+  // (19 dic) Solo guías recientes y que todavía van en camino: una guía de hace semanas ya no se manda sola
   if (!o) return false;
   const c = courierDe(o);
   const caption = `📄 Aquí tienes tu guía de ${c} 👇\nCon el número de orden puedes seguir tu pedido en la web de ${c}. Apenas llegue a tu agencia te aviso por aquí 📦`;

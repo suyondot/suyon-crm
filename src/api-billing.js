@@ -534,6 +534,25 @@ r.get('/admin/guias-mandadas', async (c) => {
   return c.json({ desde, total: ms.length, lista: ms.map((m) => ({ ...m, pedido: ords[m.oid] || null, otro_chat: ords[m.oid] ? ords[m.oid].chat_id !== m.chat_id : null, eventos: evs[m.oid] || [] })) });
 });
 
+// Diagnóstico (19 dic): pedidos a los que se les puso una guía a nombre de OTRA persona (cruce por nombre, celular,
+// DNI escrito en el chat o casi igual) desde una fecha, y si con la regla nueva (apellido obligatorio) seguiría siendo ella.
+r.get('/admin/guias-por-nombre', async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const desde = Number(c.req.query('desde')) || Date.now() - 25 * 864e5;
+  const { mismaPersona } = await import('./envios.js');
+  const { results } = await db.prepare(
+    `SELECT e.order_id, e.created_at, e.detail, o.number, o.store_id, s.name AS tienda, o.chat_id, o.nombre, o.dni, o.status, o.guia, o.guia_codigo, o.guia_estado, o.sede, o.enviado_at, o.clave
+     FROM order_events e JOIN orders o ON o.id = e.order_id JOIN stores s ON s.id = o.store_id
+     WHERE e.created_at > ? AND (e.detail LIKE 'Guía a nombre de%' OR e.detail LIKE 'La guía dice DNI%') ORDER BY e.id`
+  ).bind(desde).all();
+  return c.json({ total: results.length, lista: results.map((x) => {
+    const m = String(x.detail).match(/^Guía a nombre de (.*?)(?: · DNI (\d+))? \(recoge ella\)/);
+    const via = (String(x.detail).match(/la crucé por (.*)$/) || [])[1] || '';
+    return { ...x, nombre_guia: m ? m[1] : null, dni_guia: m ? m[2] || null : null, via, sigue: m && m[1] ? mismaPersona(m[1], x.nombre, !!(m[2] && m[2].replace(/^0+/, '') !== String(x.dni || '').replace(/\D/g, '').replace(/^0+/, ''))) : null };
+  }) });
+});
+
 // Diagnóstico (19 dic): cada guía de la cuenta de Shalom Pro (lista «en camino») comparada con el pedido que la tiene:
 // ¿el DNI y el nombre de quien recibe son los del pedido? Solo lectura; 1 operación por página.
 r.get('/admin/guias-cruce', async (c) => {

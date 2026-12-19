@@ -282,6 +282,20 @@ const fixOrden = (s) => {
 
 // DNI o carnet de extranjería para comparar: solo números y sin ceros delante (el CE a veces viene con ceros hasta 12)
 export const docKey = (s) => dig(s).replace(/^0+/, '');
+// ¿El nombre de la guía es de esta clienta? Cuenta palabras iguales, pero solo vale si coincide al menos un APELLIDO
+// (los nombres de pila se repiten mucho: «Carmen Rosa», «María Elena»). Con otro DNI en la guía pide 3 palabras.
+// Devuelve cuántas palabras coinciden (0 = no es ella).
+export function mismaPersona(nombreGuia, nombrePedido, otroDni = false) {
+  const g = new Set(nrm(nombreGuia).split(' ').filter((p) => p.length > 2 && !NOM_STOP.has(p)));
+  const pw = nrm(nombrePedido).split(' ').filter((p) => p.length > 2 && !NOM_STOP.has(p));
+  if (pw.length < 2 || !g.size) return 0;
+  const n = pw.filter((p) => g.has(p)).length;
+  // apellidos = las 2 últimas palabras del pedido (se escribe «nombres apellidos»); con 2 palabras, la última
+  const ape = pw.length >= 3 ? pw.slice(-2) : pw.slice(-1);
+  if (!ape.some((p) => g.has(p))) return 0;
+  return n >= (otroDni ? 3 : 2) ? n : 0;
+}
+const NOM_STOP = new Set(['del', 'las', 'los', 'san', 'santa', 'viuda', 'vda']);
 
 export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, courier, nombre, destino, celular }, userId, flex = false) {
   const code = String(codigo || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
@@ -364,11 +378,12 @@ export async function crossGuide(env, store, { codigo, dni, orden, qr, fecha, co
       const ids = [...new Set(cs.map((x) => x.id))];
       if (ids.length === 1) { target = reg.find((x) => x.id === ids[0]) || null; if (target) via = 'celular'; }
     }
-    // 2) mismo nombre y apellido (2+ palabras iguales) y nadie más empata
+    // 2) mismo nombre Y apellido y nadie más empata. (19 dic) Antes bastaban 2 palabras: «Carmen Rosa» Díaz Castillo
+    // se cruzó con la guía de «Carmen Rosa» Solórzano Mendoza (otro DNI) y le llegó una guía ajena. Ahora tiene que
+    // coincidir al menos un apellido, y si la guía trae un DNI distinto, nombre y los dos apellidos.
     if (!target && nombre) {
-      const w = new Set(nrm(nombre).split(' ').filter((p) => p.length > 2));
-      const sc = (x) => nrm(x.nombre).split(' ').filter((p) => p.length > 2 && w.has(p)).length;
-      const C = reg.map((x) => [sc(x), x]).filter((a) => a[0] >= 2).sort((a, b) => b[0] - a[0]);
+      const sc = (x) => mismaPersona(nombre, x.nombre, d && d.length >= 8 && docKey(d) !== docKey(x.dni));
+      const C = reg.map((x) => [sc(x), x]).filter((a) => a[0] > 0).sort((a, b) => b[0] - a[0]);
       if (C.length && !(C[1] && C[1][0] === C[0][0])) { target = C[0][1]; via = 'nombre'; }
     }
   }
@@ -793,7 +808,8 @@ async function guiaDelChat(env, store, m) {
   const mismoDoc = g.dni && docKey(g.dni) === docKey(o.dni);
   const mismoCel = dig(g.celular).slice(-9) && dig(g.celular).slice(-9) === dig(o.celular).slice(-9);
   const pal = new Set(nrm(g.nombre).split(' ').filter((p) => p.length > 2));
-  const mismoNom = nrm(o.nombre).split(' ').filter((p) => p.length > 2 && pal.has(p)).length >= (isOlva ? 1 : 2);
+  // Olva trae el nombre recortado: basta 1 palabra. Shalom: tiene que coincidir un apellido (19 dic)
+  const mismoNom = isOlva ? nrm(o.nombre).split(' ').some((p) => p.length > 2 && pal.has(p)) : mismaPersona(g.nombre, o.nombre, !!(g.dni && !mismoDoc)) > 0;
   const { addEvent: ev } = await import('./orders.js');
   if (!mismoDoc && !mismoCel && !mismoNom) {
     await ev(env, o.id, 'edicion', `Mandaron por el chat la foto de una guía (${code || ord}${g.dni ? ` · DNI ${g.dni}` : ''}) que no coincide con este pedido: revísala`, null);
