@@ -86,6 +86,20 @@ export async function quitarToken(env, companyId, tokenId) {
   await guardar(env, companyId, cfg);
 }
 
+// Tiendas a las que se reparte el gasto: las de la empresa y, si está en el grupo de guías (Jordan + Angelo), también
+// las de las otras empresas del grupo que no son de terceros (ia_ajena = 0): sus anuncios salen de las mismas cuentas
+// publicitarias (19 dic: «short jeens strech» = Short Jean Stretch de Angelo).
+async function tiendasDe(env, companyId) {
+  let ids = [Number(companyId)];
+  try {
+    const row = await env.DB.prepare("SELECT value FROM platform_settings WHERE key = 'grupo_guias'").first();
+    const g = (JSON.parse(row?.value || '{}').companies || []).map(Number);
+    if (g.includes(Number(companyId))) ids = [...new Set([Number(companyId), ...g])];
+  } catch {}
+  const { results } = await env.DB.prepare(`SELECT * FROM stores WHERE company_id IN (${ids.map(() => '?').join(',')}) ORDER BY id`).bind(...ids).all();
+  return results.filter((s) => s.company_id === Number(companyId) || !s.ia_ajena);
+}
+
 // Palabras clave de cada tienda: las que puso el dueño o, si no, las del nombre de su producto
 // (sin las que comparte con otra tienda; si dos venden el mismo producto, gana la que vende por mensajes)
 export function palabrasDe(stores) {
@@ -149,7 +163,7 @@ export async function syncEmpresa(env, companyId, dias) {
   const co = await env.DB.prepare('SELECT id, meta_ads FROM companies WHERE id = ?').bind(companyId).first();
   const cfg = cfgDe(co);
   if (!cfg.tokens?.length) return { ok: false, error: 'Sin conectar' };
-  const { results: stores } = await env.DB.prepare('SELECT * FROM stores WHERE company_id = ?').bind(companyId).all();
+  const stores = await tiendasDe(env, companyId);
   const pal = palabrasDe(stores);
   const desde = dias[0], hasta = dias[dias.length - 1];
   const suma = new Map(); // `${sid}|${day}` → { soles, usd }
@@ -236,7 +250,7 @@ export async function metaAdsCron(env, t = now()) {
 export async function infoMetaAds(env, companyId) {
   const co = await env.DB.prepare('SELECT meta_ads FROM companies WHERE id = ?').bind(companyId).first();
   const cfg = cfgDe(co);
-  const { results: stores } = await env.DB.prepare('SELECT * FROM stores WHERE company_id = ? ORDER BY id').bind(companyId).all();
+  const stores = await tiendasDe(env, companyId);
   const pal = palabrasDe(stores);
   return {
     conectado: !!cfg.tokens?.length,
@@ -254,7 +268,7 @@ export async function ajustesMetaAds(env, companyId, b) {
   await guardar(env, companyId, cfg);
   if (b.palabras && typeof b.palabras === 'object') {
     for (const [sid, txt] of Object.entries(b.palabras)) {
-      const st = await env.DB.prepare('SELECT * FROM stores WHERE id = ? AND company_id = ?').bind(Number(sid), companyId).first();
+      const st = (await tiendasDe(env, companyId)).find((x) => x.id === Number(sid));
       if (!st) continue;
       const cur = costosOf(st);
       cur.palabras = String(txt || '').slice(0, 200);
