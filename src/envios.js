@@ -289,11 +289,14 @@ export function mismaPersona(nombreGuia, nombrePedido, otroDni = false) {
   const g = new Set(nrm(nombreGuia).split(' ').filter((p) => p.length > 2 && !NOM_STOP.has(p)));
   const pw = nrm(nombrePedido).split(' ').filter((p) => p.length > 2 && !NOM_STOP.has(p));
   if (pw.length < 2 || !g.size) return 0;
-  const n = pw.filter((p) => g.has(p)).length;
+  // una letra distinta vale en palabras largas (González / Gonzales)
+  const gs = [...g];
+  const esta = (p) => g.has(p) || (p.length >= 5 && gs.some((q) => q.length === p.length && [...p].filter((ch, i) => ch !== q[i]).length === 1));
+  const n = pw.filter(esta).length;
   // apellidos = las 2 últimas palabras del pedido (se escribe «nombres apellidos»); con 2 palabras, la última
   const ape = pw.length >= 3 ? pw.slice(-2) : pw.slice(-1);
-  if (!ape.some((p) => g.has(p))) return 0;
-  return n >= (otroDni ? 3 : 2) ? n : 0;
+  if (!ape.some(esta)) return 0;
+  return n >= (otroDni ? Math.min(3, pw.length) : 2) ? n : 0;
 }
 const NOM_STOP = new Set(['del', 'las', 'los', 'san', 'santa', 'viuda', 'vda']);
 

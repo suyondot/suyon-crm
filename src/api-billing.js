@@ -578,6 +578,13 @@ r.get('/admin/guias-cruce', async (c) => {
     const { results } = await db.prepare(`SELECT o.id, o.number, o.store_id, s.name AS tienda, o.chat_id, o.nombre, o.dni, o.guia, o.guia_ose, o.status, o.enviado_at FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.guia IN (${part.map(() => '?').join(',')})`).bind(...part).all();
     for (const o of results) (ped[o.guia] = ped[o.guia] || []).push(o);
   }
+  // ?docs=dni1,dni2 → además, las guías de esas personas (por el DNI de quien recibe) y sus pedidos en cualquier tienda
+  const docs = String(c.req.query('docs') || '').split(',').map(dk).filter(Boolean);
+  if (docs.length) {
+    const guiasDe = items.filter((x) => docs.includes(dk(x.receiver?.document))).map((x) => ({ guia: x.guideNumber, codigo: x.code, fecha: x.shippingDate, destino: x.destination?.name, recibe: x.receiver, status: x.status, pedidos: (ped[String(x.guideNumber)] || []).map((o) => `${o.tienda} #${o.number} (id ${o.id})`) }));
+    const { results: pedDe } = await db.prepare(`SELECT o.id, o.number, o.store_id, s.name AS tienda, o.nombre, o.dni, o.status, o.guia, o.sede, o.created_at FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.modo = 'agencia' AND o.created_at > ? AND o.dni IS NOT NULL`).bind(Date.now() - 40 * 864e5).all();
+    return c.json({ revisadas: items.length, guias: guiasDe, pedidos: pedDe.filter((o) => docs.includes(dk(o.dni))) });
+  }
   const malos = [], dobles = [];
   let ok = 0, sin = 0;
   for (const x of items) {
