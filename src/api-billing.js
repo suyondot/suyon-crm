@@ -534,6 +534,24 @@ r.get('/admin/guias-mandadas', async (c) => {
   return c.json({ desde, total: ms.length, lista: ms.map((m) => ({ ...m, pedido: ords[m.oid] || null, otro_chat: ords[m.oid] ? ords[m.oid].chat_id !== m.chat_id : null, eventos: evs[m.oid] || [] })) });
 });
 
+// Diagnóstico (19 dic): pedidos por id con todos los pedidos de su chat, sus eventos y los últimos mensajes. Solo lectura.
+r.get('/admin/pedidos-ver', async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const ids = String(c.req.query('ids') || '').split(',').map(Number).filter(Boolean).slice(0, 10);
+  const out = [];
+  for (const id of ids) {
+    const o = await db.prepare('SELECT o.*, s.name AS tienda FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.id = ?').bind(id).first();
+    if (!o) continue;
+    const ch = o.chat_id ? await db.prepare('SELECT id, name, wa_id, created_at, last_msg_at, last_inbound_at, bot_vars FROM chats WHERE id = ?').bind(o.chat_id).first() : null;
+    const { results: otros } = o.chat_id ? await db.prepare('SELECT id, number, status, modo, guia, sede, created_at, total FROM orders WHERE chat_id = ? ORDER BY id').bind(o.chat_id).all() : { results: [] };
+    const { results: ev } = await db.prepare('SELECT created_at, substr(detail, 1, 200) AS d FROM order_events WHERE order_id = ? ORDER BY id').bind(id).all();
+    const { results: ms } = o.chat_id ? await db.prepare("SELECT created_at, sender, type, substr(COALESCE(body, transcript, ''), 1, 220) AS body FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 40").bind(o.chat_id).all() : { results: [] };
+    out.push({ pedido: o, chat: ch, pedidos_chat: otros, eventos: ev, mensajes: ms.reverse() });
+  }
+  return c.json(out);
+});
+
 // Diagnóstico (19 dic): pedidos a los que se les puso una guía a nombre de OTRA persona (cruce por nombre, celular,
 // DNI escrito en el chat o casi igual) desde una fecha, y si con la regla nueva (apellido obligatorio) seguiría siendo ella.
 r.get('/admin/guias-por-nombre', async (c) => {
@@ -580,6 +598,19 @@ r.get('/admin/guias-cruce', async (c) => {
   }
   // ?docs=dni1,dni2 → además, las guías de esas personas (por el DNI de quien recibe) y sus pedidos en cualquier tienda
   const docs = String(c.req.query('docs') || '').split(',').map(dk).filter(Boolean);
+  // ?nombres=Nombre Apellido|Otro … (y/o ?lugares=juliaca,amarilis) → guías cuyo destinatario se parece (un apellido
+  // igual) o que van a esos lugares, y pedidos de agencia de 40 días con ese nombre
+  const nombres = String(c.req.query('nombres') || '').split('|').map((s) => s.trim()).filter(Boolean);
+  const lugares = String(c.req.query('lugares') || '').split(',').map((s) => nn(s).join(' ')).filter(Boolean);
+  if (nombres.length || lugares.length) {
+    const { mismaPersona } = await import('./envios.js');
+    const sinTilde = (s) => nn(s).join(' ');
+    const guiasN = items.filter((x) => nombres.some((n) => mismaPersona(x.receiver?.name, n) > 0 || mismaPersona(n, x.receiver?.name) > 0)
+      || lugares.some((l) => sinTilde(`${x.destination?.name} ${x.destination?.address} ${x.destination?.ubigeo}`).includes(l)))
+      .map((x) => ({ guia: x.guideNumber, codigo: x.code, fecha: x.shippingDate, destino: x.destination?.name, ubigeo: x.destination?.ubigeo, recibe: x.receiver, status: x.status, pedidos: (ped[String(x.guideNumber)] || []).map((o) => `${o.tienda} #${o.number} ${o.nombre}`) }));
+    const { results: pedN } = await db.prepare(`SELECT o.id, o.number, o.store_id, s.name AS tienda, o.chat_id, o.nombre, o.dni, o.status, o.guia, o.sede, o.created_at FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.created_at > ?`).bind(Date.now() - 40 * 864e5).all();
+    return c.json({ revisadas: items.length, guias: guiasN, pedidos: pedN.filter((o) => nombres.some((n) => mismaPersona(n, o.nombre) > 0 || mismaPersona(o.nombre, n) > 0)) });
+  }
   if (docs.length) {
     const guiasDe = items.filter((x) => docs.includes(dk(x.receiver?.document))).map((x) => ({ guia: x.guideNumber, codigo: x.code, fecha: x.shippingDate, destino: x.destination?.name, recibe: x.receiver, status: x.status, pedidos: (ped[String(x.guideNumber)] || []).map((o) => `${o.tienda} #${o.number} (id ${o.id})`) }));
     const { results: pedDe } = await db.prepare(`SELECT o.id, o.number, o.store_id, s.name AS tienda, o.nombre, o.dni, o.status, o.guia, o.sede, o.created_at FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.modo = 'agencia' AND o.created_at > ? AND o.dni IS NOT NULL`).bind(Date.now() - 40 * 864e5).all();
