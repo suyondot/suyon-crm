@@ -534,6 +534,47 @@ r.get('/admin/guias-mandadas', async (c) => {
   return c.json({ desde, total: ms.length, lista: ms.map((m) => ({ ...m, pedido: ords[m.oid] || null, otro_chat: ords[m.oid] ? ords[m.oid].chat_id !== m.chat_id : null, eventos: evs[m.oid] || [] })) });
 });
 
+// (19 dic) Una guía quedó en el pedido de OTRA clienta (cruce por nombre equivocado): se pasa al pedido correcto.
+// El pedido correcto queda Enviado con esa guía y se rastrea (si ya está en la agencia, le sale «Llegó a la agencia» con
+// su clave). Al pedido equivocado se le quita la guía, se le cancelan los recordatorios y vuelve al estado que se diga.
+// Sin run solo muestra los dos pedidos.
+r.post('/admin/mover-guia', async (c) => {
+  const u = await requireAdmin(c);
+  const db = c.env.DB;
+  const b = await body(c);
+  const de = await db.prepare('SELECT * FROM orders WHERE id = ?').bind(Number(b.de)).first();
+  const a = await db.prepare('SELECT * FROM orders WHERE id = ?').bind(Number(b.a)).first();
+  if (!de || !a) fail(404, 'No encontré los pedidos.');
+  if (!de.guia) fail(400, 'El pedido de origen no tiene guía.');
+  if (a.guia) fail(400, `El pedido destino ya tiene la guía ${a.guia}.`);
+  const vuelve = String(b.estado || 'validado');
+  const ver = (o) => ({ id: o.id, n: o.number, store_id: o.store_id, nombre: o.nombre, dni: o.dni, status: o.status, guia: o.guia, codigo: o.guia_codigo, clave: o.clave });
+  if (!b.run) return c.json({ ok: true, prueba: true, de: ver(de), a: ver(a), vuelve });
+  const { addEvent, getOrder } = await import('./orders.js');
+  const { setOrderStatus } = await import('./automations.js');
+  const { trackOrder } = await import('./rastreo.js');
+  const t = now();
+  // 1) el pedido equivocado: sin guía, sin recordatorios
+  await db.batch([
+    db.prepare(`UPDATE orders SET guia = NULL, guia_codigo = NULL, guia_qr = NULL, guia_ose = NULL, guia_estado = NULL, guia_at = NULL, guia_foto = NULL, guia_foto_at = NULL,
+      aviso_espera = NULL, clave = NULL, enviado_at = NULL, status = ?, status_at = ?, updated_at = ? WHERE id = ?`).bind(vuelve, t, t, de.id),
+    db.prepare('UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND done_at IS NULL AND canceled_at IS NULL').bind(t, de.id),
+  ]);
+  await addEvent(c.env, de.id, 'edicion', `Se le quitó la guía ${de.guia_codigo || de.guia}: era de otra clienta (pedido #${a.number}, ${a.nombre || ''}). Vuelve a ${vuelve}.`, u.id);
+  // 2) el pedido correcto: con su guía y su clave
+  await db.prepare(`UPDATE orders SET guia = ?, guia_codigo = ?, guia_qr = ?, guia_ose = ?, courier = COALESCE(?, courier, 'shalom'), enviado_at = ?, clave = COALESCE(?, clave),
+      guia_estado = NULL, guia_foto = NULL, guia_foto_at = NULL, aviso_espera = NULL, updated_at = ? WHERE id = ?`)
+    .bind(de.guia, de.guia_codigo, de.guia_qr, de.guia_ose, de.courier, de.enviado_at || t, de.clave, t, a.id).run();
+  await addEvent(c.env, a.id, 'edicion', `Guía ${de.guia_codigo || de.guia} pasada desde el pedido #${de.number} (${de.nombre || ''}), donde quedó por error${de.clave ? ` · clave ${de.clave}` : ''}`, u.id);
+  const store = await db.prepare('SELECT * FROM stores WHERE id = ?').bind(a.store_id).first();
+  let cur = await getOrder(c.env, a.id);
+  if (!['enviado', 'en_camino', 'en_agencia'].includes(cur.status)) cur = await setOrderStatus(c.env, store, cur, 'enviado', u.id, 'se le pasó su guía');
+  else await db.prepare("UPDATE orders SET status = 'enviado' WHERE id = ?").bind(a.id).run();
+  cur = await getOrder(c.env, a.id);
+  await trackOrder(c.env, store, cur, u.id).catch(() => {});
+  return c.json({ ok: true, de: ver(await getOrder(c.env, de.id)), a: ver(await getOrder(c.env, a.id)) });
+});
+
 // Diagnóstico (19 dic): pedidos por id con todos los pedidos de su chat, sus eventos y los últimos mensajes. Solo lectura.
 r.get('/admin/pedidos-ver', async (c) => {
   await requireAdmin(c);
