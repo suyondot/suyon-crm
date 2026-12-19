@@ -534,6 +534,28 @@ r.get('/admin/guias-mandadas', async (c) => {
   return c.json({ desde, total: ms.length, lista: ms.map((m) => ({ ...m, pedido: ords[m.oid] || null, otro_chat: ords[m.oid] ? ords[m.oid].chat_id !== m.chat_id : null, eventos: evs[m.oid] || [] })) });
 });
 
+// (19 dic) Quitarle la guía a un pedido que no debe salir (p. ej. un pedido repetido que se registró igual): sin guía,
+// sin avisos ni recordatorios, con la marca de Despacho que se diga. La guía en Shalom NO se toca (se anula aparte).
+r.post('/admin/quitar-guia', async (c) => {
+  const u = await requireAdmin(c);
+  const db = c.env.DB;
+  const b = await body(c);
+  const o = await db.prepare('SELECT * FROM orders WHERE id = ?').bind(Number(b.order_id)).first();
+  if (!o) fail(404, 'No encontré el pedido.');
+  const estado = String(b.estado || 'cancelado');
+  const desp = b.desp === undefined ? 'cancelo' : b.desp || null;
+  if (!b.run) return c.json({ ok: true, prueba: true, pedido: { id: o.id, n: o.number, nombre: o.nombre, status: o.status, guia: o.guia, desp: o.desp }, estado, desp });
+  const t = now();
+  await db.batch([
+    db.prepare(`UPDATE orders SET guia = NULL, guia_codigo = NULL, guia_qr = NULL, guia_ose = NULL, guia_estado = NULL, guia_at = NULL, guia_foto = NULL, guia_foto_at = NULL,
+      aviso_espera = NULL, clave = NULL, enviado_at = NULL, status = ?, status_at = ?, desp = ?, desp_nota = COALESCE(?, desp_nota), updated_at = ? WHERE id = ?`).bind(estado, t, desp, b.nota || null, t, o.id),
+    db.prepare('UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND done_at IS NULL AND canceled_at IS NULL').bind(t, o.id),
+  ]);
+  const { addEvent } = await import('./orders.js');
+  await addEvent(c.env, o.id, 'edicion', `Se le quitó la guía ${o.guia_codigo || o.guia || ''} (no debe salir${b.nota ? `: ${b.nota}` : ''}). Queda ${estado}.`, u.id);
+  return c.json({ ok: true, guia_quitada: o.guia, ose: o.guia_ose });
+});
+
 // (19 dic) Una guía quedó en el pedido de OTRA clienta (cruce por nombre equivocado): se pasa al pedido correcto.
 // El pedido correcto queda Enviado con esa guía y se rastrea (si ya está en la agencia, le sale «Llegó a la agencia» con
 // su clave). Al pedido equivocado se le quita la guía, se le cancelan los recordatorios y vuelve al estado que se diga.

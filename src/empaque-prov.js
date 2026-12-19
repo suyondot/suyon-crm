@@ -133,6 +133,13 @@ export async function empacar(env, stores, code, userId, dia) {
   if (o.modo !== 'agencia' && ['entregado', 'cancelado'].includes(o.status)) {
     return { ok: true, ya_salio: o.status === 'entregado' ? 'Este pedido YA FUE ENTREGADO. NO lo empaques otra vez.' : 'Este pedido está CANCELADO: no se empaca.', ...base, cuenta: await cuentaDia(env, ids, diaIni(dia), 'lima') };
   }
+  // (19 dic) Marcado en Despacho como Canceló / Falta stock / Reprogramado: NO se empaca. Antes el escáner pisaba la
+  // marca y el pedido repetido #543 de Jean Sirena terminó registrado en Shalom. Para mandarlo igual, primero se quita
+  // la marca en Despacho.
+  if (['cancelo', 'stock', 'reprog'].includes(o.desp)) {
+    await addEvent(env, o.id, 'edicion', `⛔ Se escaneó para empacar, pero está marcado «${DESP_TXT[o.desp] || o.desp}»: no se empacó`, userId).catch(() => {});
+    return { ok: true, ya_salio: `Está marcado «${DESP_TXT[o.desp] || o.desp}»${o.desp_nota ? `: ${o.desp_nota}` : ''}. NO lo empaques ni lo mandes.`, ...base, cuenta: await cuentaDia(env, ids, diaIni(dia), o.modo === 'agencia' ? 'agencia' : 'lima') };
+  }
   let ya = o.desp === 'salio';
   const antes = ya ? { at: o.desp_at, por: o.desp_by ? (await env.DB.prepare('SELECT name FROM users WHERE id = ?').bind(o.desp_by).first())?.name || '' : '' } : null;
   if (!ya) {
