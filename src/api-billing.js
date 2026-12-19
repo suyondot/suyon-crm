@@ -534,6 +534,50 @@ r.get('/admin/guias-mandadas', async (c) => {
   return c.json({ desde, total: ms.length, lista: ms.map((m) => ({ ...m, pedido: ords[m.oid] || null, otro_chat: ords[m.oid] ? ords[m.oid].chat_id !== m.chat_id : null, eventos: evs[m.oid] || [] })) });
 });
 
+// Diagnóstico (19 dic): cada guía de la cuenta de Shalom Pro (lista «en camino») comparada con el pedido que la tiene:
+// ¿el DNI y el nombre de quien recibe son los del pedido? Solo lectura; 1 operación por página.
+r.get('/admin/guias-cruce', async (c) => {
+  await requireAdmin(c);
+  const db = c.env.DB;
+  const inst = await shpInstanceFor(c.env, Number(c.req.query('empresa')) || 1);
+  if (!inst) fail(400, 'Sin cuenta de Shalom Pro conectada.');
+  const max = Math.min(25, Number(c.req.query('paginas')) || 8);
+  const items = [];
+  for (let p = 1; p <= max; p++) {
+    const res = await shpCall(c.env, inst.key, 'GET', `/account/tracking-list?instanceId=${encodeURIComponent(inst.instanceId)}&page=${p}`);
+    if (!res.ok) break;
+    const arr = res.data?.data?.items || [];
+    items.push(...arr);
+    if (!arr.length || p >= (Number(res.data?.data?.meta?.last_page) || 1)) break;
+  }
+  const dk = (s) => String(s || '').replace(/\D/g, '').replace(/^0+/, '');
+  const nn = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter((w) => w.length > 2);
+  const guias = items.map((x) => String(x.guideNumber));
+  const ped = {};
+  for (let i = 0; i < guias.length; i += 80) {
+    const part = guias.slice(i, i + 80);
+    const { results } = await db.prepare(`SELECT o.id, o.number, o.store_id, s.name AS tienda, o.chat_id, o.nombre, o.dni, o.guia, o.guia_ose, o.status, o.enviado_at FROM orders o JOIN stores s ON s.id = o.store_id WHERE o.guia IN (${part.map(() => '?').join(',')})`).bind(...part).all();
+    for (const o of results) (ped[o.guia] = ped[o.guia] || []).push(o);
+  }
+  const malos = [], dobles = [];
+  let ok = 0, sin = 0;
+  for (const x of items) {
+    const os = ped[String(x.guideNumber)] || [];
+    if (!os.length) { sin++; continue; }
+    if (os.length > 1) dobles.push({ guia: x.guideNumber, pedidos: os.map((o) => `${o.tienda} #${o.number}`) });
+    for (const o of os) {
+      const docOk = dk(x.receiver?.document) && dk(x.receiver?.document) === dk(o.dni);
+      const w = new Set(nn(o.nombre));
+      const nomOk = nn(x.receiver?.name).some((p) => w.has(p));
+      const oseOk = !o.guia_ose || String(o.guia_ose) === String(x.serviceOrderIdEmpresarial || x.id);
+      if (docOk && oseOk) { ok++; continue; }
+      malos.push({ guia: x.guideNumber, codigo: x.code, fecha: x.shippingDate, destino: x.destination?.name, recibe: x.receiver, ose_shalom: x.serviceOrderIdEmpresarial || x.id,
+        pedido: { id: o.id, n: o.number, tienda: o.tienda, store_id: o.store_id, chat_id: o.chat_id, nombre: o.nombre, dni: o.dni, ose: o.guia_ose, status: o.status }, docOk, nomOk, oseOk });
+    }
+  }
+  return c.json({ revisadas: items.length, ok, sin_pedido: sin, malos, dobles });
+});
+
 // Diagnóstico (16 dic): todas las guías que creó Control Total en Shalom desde una fecha y en qué quedaron
 // (la virtual se usó, Shalom hizo otra en el mostrador, o nunca se movió). Solo lectura.
 r.get('/admin/guias-creadas', async (c) => {
