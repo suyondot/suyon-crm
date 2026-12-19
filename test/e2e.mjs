@@ -248,6 +248,9 @@ const meta = http.createServer(async (req, res) => {
         { id: 13, nombre: 'CAJAMARCA / CAJAMARCA / CAJAMARCA / CAJAMARCA CO', lugar_over: 'CAJAMARCA CO', departamento: 'CAJAMARCA', provincia: 'CAJAMARCA', direccion: 'Av. Independencia N° 787 Barrio Santa Elena', habilitado: true },
         { id: 14, nombre: 'CAJAMARCA / CAJAMARCA / CAJAMARCA / BARRIO SAN JOSE', lugar_over: 'BARRIO SAN JOSE', departamento: 'CAJAMARCA', provincia: 'CAJAMARCA', direccion: 'Jr. Chanchamayo N° 1162 - Barrio San José', habilitado: true },
         { id: 15, nombre: 'CAJAMARCA / CAJAMARCA / CAJAMARCA / BARRIO SAN MARTIN', lugar_over: 'BARRIO SAN MARTIN', departamento: 'CAJAMARCA', provincia: 'CAJAMARCA', direccion: 'Jr. San Martín 200 - Barrio San Martín', habilitado: true },
+        // Ucayali (19 dic): las agencias de Pucallpa figuran como Coronel Portillo / Callería y Yarinacocha, sin «Pucallpa»
+        { id: 16, nombre: 'UCAYALI / CORONEL PORTILLO / CALLERIA / JR. TACNA', lugar_over: 'JR. TACNA', departamento: 'UCAYALI', provincia: 'CORONEL PORTILLO', direccion: 'Jr. Tacna 500', habilitado: true },
+        { id: 17, nombre: 'UCAYALI / CORONEL PORTILLO / YARINACOCHA / AV. YARINACOCHA', lugar_over: 'AV. YARINACOCHA', departamento: 'UCAYALI', provincia: 'CORONEL PORTILLO', direccion: 'Av. Yarinacocha 800', habilitado: true },
         // La Libertad: 12 agencias en 3 provincias (más de 10 → primero se pregunta la provincia)
         ...Array.from({ length: 12 }, (_, i) => {
           const [prov, dist] = i < 8 ? ['TRUJILLO', i < 5 ? 'TRUJILLO' : 'VICTOR LARCO'] : i < 11 ? ['PACASMAYO', 'PACASMAYO'] : ['CHEPEN', 'CHEPEN'];
@@ -2997,7 +3000,7 @@ try {
     assert.equal(pr.shape.items, 'lista de 2');
     assert.equal((await call('POST', '/api/admin/shalom/probar', { path: 'http://otro.com/x' })).status, 400, 'solo rutas del servicio');
     const sy = await call('POST', '/api/admin/shalom/agencias');
-    assert.equal(sy.total, 27);
+    assert.equal(sy.total, 29);
     let f = await call('GET', '/api/shalom/agencias?q=juliaca');
     assert.equal(f.agencias.length, 1);
     assert.equal(f.agencias[0].prov, 'SAN ROMÁN');
@@ -3130,6 +3133,12 @@ try {
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'Es para Quillabamba cusco' });
     cl = sm.messages.filter((m) => m.sender === 'bot').pop();
     assert.match(cl.body, /Agencias Shalom en QUILLABAMBA \(CUSCO\)/i);
+    // «Pucallpa» no figura en las agencias de Shalom (son Coronel Portillo): igual salen las Shalom, no solo Olva
+    await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
+    await conDatos(await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' }));
+    sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'soy de Pucallpa' });
+    cl = sm.messages.filter((m) => m.sender === 'bot').pop();
+    assert.match(cl.body, /Agencias Shalom en CORONEL PORTILLO/i, 'Pucallpa → agencias Shalom de Coronel Portillo');
     // «Tarapoto San Martín»: el distrito manda (antes salía solo «SAN MARTIN BELLAVISTA»)
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
     await conDatos(await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' }));

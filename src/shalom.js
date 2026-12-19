@@ -269,6 +269,14 @@ async function index(env, courier = 'shalom') {
       if (/[-/]/.test(full)) for (const part of full.split(/\s*[-/]\s*/)) if (part.length > 2 && !places.has(`${lv}:${part}`)) places.set(`${lv}:${part}`, { lv, name: part, full });
     }
   }
+  // Ciudades que la gente dice y que en las agencias figuran con otro nombre (19 dic: «soy de Pucallpa» no encontraba
+  // las agencias Shalom de Coronel Portillo y el bot ofrecía solo Olva). Solo si existe ese lugar en las agencias.
+  const sinSig = (x) => String(x || '').replace(/[^a-z0-9]/g, '');
+  for (const [alias, lv, destino] of CIUDAD_ALIAS) {
+    if (places.has(`${lv}:${alias}`) || places.has(`dist:${alias}`) || places.has(`prov:${alias}`)) continue;
+    const r = rows.find((x) => sinSig(x.n[lv]) === sinSig(destino));
+    if (r) places.set(`${lv}:${alias}`, { lv, name: alias, full: r.n[lv] });
+  }
   // Palabras que son parte del nombre de un distrito/provincia/departamento («martin» de San Martín) no son un pueblo aparte
   const placeWords = new Set([...places.values()].flatMap((p) => p.name.split(/[^a-z0-9]+/)));
   for (const r of rows) for (const w of r.lw) if (!placeWords.has(w)) places.set(`lugar:${w}`, { lv: 'lugar', name: w, full: w });
@@ -277,6 +285,13 @@ async function index(env, courier = 'shalom') {
 }
 
 const isLimaDep = (d) => d === 'lima' || d === 'callao';
+// [como lo dice la gente, nivel, cómo figura en las agencias]
+const CIUDAD_ALIAS = [
+  ['pucallpa', 'prov', 'coronel portillo'],
+  ['puerto maldonado', 'prov', 'tambopata'],
+  ['tingo maria', 'dist', 'rupa-rupa'],
+  ['la merced', 'dist', 'chanchamayo'],
+];
 // Palabras de nombres de agencia que no son un lugar
 const LUGAR_STOP = new Set(['terminal', 'centro', 'mercado', 'avenida', 'principal', 'paradero', 'estacion', 'agencia', 'sucursal', 'express', 'oficina', 'carretera', 'panamericana', 'grande', 'hospital', 'colegio', 'municipalidad', 'aeropuerto', 'universidad', 'universitaria', 'parque', 'mercedes', 'plazuela', 'cercado', 'urbanizacion', 'esquina', 'puente', 'antigua', 'antiguo', 'segunda', 'primera', 'tercera', 'frente', 'cuadra', 'interior', 'galeria', 'comercial', 'industrial', 'santa', 'santo']);
 const W = (name) => new RegExp(`(^|[^a-z0-9])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`);
