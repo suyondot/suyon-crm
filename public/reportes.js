@@ -429,7 +429,7 @@ function drawGananciaTotal(box, d) {
   const faltan = d.tiendas.filter((x) => x.pedir_costo);
   const filas = d.dias.slice().reverse();
   box.innerHTML = `
-    <p class="rsub" style="margin:0 0 10px">Todas tus tiendas sumadas. Cada una se calcula con sus propios costos, precios y tasa de entrega. El gasto de publicidad se anota dentro de cada tienda (en «Esta tienda»).</p>
+    <p class="rsub" style="margin:0 0 10px">Todas tus tiendas sumadas. Cada una se calcula con sus propios costos, precios y tasa de entrega. El gasto de Meta se carga solo desde tus anuncios.</p>
     ${faltan.length ? `<div class="warnbox" style="margin:0 0 12px">Falta el costo de la prenda en: <b>${faltan.map((x) => e(x.name)).join(', ')}</b>. Entra a cada una en «Esta tienda» y te lo pregunta; mientras tanto su ganancia sale sin el costo.</div>` : ''}
     ${!d.hay_gasto ? '<div class="infobox" style="margin:0 0 12px">Todavía no anotas gasto en publicidad para estas fechas en ninguna tienda.</div>' : ''}
     <div class="rtiles">
@@ -498,7 +498,8 @@ function drawGanancia(box, d) {
   const filas = d.dias.slice().reverse();
   box.innerHTML = `
     ${H.jefe?.() ? '<div id="g-metaads"></div>' : ''}
-    <section class="rcard rwide gform"><div class="rch"><h3>Anotar gasto en publicidad · ${e(d.tienda || '')}</h3></div>
+    ${d.meta_auto ? '<p class="note" style="margin:0 0 10px">📣 El gasto de Meta se carga solo desde tus anuncios (cada noche a las 7:40 p. m. y a las 12:20 a. m.).</p>' : ''}
+    <${d.meta_auto ? 'details' : 'section'} class="rcard rwide gform">${d.meta_auto ? '<summary class="note" style="cursor:pointer">✏️ Anotar a mano (TikTok o corregir un día)</summary>' : `<div class="rch"><h3>Anotar gasto en publicidad · ${e(d.tienda || '')}</h3></div>`}
       <p class="rsub">Copia lo que gastaste ese día en el Administrador de anuncios de Meta y en TikTok Ads para esta tienda. Si cambias un monto, se reemplaza.</p>
       <div class="gfields">
         <label>Día<input type="date" id="g-day" value="${e(R.gday)}" max="${e(localDay(0, tz))}"></label>
@@ -506,8 +507,8 @@ function drawGanancia(box, d) {
         <label>TikTok<div class="gmoney"><select id="g-tm"><option value="PEN">S/</option><option value="USD">US$</option></select><input id="g-tiktok" inputmode="decimal" placeholder="0.00"></div></label>
         <button class="send" id="g-save">Guardar gasto</button>
       </div>
-      <p class="note" id="g-msg" style="margin:6px 0 0">Los montos en dólares se pasan a soles con ${soles(co.tc)} por dólar.</p></section>
-    ${!d.hay_gasto ? '<div class="infobox" style="margin:0 0 12px">Todavía no anotas gasto en publicidad para estas fechas. Anótalo arriba y aquí salen el CPA y la ganancia.</div>' : ''}
+      <p class="note" id="g-msg" style="margin:6px 0 0">Los montos en dólares se pasan a soles con ${soles(co.tc)} por dólar.</p></${d.meta_auto ? 'details' : 'section'}>
+    ${!d.hay_gasto ? `<div class="infobox" style="margin:0 0 12px">${d.meta_auto ? 'Todavía no hay gasto de Meta para estas fechas.' : 'Todavía no anotas gasto en publicidad para estas fechas. Anótalo arriba y aquí salen el CPA y la ganancia.'}</div>` : ''}
     <div class="rtiles">
       ${tile('Gasto en publicidad', soles(t.gasto), `Meta ${soles(t.meta)} · TikTok ${soles(t.tiktok)}`, 'hi')}
       ${tile(web() ? 'Leads (pedidos web)' : 'Leads (chats nuevos)', fmt(t.leads), t.cpa_lead != null ? `${soles(t.cpa_lead)} por lead` : '—')}
@@ -516,7 +517,7 @@ function drawGanancia(box, d) {
       ${tile('Ganancia estimada', signo(t.ganancia_est), `con ${fmt(t.pendientes)} por entregar al ${pctTasa(d.tasa.lima)} Lima · ${pctTasa(d.tasa.prov)} provincia`, 'hi')}
       ${tile('Tasa de cierre', t.cierre != null ? pct(t.cierre) : '—', 'agendados ÷ leads')}
     </div>
-    <section class="rcard rwide"><h3>Día por día</h3><p class="rsub">Toca un día para corregir su gasto</p>
+    <section class="rcard rwide"><h3>Día por día</h3>${d.meta_auto ? '' : '<p class="rsub">Toca un día para corregir su gasto</p>'}
       <div class="rtable"><table><thead><tr><th>Día</th><th class="r">Meta</th><th class="r">TikTok</th><th class="r">Leads</th><th class="r">Agend.</th><th class="r">CPA agend.</th><th class="r">Vendido</th><th class="r">Ganancia est.</th></tr></thead><tbody>
       ${filas.map((x) => `<tr class="gday${x.day === R.gday ? ' best' : ''}" data-gd="${x.day}" tabindex="0"><td>${e(ddmm(x.day))}</td><td class="r mono">${x.meta ? soles(x.meta) : '—'}</td><td class="r mono">${x.tiktok ? soles(x.tiktok) : '—'}</td><td class="r mono">${fmt(x.leads)}</td><td class="r mono">${fmt(x.agendados)}</td><td class="r mono">${soles(x.cpa_agendado)}</td><td class="r mono">${soles(x.ventas)}</td><td class="r mono">${x.gasto || x.agendados ? signo(x.ganancia_est) : '—'}</td></tr>`).join('')}
       </tbody></table></div></section>
@@ -589,7 +590,9 @@ function drawGanancia(box, d) {
     R.gday = tr.dataset.gd;
     H.$('#g-day').value = R.gday;
     fill();
-    H.$('.gform').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const gf = H.$('.gform');
+    if (gf.tagName === 'DETAILS') gf.open = true;
+    gf.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   H.$('#g-costos').onsubmit = async (ev) => {
     ev.preventDefault();

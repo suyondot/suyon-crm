@@ -100,6 +100,17 @@ async function tiendasDe(env, companyId) {
   return results.filter((s) => s.company_id === Number(companyId) || !s.ia_ajena);
 }
 
+// ¿El gasto de Meta de esta tienda se carga solo? (su empresa o una del grupo de guías conectó un token)
+export async function metaAutoPara(env, st) {
+  const { results } = await env.DB.prepare("SELECT id FROM companies WHERE meta_ads LIKE '%\"enc\"%'").all();
+  for (const co of results) {
+    if (co.id === st.company_id) return true;
+    const ts = await tiendasDe(env, co.id);
+    if (ts.some((x) => x.id === st.id)) return true;
+  }
+  return false;
+}
+
 // ad_id → tienda: la tienda donde más clientas escribieron desde ese anuncio (solo tiendas de la lista)
 async function tiendasPorAnuncio(env, stores, ids) {
   const out = new Map();

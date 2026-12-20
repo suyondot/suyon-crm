@@ -5,6 +5,7 @@ import { now, fail, clip, tzOffset, localDay } from './util.js';
 import { storeFor, loadAccess } from './auth.js';
 import { cfgOf } from './orders.js';
 import { title } from './catalogo.js';
+import { metaAutoPara } from './metaads.js';
 
 const r = new Hono();
 const DAY = 864e5;
@@ -146,7 +147,8 @@ r.patch('/stores/:id/costos', async (c) => {
 /* ---------- Reporte: gasto, CPA y ganancia por día ---------- */
 r.get('/stores/:id/ganancia', async (c) => {
   const st = await storeFor(c, c.req.param('id'), 'config');
-  return c.json(await calcGanancia(c.env.DB, st, c.req.query()));
+  const [g, meta_auto] = await Promise.all([calcGanancia(c.env.DB, st, c.req.query()), metaAutoPara(c.env, st).catch(() => false)]);
+  return c.json({ ...g, meta_auto });
 });
 
 async function calcGanancia(db0, st, q) {
