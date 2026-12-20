@@ -436,19 +436,17 @@ function drawGananciaTotal(box, d) {
       ${tile('Gasto en publicidad', soles(t.gasto), `Meta ${soles(t.meta)} · TikTok ${soles(t.tiktok)}`, 'hi')}
       ${tile('Leads', fmt(t.leads), t.cpa_lead != null ? `${soles(t.cpa_lead)} por lead` : '—')}
       ${tile('Agendados (✅)', fmt(t.agendados), t.cpa_agendado != null ? `CPA agendado: <b>${soles(t.cpa_agendado)}</b>` : 'CPA agendado: —', 'hi')}
-      ${tile('Entregados / recogidos', fmt(t.entregados), `CPA entregado: <b>${soles(t.cpa_entregado)}</b>`)}
       ${tile('Vendido (agendados)', soles(t.ventas), t.roas != null ? `ROAS ${t.roas.toFixed(2)}` : '—')}
       ${tile('Ganancia estimada', signo(t.ganancia_est), `con ${fmt(t.pendientes)} por entregar`, 'hi')}
-      ${tile('Ganancia ya segura', signo(t.ganancia_real), 'solo entregados, menos todo el gasto')}
       ${tile('Tasa de cierre', t.cierre != null ? pct(t.cierre) : '—', 'agendados ÷ leads')}
     </div>
     <section class="rcard rwide"><h3>Por tienda</h3>
-      <div class="rtable"><table><thead><tr><th>Tienda</th><th class="r">Gasto</th><th class="r">Leads</th><th class="r">Agend.</th><th class="r">CPA agend.</th><th class="r">Entreg.</th><th class="r">Vendido</th><th class="r">ROAS</th><th class="r">Ganancia est.</th></tr></thead><tbody>
-      ${d.tiendas.map((x) => `<tr><td><i class="sdot" style="background:${e(x.color || '#888')}"></i> ${e(x.name)}${x.pedir_costo ? ' <small class="gneg">falta costo</small>' : ''}</td><td class="r mono">${x.gasto ? soles(x.gasto) : '—'}</td><td class="r mono">${fmt(x.leads)}</td><td class="r mono">${fmt(x.agendados)}</td><td class="r mono">${soles(x.cpa_agendado)}</td><td class="r mono">${fmt(x.entregados)}${x.pendientes ? `<small>${x.pendientes} en camino</small>` : ''}</td><td class="r mono">${soles(x.ventas)}</td><td class="r mono">${x.roas != null ? x.roas.toFixed(2) : '—'}</td><td class="r mono">${x.gasto || x.agendados ? signo(x.ganancia_est) : '—'}</td></tr>`).join('')}
+      <div class="rtable"><table><thead><tr><th>Tienda</th><th class="r">Gasto</th><th class="r">Leads</th><th class="r">Agend.</th><th class="r">CPA agend.</th><th class="r">Vendido</th><th class="r">ROAS</th><th class="r">Ganancia est.</th></tr></thead><tbody>
+      ${d.tiendas.map((x) => `<tr><td><i class="sdot" style="background:${e(x.color || '#888')}"></i> ${e(x.name)}${x.pedir_costo ? ' <small class="gneg">falta costo</small>' : ''}</td><td class="r mono">${x.gasto ? soles(x.gasto) : '—'}</td><td class="r mono">${fmt(x.leads)}</td><td class="r mono">${fmt(x.agendados)}</td><td class="r mono">${soles(x.cpa_agendado)}</td><td class="r mono">${soles(x.ventas)}</td><td class="r mono">${x.roas != null ? x.roas.toFixed(2) : '—'}</td><td class="r mono">${x.gasto || x.agendados ? signo(x.ganancia_est) : '—'}</td></tr>`).join('')}
       </tbody></table></div></section>
     <section class="rcard rwide"><h3>Día por día (todas juntas)</h3>
-      <div class="rtable"><table><thead><tr><th>Día</th><th class="r">Gasto</th><th class="r">Leads</th><th class="r">Agend.</th><th class="r">CPA agend.</th><th class="r">Entreg.</th><th class="r">Vendido</th><th class="r">Ganancia est.</th></tr></thead><tbody>
-      ${filas.map((x) => `<tr><td>${e(ddmm(x.day))}</td><td class="r mono">${x.gasto ? soles(x.gasto) : '—'}</td><td class="r mono">${fmt(x.leads)}</td><td class="r mono">${fmt(x.agendados)}</td><td class="r mono">${soles(x.cpa_agendado)}</td><td class="r mono">${fmt(x.entregados)}</td><td class="r mono">${soles(x.ventas)}</td><td class="r mono">${x.gasto || x.agendados ? signo(x.ganancia_est) : '—'}</td></tr>`).join('')}
+      <div class="rtable"><table><thead><tr><th>Día</th><th class="r">Gasto</th><th class="r">Leads</th><th class="r">Agend.</th><th class="r">CPA agend.</th><th class="r">Vendido</th><th class="r">Ganancia est.</th></tr></thead><tbody>
+      ${filas.map((x) => `<tr><td>${e(ddmm(x.day))}</td><td class="r mono">${x.gasto ? soles(x.gasto) : '—'}</td><td class="r mono">${fmt(x.leads)}</td><td class="r mono">${fmt(x.agendados)}</td><td class="r mono">${soles(x.cpa_agendado)}</td><td class="r mono">${soles(x.ventas)}</td><td class="r mono">${x.gasto || x.agendados ? signo(x.ganancia_est) : '—'}</td></tr>`).join('')}
       </tbody></table></div></section>`;
   bindGscope(box);
 }
@@ -514,15 +512,13 @@ function drawGanancia(box, d) {
       ${tile('Gasto en publicidad', soles(t.gasto), `Meta ${soles(t.meta)} · TikTok ${soles(t.tiktok)}`, 'hi')}
       ${tile(web() ? 'Leads (pedidos web)' : 'Leads (chats nuevos)', fmt(t.leads), t.cpa_lead != null ? `${soles(t.cpa_lead)} por lead` : '—')}
       ${tile('Agendados (✅)', fmt(t.agendados), t.cpa_agendado != null ? `CPA agendado: <b>${soles(t.cpa_agendado)}</b>` : 'CPA agendado: —', 'hi')}
-      ${tile('Entregados / recogidos', fmt(t.entregados), `CPA entregado: <b>${soles(t.cpa_entregado)}</b>${t.cpa_entregado_est != null && t.pendientes ? ` · estimado ${soles(t.cpa_entregado_est)}` : ''}`)}
       ${tile('Vendido (agendados)', soles(t.ventas), t.roas != null ? `ROAS ${t.roas.toFixed(2)} (vendes ${soles(t.roas)} por cada S/1)` : '—')}
       ${tile('Ganancia estimada', signo(t.ganancia_est), `con ${fmt(t.pendientes)} por entregar al ${pctTasa(d.tasa.lima)} Lima · ${pctTasa(d.tasa.prov)} provincia`, 'hi')}
-      ${tile('Ganancia ya segura', signo(t.ganancia_real), `solo entregados${t.caidos ? ` · ${fmt(t.caidos)} se cayeron` : ''}, menos todo el gasto`)}
       ${tile('Tasa de cierre', t.cierre != null ? pct(t.cierre) : '—', 'agendados ÷ leads')}
     </div>
     <section class="rcard rwide"><h3>Día por día</h3><p class="rsub">Toca un día para corregir su gasto</p>
-      <div class="rtable"><table><thead><tr><th>Día</th><th class="r">Meta</th><th class="r">TikTok</th><th class="r">Leads</th><th class="r">Agend.</th><th class="r">CPA agend.</th><th class="r">Entreg.</th><th class="r">CPA entreg.</th><th class="r">Vendido</th><th class="r">Ganancia est.</th></tr></thead><tbody>
-      ${filas.map((x) => `<tr class="gday${x.day === R.gday ? ' best' : ''}" data-gd="${x.day}" tabindex="0"><td>${e(ddmm(x.day))}</td><td class="r mono">${x.meta ? soles(x.meta) : '—'}</td><td class="r mono">${x.tiktok ? soles(x.tiktok) : '—'}</td><td class="r mono">${fmt(x.leads)}</td><td class="r mono">${fmt(x.agendados)}</td><td class="r mono">${soles(x.cpa_agendado)}</td><td class="r mono">${fmt(x.entregados)}${x.pendientes ? `<small>${x.pendientes} en camino</small>` : ''}</td><td class="r mono">${soles(x.cpa_entregado)}</td><td class="r mono">${soles(x.ventas)}</td><td class="r mono">${x.gasto || x.agendados ? signo(x.ganancia_est) : '—'}</td></tr>`).join('')}
+      <div class="rtable"><table><thead><tr><th>Día</th><th class="r">Meta</th><th class="r">TikTok</th><th class="r">Leads</th><th class="r">Agend.</th><th class="r">CPA agend.</th><th class="r">Vendido</th><th class="r">Ganancia est.</th></tr></thead><tbody>
+      ${filas.map((x) => `<tr class="gday${x.day === R.gday ? ' best' : ''}" data-gd="${x.day}" tabindex="0"><td>${e(ddmm(x.day))}</td><td class="r mono">${x.meta ? soles(x.meta) : '—'}</td><td class="r mono">${x.tiktok ? soles(x.tiktok) : '—'}</td><td class="r mono">${fmt(x.leads)}</td><td class="r mono">${fmt(x.agendados)}</td><td class="r mono">${soles(x.cpa_agendado)}</td><td class="r mono">${soles(x.ventas)}</td><td class="r mono">${x.gasto || x.agendados ? signo(x.ganancia_est) : '—'}</td></tr>`).join('')}
       </tbody></table></div></section>
     <form class="rcard rwide" id="g-costos"><h3>Tus costos</h3><p class="rsub">Con esto se calcula la ganancia de esta tienda.</p>
       <div class="gcost">
@@ -540,7 +536,7 @@ function drawGanancia(box, d) {
       <p class="note" style="margin:8px 0">Tu tasa real (últimos 60 días): Lima ${d.tasa.lima.real ? `<b>${Math.round(d.tasa.lima.v * 100)} %</b> de ${fmt(d.tasa.lima.n)} pedidos` : 'todavía pocos pedidos terminados'} · Provincia ${d.tasa.prov.real ? `<b>${Math.round(d.tasa.prov.v * 100)} %</b> de ${fmt(d.tasa.prov.n)} pedidos` : 'todavía pocos pedidos terminados'}. Con 10 o más pedidos terminados se usa la real.</p>
       </details>
       <div class="err" hidden></div><div><button class="send" type="submit">Guardar costos</button></div></form>
-    <p class="note rnote">Cómo se calcula: <b>CPA agendado</b> = gasto ÷ pedidos agendados (✅). <b>CPA entregado</b> = gasto ÷ pedidos ya entregados o recogidos (sube mientras los demás siguen en camino; el «estimado» usa tu tasa de entrega). <b>Ganancia de un pedido entregado</b> = total − costo de las prendas − empaque − envío. Si se cae (rechazado o no recogido), la prenda vuelve pero pierdes el envío y el empaque. Los que siguen en camino se cuentan con tu tasa de entrega. A todo se le resta el gasto en publicidad del día. Se cuentan los pedidos creados en cada día.</p>`;
+    <p class="note rnote">Cómo se calcula: <b>CPA agendado</b> = gasto ÷ pedidos agendados (✅). <b>Ganancia de un pedido entregado</b> = total − costo de las prendas − empaque − envío. Si se cae (rechazado o no recogido), la prenda vuelve pero pierdes el envío y el empaque. Los que siguen en camino se cuentan con tu tasa de entrega. A todo se le resta el gasto en publicidad del día. Se cuentan los pedidos creados en cada día.</p>`;
 
   const fill = () => {
     const day = H.$('#g-day').value;
@@ -646,7 +642,7 @@ function drawResumenTodas(box, d) {
     <section class="rcard rwide"><h3>Por tienda</h3><p class="rsub">Cuál vende más y cuál cierra mejor</p>
       <div class="rtable"><table><thead><tr><th>Tienda</th><th class="r">Leads</th><th class="r">Ventas</th><th class="r">Monto</th><th>Tasa de cierre</th><th class="r">Lima</th><th class="r">Provincia</th><th class="r">Entregados</th></tr></thead><tbody>
       ${d.tiendas.filter((x) => !x.error).map((x) => `<tr><td>${tnom(x)}${x.canal === 'shopify' ? '<small>Shopify</small>' : ''}</td><td class="r mono">${fmt(x.leads)}</td><td class="r mono"><b>${fmt(x.ventas)}</b></td><td class="r mono">S/${fmt(Math.round(x.monto))}</td>
-        <td><span class="rrate"><i style="width:${x.tasa == null ? 0 : Math.min(100, x.tasa * 100)}%"></i></span><span class="mono">${pct(x.tasa)}</span></td><td class="r mono">${fmt(x.lima)}</td><td class="r mono">${fmt(x.provincia)}</td><td class="r mono">${fmt(x.entregados)}</td></tr>`).join('')}
+        <td><span class="rrate"><i style="width:${x.tasa == null ? 0 : Math.min(100, x.tasa * 100)}%"></i></span><span class="mono">${pct(x.tasa)}</span></td><td class="r mono">${fmt(x.lima)}</td><td class="r mono">${fmt(x.provincia)}</td></tr>`).join('')}
       </tbody></table></div>${fallo(d.tiendas)}</section>
     <section class="rcard rwide"><div class="rch"><h3>${d.oneDay ? 'Por hora' : 'Por día'}</h3>
       <div class="seg sm" role="tablist">${[['ventas', 'Ventas'], ['leads', 'Leads'], ['mensajes', 'Mensajes']].map(([k, l]) => `<button data-rt="${k}" aria-pressed="${metric === k}">${l}</button>`).join('')}</div></div>
