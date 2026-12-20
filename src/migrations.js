@@ -1177,6 +1177,12 @@ export const MIGRATIONS = [
     // 17 dic 2026: 10 paquetes de Jean Sirena con guía del lunes que nunca se dejaron en Shalom (venció el plazo de 24 h)
     sql: [`ALTER TABLE orders ADD COLUMN reagendado_at INTEGER`],
   },
+  {
+    id: 76,
+    name: 'índice de chats por anuncio',
+    // 19 dic 2026: el gasto de Meta se reparte por el anuncio (a qué tienda escribieron las clientas de cada anuncio)
+    sql: [`CREATE INDEX IF NOT EXISTS chats_ad ON chats (ad_id)`],
+  },
 ];
 
 let ready = null;

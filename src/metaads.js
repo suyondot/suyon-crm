@@ -100,6 +100,25 @@ async function tiendasDe(env, companyId) {
   return results.filter((s) => s.company_id === Number(companyId) || !s.ia_ajena);
 }
 
+// ad_id → tienda: la tienda donde más clientas escribieron desde ese anuncio (solo tiendas de la lista)
+async function tiendasPorAnuncio(env, stores, ids) {
+  const out = new Map();
+  const ok = new Set(stores.map((s) => s.id));
+  const uniq = [...new Set(ids.filter(Boolean))];
+  for (let i = 0; i < uniq.length; i += 90) {
+    const part = uniq.slice(i, i + 90);
+    const { results } = await env.DB.prepare(`SELECT ad_id, store_id, COUNT(*) AS n FROM chats WHERE ad_id IN (${part.map(() => '?').join(',')}) GROUP BY ad_id, store_id`).bind(...part).all();
+    const best = new Map();
+    for (const r of results) {
+      if (!ok.has(r.store_id)) continue;
+      const b = best.get(r.ad_id);
+      if (!b || r.n > b.n) best.set(r.ad_id, { sid: r.store_id, n: r.n });
+    }
+    for (const [ad, b] of best) out.set(String(ad), b.sid);
+  }
+  return out;
+}
+
 // Palabras clave de cada tienda: las que puso el dueño o, si no, las del nombre de su producto
 // (sin las que comparte con otra tienda; si dos venden el mismo producto, gana la que vende por mensajes)
 export function palabrasDe(stores) {
@@ -177,14 +196,39 @@ export async function syncEmpresa(env, companyId, dias) {
       if (a.token !== t.id || a.off) continue;
       let filas;
       try {
-        filas = await todas(env, `${act}/insights?level=campaign&fields=campaign_name,spend&time_increment=1&limit=500&time_range=${encodeURIComponent(JSON.stringify({ since: desde, until: hasta }))}`, token, 10);
+        // (19 dic, idea de Jordan) por ANUNCIO: cada anuncio de clic a WhatsApp manda a un número = una tienda; las
+        // clientas que escriben desde él dejan su ad_id en el chat. Así no depende del nombre de la campaña.
+        filas = await todas(env, `${act}/insights?level=ad&fields=campaign_id,campaign_name,ad_id,spend&time_increment=1&limit=500&time_range=${encodeURIComponent(JSON.stringify({ since: desde, until: hasta }))}`, token, 20);
       } catch (e) { errores.push(`${a.name}: ${e.message}`); continue; }
+      filas = filas.filter((f) => Number(f.spend) > 0);
+      const porAnuncio = await tiendasPorAnuncio(env, stores, filas.map((f) => String(f.ad_id)));
+      // si un anuncio todavía no tiene chats, vale la tienda de los otros anuncios de su campaña
+      const porCampana = new Map();
+      for (const f of filas) {
+        const sid = porAnuncio.get(String(f.ad_id));
+        if (!sid) continue;
+        const m = porCampana.get(f.campaign_id) || new Map();
+        m.set(sid, (m.get(sid) || 0) + 1);
+        porCampana.set(f.campaign_id, m);
+      }
+      const campanaDe = (cid) => {
+        const m = porCampana.get(cid);
+        if (!m) return null;
+        const top = [...m.entries()].sort((x, y) => y[1] - x[1]);
+        return top.length === 1 || top[0][1] > top[1][1] ? top[0][0] : null;
+      };
+      const vistas = new Set();
       for (const f of filas) {
         const gasto = Number(f.spend) || 0;
         if (!gasto) continue;
-        campanas++;
-        const sid = tiendaDeCampana(f.campaign_name, pal);
-        if (!sid) { sin.push({ day: f.date_start, campana: f.campaign_name, cuenta: a.name, gasto, moneda: a.currency }); continue; }
+        if (!vistas.has(`${f.campaign_id}|${f.date_start}`)) { vistas.add(`${f.campaign_id}|${f.date_start}`); campanas++; }
+        const sid = porAnuncio.get(String(f.ad_id)) || campanaDe(f.campaign_id) || tiendaDeCampana(f.campaign_name, pal);
+        if (!sid) {
+          const prev = sin.find((x) => x.day === f.date_start && x.campana === f.campaign_name && x.cuenta === a.name);
+          if (prev) prev.gasto = Math.round((prev.gasto + gasto) * 100) / 100;
+          else sin.push({ day: f.date_start, campana: f.campaign_name, cuenta: a.name, gasto, moneda: a.currency });
+          continue;
+        }
         const st = stores.find((s) => s.id === sid);
         const tc = Number(costosOf(st).tc) || 3.8;
         const k = `${sid}|${f.date_start}`;

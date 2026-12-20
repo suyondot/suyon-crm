@@ -44,11 +44,14 @@ const meta = http.createServer(async (req, res) => {
     const tr = JSON.parse(url.searchParams.get('time_range') || '{}');
     const d = tr.until;
     if (p === 'act_111/insights') return json(200, { data: [
-      { campaign_name: 'TESTEO SHORT 16 dic', spend: '40.50', date_start: d },
-      { campaign_name: 'escala sirena cbo', spend: '20', date_start: d },
-      { campaign_name: 'campaña rara', spend: '7', date_start: d },
+      { campaign_id: 'c1', campaign_name: 'TESTEO SHORT 16 dic', ad_id: 'a1', spend: '40.50', date_start: d },
+      { campaign_id: 'c2', campaign_name: 'escala sirena cbo', ad_id: 'a2', spend: '20', date_start: d },
+      { campaign_id: 'c3', campaign_name: 'campaña rara', ad_id: 'a3', spend: '7', date_start: d },
+      // sin palabra en el nombre, pero su anuncio trajo a una clienta de la tienda principal (por el anuncio)
+      { campaign_id: 'c4', campaign_name: 'testeo 9', ad_id: '120210000000001', spend: '5', date_start: d },
+      { campaign_id: 'c4', campaign_name: 'testeo 9', ad_id: 'a4b', spend: '2', date_start: d },
     ] });
-    return json(200, { data: [{ campaign_name: 'Jeans Sirene USD', spend: '10', date_start: d }] });
+    return json(200, { data: [{ campaign_id: 'c9', campaign_name: 'Jeans Sirene USD', ad_id: 'a9', spend: '10', date_start: d }] });
   }
   if (p === 'v1/messages') {
     // IA falsa (Anthropic): responde según lo que escribió la clienta
@@ -1707,13 +1710,13 @@ try {
     assert.ok(!JSON.stringify(r.info).includes('adstoken0123'), 'el token no se devuelve');
     assert.ok(r.info.sin_tienda.some((x) => x.campana === 'campaña rara'), JSON.stringify(r.info.sin_tienda));
     const g1 = await call('GET', `/api/stores/${store.id}/gasto-ads?desde=${hoy}&hasta=${hoy}`);
-    assert.equal(g1.gastos.find((x) => x.platform === 'meta')?.amount, 40.5, JSON.stringify(g1));
+    assert.equal(g1.gastos.find((x) => x.platform === 'meta')?.amount, 47.5, JSON.stringify(g1)); // 40.50 + 5 + 2 (por su anuncio y su campaña)
     const g2 = await call('GET', `/api/stores/${otra.id}/gasto-ads?desde=${hoy}&hasta=${hoy}`);
     assert.equal(g2.gastos.find((x) => x.platform === 'meta')?.amount, 58, JSON.stringify(g2)); // 20 + US$10 × 3.8
     // leer otra vez no duplica
     const s2 = await call('POST', `/api/companies/${co}/meta-ads/sync`, { dias: 1 });
-    assert.equal(s2.campanas, 4, JSON.stringify(s2));
-    assert.equal((await call('GET', `/api/stores/${store.id}/gasto-ads?desde=${hoy}&hasta=${hoy}`)).gastos.find((x) => x.platform === 'meta')?.amount, 40.5);
+    assert.equal(s2.campanas, 5, JSON.stringify(s2));
+    assert.equal((await call('GET', `/api/stores/${store.id}/gasto-ads?desde=${hoy}&hasta=${hoy}`)).gastos.find((x) => x.platform === 'meta')?.amount, 47.5);
     // se limpia
     const tid = r.info.tokens[0].id;
     assert.equal((await call('DELETE', `/api/companies/${co}/meta-ads/token/${tid}`)).info.conectado, false);
