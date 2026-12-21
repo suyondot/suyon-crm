@@ -230,6 +230,7 @@ function dia_(dia) {
     }
     sh.clear();
     sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart().clearDataValidations().clearNote();
+    sh.showColumns(1, sh.getMaxColumns());
   } else {
     sh = ss.insertSheet(d.titulo, 0);
   }
