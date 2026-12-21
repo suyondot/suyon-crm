@@ -5,6 +5,7 @@
 import { now, sedeCorta, titulo } from './util.js';
 import { addEvent } from './orders.js';
 import { limpiarQR } from './despacho.js';
+import { ojoPedido } from './motorizados.js';
 
 const DAY = 864e5;
 const dig = (s) => String(s || '').replace(/\D/g, '');
@@ -140,6 +141,12 @@ export async function empacar(env, stores, code, userId, dia) {
     await addEvent(env, o.id, 'edicion', `⛔ Se escaneó para empacar, pero está marcado «${DESP_TXT[o.desp] || o.desp}»: no se empacó`, userId).catch(() => {});
     return { ok: true, ya_salio: `Está marcado «${DESP_TXT[o.desp] || o.desp}»${o.desp_nota ? `: ${o.desp_nota}` : ''}. NO lo empaques ni lo mandes.`, ...base, cuenta: await cuentaDia(env, ids, diaIni(dia), o.modo === 'agencia' ? 'agencia' : 'lima') };
   }
+  // Lima (21 dic): le quitaron el ✅ LIMA → no va; reprogramado de días antes → aviso para confirmarle a la clienta
+  const ojo = o.modo !== 'agencia' ? await ojoPedido(env, o) : {};
+  if (ojo.quitado) {
+    await addEvent(env, o.id, 'edicion', '⛔ Se escaneó para empacar, pero le habían quitado el ✅ LIMA: no se empacó', userId).catch(() => {});
+    return { ok: true, ya_salio: `${ojo.quitado}. NO lo empaques.`, ...base, cuenta: await cuentaDia(env, ids, diaIni(dia), 'lima') };
+  }
   let ya = o.desp === 'salio';
   const antes = ya ? { at: o.desp_at, por: o.desp_by ? (await env.DB.prepare('SELECT name FROM users WHERE id = ?').bind(o.desp_by).first())?.name || '' : '' } : null;
   if (!ya) {
@@ -150,7 +157,7 @@ export async function empacar(env, stores, code, userId, dia) {
   }
   // Ya estaba empacado: se dice cuándo y quién (si fue hoy, puede que hayan agarrado el mismo QR dos veces)
   const ya_txt = ya && antes?.at ? `Ya fue empacado el ${fechaHora(antes.at)}${antes.por ? ` por ${antes.por}` : ''}` : '';
-  return { ok: true, ya, ya_txt, ...base, cuenta: await cuentaDia(env, ids, diaIni(dia), o.modo === 'agencia' ? 'agencia' : 'lima') };
+  return { ok: true, ya, ya_txt, ojo: ojo.reprog || null, ...base, cuenta: await cuentaDia(env, ids, diaIni(dia), o.modo === 'agencia' ? 'agencia' : 'lima') };
 }
 const fechaHora = (t) => new Date(t).toLocaleString('es-PE', { timeZone: 'America/Lima', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 async function cuentaDia(env, ids, ini, modo) {

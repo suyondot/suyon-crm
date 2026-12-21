@@ -1195,6 +1195,12 @@ export const MIGRATIONS = [
        WHERE id = 11 AND name = 'Falda Cargo' AND EXISTS (SELECT 1 FROM users WHERE lower(email) = 'suyonangelo@gmail.com')`,
     ],
   },
+  {
+    id: 78,
+    name: 'pedido de Lima al que la asesora le quitó el ✅ LIMA',
+    // 21 dic 2026 (pedido de Jordan): quién y cuándo se le quitó el ✅ LIMA (sale en rojo en la hoja y en la cámara)
+    sql: [`ALTER TABLE orders ADD COLUMN quitado_at INTEGER`, `ALTER TABLE orders ADD COLUMN quitado_por TEXT`],
+  },
 ];
 
 let ready = null;

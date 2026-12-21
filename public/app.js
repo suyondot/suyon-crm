@@ -1824,6 +1824,11 @@ async function toggleTag(labelId, extra = '') {
   const c = S.chats.get(S.openId);
   if (!c) return;
   const on = c.labels.includes(labelId);
+  // (21 dic) Quitar el ✅ LIMA = el pedido ya no va: se pregunta antes y queda en rojo en la hoja de Lima con tu nombre
+  if (on && !extra) {
+    const lb = S.labels.find((l) => l.id === labelId);
+    if (lb && /✅\s*LIMA/i.test(lb.name) && !confirm(`¿Segura que quieres quitarle el ✅ LIMA a ${c.name || 'esta clienta'}?\n\nSu pedido deja de estar agendado: NO sale con el motorizado y en la hoja de Lima aparece en rojo con tu nombre («${(S.me?.user?.name || '').split(' ')[0] || 'tú'} quitó el pedido»).`)) return;
+  }
   c.labels = on ? c.labels.filter((x) => x !== labelId) : [...c.labels, labelId];
   renderFicha();
   renderTagbar();
@@ -1832,6 +1837,7 @@ async function toggleTag(labelId, extra = '') {
     const r = await api(on ? 'DELETE' : 'PUT', `/chats/${c.id}/labels/${labelId}${extra}`);
     // ✅ LIMA / ✅ PROVINCIA: el sistema crea el pedido con su formulario y avisa la compra a Meta
     const p = r?.pedido;
+    if (r?.quitado) toast(`🚫 Pedido #${r.quitado.num} ya no está agendado: no sale con el motorizado`);
     if (p?.error) toast('Agendado, pero no pude crear el pedido: ' + p.error + '. Créalo con «+ Crear pedido» en la ficha.');
     else if (p?.id && p.ya && p.estado) toast(`✅ Pedido #${p.num} pasó a ${p.estado === 'confirmado' ? 'Confirmado' : 'Validado'}`);
     else if (p?.id && !p.ya) toast(`✅ Pedido #${p.num} creado${p.capi ? ' · compra enviada a Meta' : p.capi_on ? '' : ' (la compra a Meta está apagada en Configuración → Pedidos)'}`);

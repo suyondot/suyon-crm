@@ -37,7 +37,14 @@ async function tiendasDe(env, companyId) {
   return results;
 }
 
-const fila = (x) => ({ id: x.order_id, n: x.number, tienda: x.tienda, distrito: x.distrito || '', cliente: x.nombre || '', apellido: x.apellido || '', pedido: x.empaque || x.pedido || '', detalle: x.pedido || '', precio: x.cobrar, resultado: x.resultado || null, nota: x.res_nota || '' });
+const diaCorto = (dia) => new Date(`${dia}T12:00:00-05:00`).toLocaleDateString('es-PE', { timeZone: 'America/Lima', weekday: 'short', day: 'numeric' });
+const fila = (x) => ({
+  id: x.order_id, n: x.number, tienda: x.tienda, distrito: x.distrito || '', cliente: x.nombre || '', apellido: x.apellido || '',
+  pedido: x.empaque || x.pedido || '', detalle: x.pedido || '', precio: x.cobrar, resultado: x.resultado || null, nota: x.res_nota || '',
+  // 📅 se agendó días antes y se pasó a este día · 🚫 le quitaron el ✅ LIMA
+  ojo: x.reprog ? `📅 Reprogramado · se agendó el ${diaCorto(x.reprog)}` : '',
+  quitado: x.quitado || '',
+});
 const porDistrito = (a, b) => (a.distrito || '').localeCompare(b.distrito || '', 'es') || (a.cliente || '').localeCompare(b.cliente || '', 'es');
 
 // Lo mismo que Motorizados → 📋 Planilla del día, en forma de tablas para la hoja
@@ -89,8 +96,31 @@ export async function datosSheet(env, companyId, dia) {
     otro_dia: Object.entries(otroDia).map(([titulo, filas]) => ({ titulo, filas })),
     impresos: imp.length,
     agendados,
+    quitados: await quitadosDe(env, stores, dia, new Set(filas.map((x) => x.order_id))),
     motos_nombres: motos.filter((m) => m.activo).map((m) => m.nombre),
   };
+}
+
+// 🚫 Pedidos de Lima a los que la asesora les quitó el ✅ LIMA (de dos días antes hasta ese día): no van
+async function quitadosDe(env, stores, dia, ya) {
+  const ids = stores.map((s) => s.id);
+  if (!ids.length) return [];
+  const ini = Date.parse(`${dia}T00:00:00-05:00`);
+  const byId = Object.fromEntries(stores.map((s) => [s.id, s]));
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM orders WHERE store_id IN (${ph(ids)}) AND modo = 'lima' AND quitado_at >= ? AND quitado_at < ?
+       AND status IN ('nuevo', 'por_pagar', 'cancelado') ORDER BY quitado_at DESC LIMIT 100`
+  ).bind(...ids, ini - 2 * 864e5, ini + 864e5).all();
+  return results.filter((o) => !ya.has(o.id)).map((o) => {
+    let items = [];
+    try {
+      items = JSON.parse(o.items || '[]') || [];
+    } catch {}
+    const st = byId[o.store_id];
+    const hora = new Date(o.quitado_at).toLocaleString('es-PE', { timeZone: 'America/Lima', weekday: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    return { id: o.id, n: o.number, tienda: st?.name || '', distrito: o.distrito || '', cliente: String(o.nombre || '').trim().split(/\s+/)[0] || '', pedido: codigoEmpaque(items, st ? cfgOf(st) : {}),
+      precio: Math.max(0, (Number(o.total) || 0) - (Number(o.adelanto) || 0)), nota: `🚫 ${o.quitado_por || 'La asesora'} quitó el ✅ LIMA (${hora}): no va` };
+  });
 }
 
 function estadoDesp(x) {
@@ -154,7 +184,10 @@ function alEditar(e) {
   const fila = e.range.getRow();
   const col = e.range.getColumn();
   if (fila < 5 || String(sh.getRange(4, col).getValue()) !== 'Motorizado') return;
-  const id = sh.getRange(fila, col + 1).getValue();
+  const cab = sh.getRange(4, col, 1, 4).getValues()[0];
+  const k = cab.indexOf('id');
+  if (k < 0) return;
+  const id = sh.getRange(fila, col + k).getValue();
   const dia = String(sh.getRange(1, 1).getValue() || '');
   if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(dia)) return;
   const r = UrlFetchApp.fetch(URL_CT + '/asignar', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
@@ -184,7 +217,7 @@ function dia_(dia) {
   const r = UrlFetchApp.fetch(URL_CT + '?dia=' + dia, { muteHttpExceptions: true });
   if (r.getResponseCode() !== 200) throw new Error('Control Total respondió ' + r.getResponseCode() + ': ' + r.getContentText().slice(0, 200));
   const d = JSON.parse(r.getContentText());
-  const tieneAlgo = d.motos.some(function (g) { return g.filas.length; }) || d.sin_moto.length || d.impresos || (d.agendados || []).length;
+  const tieneAlgo = d.motos.some(function (g) { return g.filas.length; }) || d.sin_moto.length || d.impresos || (d.agendados || []).length || (d.quitados || []).length;
   const ss = SpreadsheetApp.getActive();
   let sh = ss.getSheetByName(d.titulo);
   if (!sh && !tieneAlgo) return;
@@ -206,7 +239,7 @@ function dia_(dia) {
   let col = 2;
   // La hoja nueva trae 26 columnas: se agregan las que falten para las tablas lado a lado
   const asegurar = function (nFilas) {
-    if (sh.getMaxColumns() < col + 8) sh.insertColumnsAfter(sh.getMaxColumns(), col + 8 - sh.getMaxColumns());
+    if (sh.getMaxColumns() < col + 9) sh.insertColumnsAfter(sh.getMaxColumns(), col + 9 - sh.getMaxColumns());
     if (sh.getMaxRows() < nFilas + 8) sh.insertRowsAfter(sh.getMaxRows(), nFilas + 8 - sh.getMaxRows());
   };
   const bloque = function (titulo, color, filas, conTarifa) {
@@ -216,14 +249,14 @@ function dia_(dia) {
     sh.getRange(4, col, 1, 7).setValues([cab]).setBackground(color).setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center');
     const rows = filas.map(function (x) {
       const m = manual[x.id] || [];
-      const nota = m[1] || (x.resultado === 'entregado' ? 'Entregado' : x.resultado === 'no_entregado' ? 'No entregado' + (x.nota ? ': ' + x.nota : '') : x.resultado === 'reprogramado' ? 'Reprogramado' : x.nota || '');
+      const nota = x.quitado || m[1] || (x.resultado === 'entregado' ? 'Entregado' : x.resultado === 'no_entregado' ? 'No entregado' + (x.nota ? ': ' + x.nota : '') : x.resultado === 'reprogramado' ? 'Reprogramado' : x.nota || x.ojo || '');
       return [x.distrito, x.cliente, x.pedido, x.precio, conTarifa ? (m[0] || '') : '', nota, x.id];
     });
     if (rows.length) {
       const rg = sh.getRange(5, col, rows.length, 7);
       rg.setValues(rows).setHorizontalAlignment('center').setFontSize(10);
       filas.forEach(function (x, i) {
-        const c = x.resultado === 'entregado' ? '#d9f2e1' : x.resultado === 'no_entregado' ? '#fbdcdc' : x.resultado === 'reprogramado' ? '#fff1cc' : null;
+        const c = x.quitado ? '#f4b6b6' : x.resultado === 'entregado' ? '#d9f2e1' : x.resultado === 'no_entregado' ? '#fbdcdc' : x.resultado === 'reprogramado' ? '#fff1cc' : x.ojo ? '#ece0fb' : null;
         if (c) sh.getRange(5 + i, col, 1, 6).setBackground(c);
       });
       const tot = filas.reduce(function (s, x) { return s + (Number(x.precio) || 0); }, 0);
@@ -238,24 +271,26 @@ function dia_(dia) {
   if (ag.length) {
     asegurar(ag.length);
     const color = '#b26a00';
-    sh.getRange(3, col, 1, 6).merge().setValue('AGENDADOS · ' + ag.length + ' · elige el motorizado ▼').setBackground(color).setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center');
-    sh.getRange(4, col, 1, 7).setValues([['Distrito', 'Cliente', 'Pedido', 'Precio', 'Despacho', 'Motorizado', 'id']]).setBackground(color).setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center');
-    sh.getRange(5, col, ag.length, 7).setValues(ag.map(function (x) { return [x.distrito, x.cliente, x.pedido, x.precio, x.despacho, '', x.id]; })).setHorizontalAlignment('center').setFontSize(10);
+    sh.getRange(3, col, 1, 7).merge().setValue('AGENDADOS · ' + ag.length + ' · elige el motorizado ▼').setBackground(color).setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center');
+    sh.getRange(4, col, 1, 8).setValues([['Distrito', 'Cliente', 'Pedido', 'Precio', 'Despacho', 'Motorizado', 'Ojo', 'id']]).setBackground(color).setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center');
+    sh.getRange(5, col, ag.length, 8).setValues(ag.map(function (x) { return [x.distrito, x.cliente, x.pedido, x.precio, x.despacho, '', x.ojo || '', x.id]; })).setHorizontalAlignment('center').setFontSize(10);
     ag.forEach(function (x, i) {
+      if (x.ojo) sh.getRange(5 + i, col, 1, 7).setBackground('#ece0fb');
       sh.getRange(5 + i, col + 4).setBackground(x.despacho === 'EMPACADO' ? '#d9f2e1' : /^FALTA/.test(x.despacho) ? '#fff1cc' : '#fbdcdc');
     });
     if ((d.motos_nombres || []).length) {
       const regla = SpreadsheetApp.newDataValidation().requireValueInList(d.motos_nombres, true).setAllowInvalid(false).build();
       sh.getRange(5, col + 5, ag.length, 1).setDataValidation(regla).setBackground('#fffbe6');
     }
-    sh.getRange(4, col, ag.length + 1, 6).setBorder(true, true, true, true, true, true, '#999999', SpreadsheetApp.BorderStyle.SOLID);
-    sh.hideColumns(col + 6);
-    sh.setColumnWidth(col, 120); sh.setColumnWidth(col + 1, 95); sh.setColumnWidth(col + 2, 170); sh.setColumnWidth(col + 3, 55); sh.setColumnWidth(col + 4, 110); sh.setColumnWidth(col + 5, 110);
-    col += 8;
+    sh.getRange(4, col, ag.length + 1, 7).setBorder(true, true, true, true, true, true, '#999999', SpreadsheetApp.BorderStyle.SOLID);
+    sh.hideColumns(col + 7);
+    sh.setColumnWidth(col, 120); sh.setColumnWidth(col + 1, 95); sh.setColumnWidth(col + 2, 170); sh.setColumnWidth(col + 3, 55); sh.setColumnWidth(col + 4, 110); sh.setColumnWidth(col + 5, 110); sh.setColumnWidth(col + 6, 230);
+    col += 9;
   }
   d.motos.forEach(function (g, i) {
     bloque(g.nombre.toUpperCase() + ' · ' + g.filas.length, COLORES[i % COLORES.length], g.filas, true);
   });
+  if ((d.quitados || []).length) bloque('NO VAN · LE QUITARON EL ✅ LIMA · ' + d.quitados.length, '#c62828', d.quitados.map(function (x) { return Object.assign({}, x, { quitado: x.nota }); }), false);
   if (d.no_salen.length) bloque('NO SALEN · ' + d.no_salen.length, '#a52a2a', d.no_salen, false);
   d.otro_dia.forEach(function (g) { bloque('PARA EL ' + g.titulo + ' · ' + g.filas.length, '#5b2333', g.filas, false); });
   sh.setFrozenRows(4);

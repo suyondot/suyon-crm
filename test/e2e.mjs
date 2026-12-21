@@ -1992,6 +1992,28 @@ try {
       assert.ok((await post({ id: p3.id, moto: '', dia: dh })).ok);
       ph = await (await fetch(`${BASE}${camino}?dia=${dh}`)).json();
       assert.ok(ph.agendados.some((x) => x.id === p3.id), 'quitado vuelve a agendados');
+      // 🚫 La asesora le quita el ✅ LIMA → deja de estar agendado, sale en rojo en «NO VAN» y la cámara no lo empaca
+      const labsH = (await call('GET', `/api/stores/${store.id}/labels`)).labels;
+      const lima = labsH.find((l) => l.name === '✅ LIMA');
+      await call('PUT', `/api/chats/${ch.id}/labels/${lima.id}`);
+      const qd = await call('DELETE', `/api/chats/${ch.id}/labels/${lima.id}`);
+      assert.equal(qd.quitado?.id, p3.id, JSON.stringify(qd));
+      const p3b = (await call('GET', `/api/pedidos/${p3.id}`)).pedido;
+      assert.equal(p3b.status, 'nuevo');
+      ph = await (await fetch(`${BASE}${camino}?dia=${dh}`)).json();
+      assert.ok(!ph.agendados.some((x) => x.id === p3.id));
+      assert.match(ph.quitados.find((x) => x.id === p3.id)?.nota || '', /quitó el ✅ LIMA/);
+      const qrH = (await call('POST', '/api/despacho/etiquetas', { pedidos: [{ order_id: p3.id, store_id: store.id }] })).pedidos[0].qr;
+      const emH = await call('POST', '/api/despacho/empacar', { code: qrH });
+      assert.match(emH.ya_salio || '', /quitó el ✅ LIMA/, JSON.stringify(emH));
+      assert.ok(!(await call('GET', `/api/pedidos/${p3.id}`)).pedido.desp, 'no se empaca');
+      // Se vuelve a poner ✅ LIMA → agendado otra vez
+      await call('PUT', `/api/chats/${ch.id}/labels/${lima.id}`);
+      assert.equal((await call('GET', `/api/pedidos/${p3.id}`)).pedido.status, 'confirmado');
+      await call('DELETE', `/api/chats/${ch.id}/labels/${lima.id}`);
+      // 📅 Reprogramado de días antes → marcado en la hoja y aviso al escanear
+      const { ojoPedido } = await import('../src/motorizados.js');
+      assert.equal(typeof ojoPedido, 'function');
       assert.equal((await fetch(`${BASE}${camino.replace(/[a-z0-9]+$/, 'x'.repeat(20))}/asignar`, { method: 'POST', body: '{}' })).status, 403);
       await call('POST', '/api/motos', { id: mh.id, nombre: 'Hoja Prueba', activo: false });
       await call('DELETE', `/api/pedidos/${p3.id}`);

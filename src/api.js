@@ -1380,12 +1380,28 @@ api.get('/agencias-buscar', async (c) => {
 
 api.delete('/chats/:id/labels/:labelId', async (c) => {
   const { chat, store } = await chatFor(c, c.req.param('id'));
-  await c.env.DB.batch([
-    c.env.DB.prepare('DELETE FROM chat_labels WHERE chat_id = ? AND label_id = ?').bind(chat.id, Number(c.req.param('labelId'))),
-    c.env.DB.prepare('UPDATE chats SET updated_at = ? WHERE id = ?').bind(now(), chat.id),
-  ]);
+  const labelId = Number(c.req.param('labelId'));
+  const r = await c.env.DB.prepare('DELETE FROM chat_labels WHERE chat_id = ? AND label_id = ?').bind(chat.id, labelId).run();
+  await c.env.DB.prepare('UPDATE chats SET updated_at = ? WHERE id = ?').bind(now(), chat.id).run();
+  // (21 dic, pedido de Jordan) Quitar el ✅ LIMA = ese pedido ya no va: deja de estar agendado (vuelve a Nuevo) y queda
+  // quién lo quitó. Sale en rojo en la hoja de Lima y la cámara avisa si pasan su QR. Si se vuelve a poner, se agenda.
+  let quitado = null;
+  const l = r.meta?.changes ? await c.env.DB.prepare('SELECT name FROM labels WHERE id = ?').bind(labelId).first() : null;
+  if (l && /✅\s*LIMA/i.test(l.name)) {
+    const o = await c.env.DB.prepare(
+      `SELECT id, number, status FROM orders WHERE chat_id = ? AND modo = 'lima' AND status IN ('confirmado', 'reprogramado') AND created_at > ? ORDER BY id DESC LIMIT 1`
+    ).bind(chat.id, now() - 15 * 864e5).first();
+    if (o) {
+      const u = await requireUser(c);
+      const t = now();
+      const por = String(u.name || u.email || 'La asesora').trim().split(/\s+/)[0];
+      await c.env.DB.prepare("UPDATE orders SET status = 'nuevo', status_at = ?, quitado_at = ?, quitado_por = ?, updated_at = ? WHERE id = ?").bind(t, t, por, t, o.id).run();
+      await addEvent(c.env, o.id, 'estado', `${o.status === 'reprogramado' ? 'Reprogramado' : 'Confirmado'} → Nuevo · 🚫 ${por} quitó el ✅ LIMA: ya no va`, u.id).catch(() => {});
+      quitado = { id: o.id, num: o.number, por };
+    }
+  }
   await bump(c.env, store.id);
-  return c.json({ ok: true });
+  return c.json({ ok: true, quitado });
 });
 
 /* ---------------- Clientes ---------------- */

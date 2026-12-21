@@ -42,6 +42,29 @@ function diaSiguiente(dia, s = {}) {
   return diaEntrega(Date.parse(`${dia}T23:00:00-05:00`), s);
 }
 
+const diaCorto = (dia) => new Date(`${dia}T12:00:00-05:00`).toLocaleDateString('es-PE', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short' });
+const horaCorta = (t) => new Date(t).toLocaleString('es-PE', { timeZone: TZ, weekday: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+export const quitadoTxt = (o) => `🚫 ${o.quitado_por || 'La asesora'} le quitó el ✅ LIMA (${horaCorta(o.quitado_at)}): este pedido NO va`;
+export const esQuitado = (o) => o.modo === 'lima' && !!o.quitado_at && ['nuevo', 'por_pagar', 'cancelado'].includes(o.status);
+
+// (21 dic, pedido de Jordan) Avisos al pasar el QR de un pedido de Lima: se le quitó el ✅ LIMA, o es de días antes y se
+// reprogramó para otro día (hay que confirmarle a la clienta)
+export async function ojoPedido(env, o) {
+  const out = {};
+  if (!o || o.modo !== 'lima') return out;
+  if (esQuitado(o)) out.quitado = quitadoTxt(o);
+  if (okDia(o.entrega)) {
+    const ev = await env.DB.prepare(
+      `SELECT MIN(created_at) AS t FROM order_events WHERE order_id = ? AND ((kind = 'estado' AND detail LIKE '%→ Confirmado%') OR (kind = 'creado' AND detail LIKE '%Confirmado%'))`
+    ).bind(o.id).first();
+    const ag = ev?.t || o.created_at;
+    const aj = await ajustes(env, [o.store_id]);
+    const nat = diaEntrega(ag, aj[o.store_id]);
+    if (o.entrega > nat) out.reprog = `📅 REPROGRAMADO: se agendó el ${diaCorto(localDay(ag, TZ))} y se pasó al ${diaCorto(o.entrega)}. Confírmale a la clienta que hoy le llega`;
+  }
+  return out;
+}
+
 async function ajustes(env, ids) {
   if (!ids.length) return {};
   const { results } = await env.DB.prepare(`SELECT store_id, corte_h, entrega_sab, entrega_dom FROM bot_settings WHERE store_id IN (${ph(ids)})`).bind(...ids).all();
@@ -150,6 +173,7 @@ export async function loteLima(env, stores, dia) {
   for (const o of os) {
     const ag = o.ag_at || o.created_at;
     let d = diaEntrega(ag, aj[o.store_id]);
+    const nat = d;
     if (okDia(o.entrega) && o.entrega > d) d = o.entrega; // la clienta eligió otro día o se reprogramó
     const v = viaje.get(o.id);
     // Esperando que responda para volver a agendar: sale en 🔁 Recuperar, no en los pedidos del día
@@ -171,6 +195,8 @@ export async function loteLima(env, stores, dia) {
       resultado: v?.resultado || (v && ['entregado', 'rechazado'].includes(o.status) ? (o.status === 'entregado' ? 'entregado' : 'no_entregado') : null),
       res_nota: v?.nota || '',
       motivo: o.no_ent || null,
+      reprog: d > nat ? localDay(ag, TZ) : null,
+      quitado: esQuitado(o) ? quitadoTxt(o) : null,
       recup: o.recup || null,
       moto_aviso_at: o.moto_aviso_at || null,
     }));
@@ -232,6 +258,8 @@ export async function asignarMoto(env, stores, { code, moto_id, dia, ver }, user
   const st = stores.find((s) => s.id === o.store_id);
   const pedido = filaLima(o, st);
   if (o.modo !== 'lima') return { pedido, aviso: 'Es de PROVINCIA: no va con motorizado.' };
+  const ojo = await ojoPedido(env, o);
+  if (ojo.quitado) return { pedido, aviso: ojo.quitado };
   if (o.status === 'cancelado') return { pedido, aviso: 'Este pedido está CANCELADO: no sale.' };
   if (o.status === 'entregado') return { pedido, aviso: 'Este pedido YA FUE ENTREGADO: no lo mandes otra vez.' };
   if (!['salio'].includes(o.desp || '')) {
@@ -241,8 +269,8 @@ export async function asignarMoto(env, stores, { code, moto_id, dia, ver }, user
   const d = okDia(dia) ? dia : localDay(now(), TZ);
   const v = await env.DB.prepare('SELECT v.*, m.nombre AS moto FROM moto_viajes v LEFT JOIN motorizados m ON m.id = v.moto_id WHERE v.order_id = ? AND v.dia = ?').bind(o.id, d).first();
   // Solo ver (escanear y elegir el motorizado después): no asigna nada
-  if (ver) return { pedido, ver: true, moto: v?.moto || null, moto_id: v?.moto_id || null };
-  if (v?.moto_id === moto.id) return { pedido, ya: true, moto: moto.nombre };
+  if (ver) return { pedido, ver: true, moto: v?.moto || null, moto_id: v?.moto_id || null, ojo: ojo.reprog || null };
+  if (v?.moto_id === moto.id) return { pedido, ya: true, moto: moto.nombre, ojo: ojo.reprog || null };
   const t = now();
   if (v) {
     await env.DB.prepare('UPDATE moto_viajes SET moto_id = ?, created_at = ?, created_by = ? WHERE id = ?').bind(moto.id, t, userId, v.id).run();
@@ -251,7 +279,7 @@ export async function asignarMoto(env, stores, { code, moto_id, dia, ver }, user
   }
   await env.DB.prepare('UPDATE orders SET moto_id = ?, updated_at = ? WHERE id = ?').bind(moto.id, t, o.id).run();
   await addEvent(env, o.id, 'edicion', `🛵 Va con ${moto.nombre}${v ? ` (antes ${v.moto || 'otro'})` : ''}`, userId).catch(() => {});
-  return { ok: true, pedido, moto: moto.nombre, antes: v?.moto || null };
+  return { ok: true, pedido, moto: moto.nombre, antes: v?.moto || null, ojo: ojo.reprog || null };
 }
 
 export async function quitarMoto(env, stores, { order_id, dia }, userId) {

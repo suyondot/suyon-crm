@@ -291,7 +291,7 @@ function escanearEmpaque() {
           nota(ov, `<div class="empok mal">⚠️ ${quien} · ${e(r.ya_txt || 'Ya estaba empacado')}. No lo armes otra vez.</div>`);
         } else {
           pito(true);
-          nota(ov, `<div class="empok ${p.lima ? '' : 'lima'}">✅ Empacado · ${quien}${p.lima ? '' : ' · ⚠️ es de PROVINCIA'}</div>`);
+          nota(ov, `<div class="empok ${p.lima ? '' : 'lima'}">✅ Empacado · ${quien}${p.lima ? '' : ' · ⚠️ es de PROVINCIA'}</div>${r.ojo ? `<div class="empok ya">${e(r.ojo)}</div>` : ''}`);
           const f = (d.filas || []).find((x) => x.order_id === p.order_id);
           if (f) f.desp = 'salio';
           if (r.cuenta && p.lima) ov.querySelector('.empcont').innerHTML = `📦 Empacados Lima hoy: <b>${r.cuenta.empacadas}</b>`;
@@ -843,7 +843,7 @@ function escanearElegir() {
         } else if (m && p.order_id) M.data.filas.push({ ...p, moto_id: m.id, moto: m.nombre });
         pito(!r.aviso);
         ov.querySelector('.plpick')?.remove();
-        nota(ov, r.aviso ? `<div class="empok mal">⚠️ #${p.number} ${e(p.nombre)} · ${e(r.aviso)}</div>` : `<div class="empok">🛵 #${p.number} <b>${e(p.nombre)}</b> · ${e(p.distrito || '')} → <b>${e(r.moto)}</b>${r.antes ? ` (antes ${e(r.antes)})` : ''}</div>`);
+        nota(ov, (r.aviso ? `<div class="empok mal">⚠️ #${p.number} ${e(p.nombre)} · ${e(r.aviso)}</div>` : `<div class="empok">🛵 #${p.number} <b>${e(p.nombre)}</b> · ${e(p.distrito || '')} → <b>${e(r.moto)}</b>${r.antes ? ` (antes ${e(r.antes)})` : ''}</div>`) + (r.ojo ? `<div class="empok ya">${e(r.ojo)}</div>` : ''));
         ov.querySelector('.limatop .limachips').innerHTML = cuenta();
         actual = null;
       } catch (er) {
@@ -864,7 +864,7 @@ function escanearElegir() {
         }
         actual = code;
         pito(true);
-        ov.querySelector('.limatop').insertAdjacentHTML('beforeend', `<div class="plpick"><div><b>#${p.number} ${e(p.nombre)} ${e(p.apellido || '')}</b> · ${e(p.distrito || '')} · ${e(p.empaque || p.pedido || '')} · cobrar ${sol(p.cobrar)}${r.moto ? `<br><small>Ahora va con <b>${e(r.moto)}</b></small>` : ''}</div>
+        ov.querySelector('.limatop').insertAdjacentHTML('beforeend', `<div class="plpick"><div><b>#${p.number} ${e(p.nombre)} ${e(p.apellido || '')}</b> · ${e(p.distrito || '')} · ${e(p.empaque || p.pedido || '')} · cobrar ${sol(p.cobrar)}${r.moto ? `<br><small>Ahora va con <b>${e(r.moto)}</b></small>` : ''}${r.ojo ? `<br><b style="color:#6b2c7a">${e(r.ojo)}</b>` : ''}</div>
           <div class="plpickb">${motos().map((m, i) => `<button class="iconbtn" data-pick="${m.id}" style="background:${COLMOTO[i % COLMOTO.length]};color:#fff;border-color:transparent">🛵 ${e(m.nombre)}</button>`).join('')}</div></div>`);
       } catch (er) {
         pito(false);
@@ -1027,7 +1027,7 @@ function escanearMoto() {
           nota(ov, `<div class="empok ya">↺ ${quien} · ya era de ${e(r.moto)}</div>`);
         } else {
           pito(true);
-          nota(ov, `<div class="empok">🛵 Para <b>${e(r.moto)}</b> · ${quien}${r.antes ? ` · <b>antes era de ${e(r.antes)}</b>` : ''}</div>`);
+          nota(ov, `<div class="empok">🛵 Para <b>${e(r.moto)}</b> · ${quien}${r.antes ? ` · <b>antes era de ${e(r.antes)}</b>` : ''}</div>${r.ojo ? `<div class="empok ya">${e(r.ojo)}</div>` : ''}`);
           const f = M.data.filas.find((x) => x.order_id === p.order_id);
           if (f) {
             f.moto_id = moto?.id;
