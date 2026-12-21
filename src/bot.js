@@ -6,7 +6,7 @@ import { sendText, uploadMedia, sendMediaById, kindForMime, sendButtons, sendLis
 import { PROMPT_PANTALON, KNOWLEDGE_PANTALON, PROMPT_GENERICO } from './bot-template.js';
 import { iaAllowed, anthropicKeyFor } from './billetera.js';
 import { fechaValida, proximosDias, diaTexto, programarFecha, fechaRecordar } from './fecha.js';
-import { zonasSin, draftFromChat, insertOrder, cfgOf, cfgForChat, varsFromForm, modoFor, pedidoAbierto, preciosDeChat, lugarLima, parseColores, priceFor, storeColors, avisoCantidad, shape, itemsText, MODOS, addEvent, stockAhora, itemsFromVars } from './orders.js';
+import { zonasSin, draftFromChat, insertOrder, cfgOf, cfgForChat, varsFromForm, modoFor, pedidoAbierto, preciosDeChat, adelantoPara, lugarLima, parseColores, priceFor, storeColors, avisoCantidad, shape, itemsText, MODOS, addEvent, stockAhora, itemsFromVars } from './orders.js';
 import { conCodigoEmpaque } from './empaque.js';
 import { agenciesNear, agenciesIn, agencyOptions, matchAgency, agenciesByPoint } from './shalom.js';
 const COURIER = { shalom: 'Shalom', olva: 'Olva' };
@@ -1156,7 +1156,11 @@ export function formularioNoCuadra(mensajes, cfg, own = []) {
   const totN = tot ? Number(tot[1].replace(/,/g, '')) : esperado;
   const rest = t.match(/(?:monto restante|resto|saldo)\s*:\s*\**\s*S\/\s*([\d.,]+)/i);
   const adel = t.match(/adelanto\s*:\s*\**\s*S\/\s*([\d.,]+)/i);
-  const adelN = adel ? Number(adel[1].replace(/,/g, '')) : Number(cfg.adelanto) || 0;
+  const adelN = adel ? Number(adel[1].replace(/,/g, '')) : adelantoPara(cfg, totN);
+  if (adel && totN && Number(cfg.adelanto_pct) > 0) {
+    const debe = adelantoPara(cfg, totN);
+    if (Math.abs(adelN - debe) > 0.5) motivos.push(`el adelanto es el ${cfg.adelanto_pct}% del total: S/${debe} (pusiste S/${adel[1]}); el monto restante es S/${Math.round((totN - debe) * 100) / 100}`);
+  }
   if (rest && totN && adelN && Math.abs(totN - adelN - Number(rest[1].replace(/,/g, ''))) > 1) motivos.push(`el monto restante es S/${Math.round((totN - adelN) * 100) / 100} (S/${totN} − S/${adelN}), pusiste S/${rest[1]}`);
   const sede = t.match(/(?:sede|agencia)\s*:\s*([^\n]+)/i);
   if (sede && sede[1].trim() && !/^\[/.test(sede[1].trim()) && !sedeValida(sede[1])) motivos.push(`«${sede[1].trim()}» no es una agencia Shalom (un número suelto es un monto): pregúntale en qué agencia recoge`);
@@ -1349,7 +1353,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
     const tc = cfgForChat(store, chat);
     const tabla = Object.entries(suyos).sort((a, b) => a[0] - b[0]).map(([u, p]) => `${u}: S/${p}`).join(' · ');
     const mayor = tc.mayor_desde && tc.mayor_unit ? ` · desde ${tc.mayor_desde}: S/${tc.mayor_unit} cada uno` : '';
-    const adelT = tc.adelanto !== ocfg.adelanto && tc.adelanto ? ` Si es de provincia, su adelanto es S/${tc.adelanto} (no otro monto).` : '';
+    const adelT = !tc.adelanto_pct && tc.adelanto !== ocfg.adelanto && tc.adelanto ? ` Si es de provincia, su adelanto es S/${tc.adelanto} (no otro monto).` : '';
     system += `\n\n## PRECIOS DE ESTA CLIENTA (manda sobre cualquier otro precio)\nEsta clienta ya conversaba con nosotras antes del cambio de precios: respétale SIEMPRE estos precios en tus mensajes y en el formulario: ${tabla}${mayor}. No le menciones otros precios.${adelT}`;
   }
   // Provincias del departamento de Lima (Huarochirí, Cañete, Huaral…): van por agencia, no por motorizado
@@ -1386,12 +1390,14 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   }
   // Saldo al recoger ya calculado (caso real Salvia: «3 jumpers S/159 … resto S/123» en vez de S/129)
   const pc = cfgForChat(store, chat);
-  const adel = Number(pc.adelanto) || 30;
+  const pct = Number(pc.adelanto_pct) || 0;
+  const adel = pct ? 0 : Number(pc.adelanto) || 30;
   const maxU = Math.max(0, ...Object.keys(pc.precios || {}).map(Number).filter(Boolean), pc.mayor_desde || 0);
   const saldos = [];
   for (let u = 1; u <= Math.min(maxU, 12); u++) {
     const t = priceFor(u, pc);
-    if (t > adel) saldos.push(`${u} → total S/${t}, resto S/${Math.round((t - adel) * 100) / 100}`);
+    const a = pct ? adelantoPara(pc, t) : adel;
+    if (t > a) saldos.push(pct ? `${u} → total S/${t}, adelanto S/${a}, resto S/${Math.round((t - a) * 100) / 100}` : `${u} → total S/${t}, resto S/${Math.round((t - a) * 100) / 100}`);
   }
   // Stock al día (se descuenta solo con cada venta): lo agotado no se ofrece
   const stock = await stockAhora(env, store.id, ocfg).catch(() => null);
@@ -1400,7 +1406,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
     const alias = Object.entries(ocfg.stock.alias || {}).map(([k, v]) => `«${k}» = ${v}`).join(', ');
     system += `\n\n## STOCK AHORA (manda sobre todo lo demás)\n${lista}\n- Un color AGOTADO no se ofrece ni se pone en un pedido: dile con cariño que se agotó y ofrécele otro de los que quedan.\n- Si pide más prendas de un color de las que quedan, dile cuántas quedan y que complete con otro color.\n- No digas cuántas quedan, salvo que sean 3 o menos («¡quedan las últimas!»).${alias ? `\n- Escribe siempre el nombre del color de esta lista: ${alias}.` : ''}`;
   }
-  if (saldos.length) system += `\n\n## CUENTAS YA HECHAS (provincia: adelanto S/${adel}, el resto se paga al recoger)\n${saldos.join(' · ')}\nUsa estos números tal cual; no hagas la resta tú.`;
+  if (saldos.length) system += `\n\n## CUENTAS YA HECHAS (provincia: adelanto ${pct ? `del ${pct}% del total, según cuántas prendas lleve` : `S/${adel}`}, el resto se paga al recoger)\n${saldos.join(' · ')}\nUsa estos números tal cual; no hagas la resta tú.${pct ? ` En el formulario de agencia pon la línea «Adelanto: S/…» con el adelanto de su cantidad y el Monto restante.` : ''}`;
   system += `\n\n## CÓMO RESPONDER (reglas del sistema)
 - Si la clienta te hizo una pregunta, respóndela PRIMERO (en tu primer mensaje) y recién después pide lo que falta. Nunca la ignores ni empieces con «Disculpa» o «Perdón».
 - No repitas un mensaje que ya le mandaste igual (por ejemplo, el pedido de datos o el adelanto): si falta algo, pídelo en una línea corta.
@@ -1580,9 +1586,13 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
     const tieneYape = (t) => String(t || '').replace(/\D/g, '').includes(yapeDig);
     const yaSeMando = results.some((m) => m.direction === 'out' && tieneYape(m.body));
     if (!yaSeMando && !reply.mensajes.some((m) => tieneYape(m.texto))) {
-      const adel = cfgForChat(store, chat).adelanto || 30;
+      const fc = cfgForChat(store, chat);
+      const ft = reply.mensajes.map((m) => m.texto || '').join('\n');
+      const fa = ft.match(/adelanto\s*:\s*\**\s*S\/\s*([\d.,]+)/i);
+      const ftot = ft.match(/monto total\s*:\s*\**\s*S\/\s*([\d.,]+)/i);
+      const adel = fa ? Number(fa[1].replace(/,/g, '')) : ftot ? adelantoPara(fc, Number(ftot[1].replace(/,/g, ''))) : fc.adelanto_pct ? 0 : fc.adelanto || 30;
       reply.mensajes.push({
-        texto: `Separa solo con S/${adel} y enviamos tu pedido 🚚💕\n\n👉 Yape / Plin: ${settings.pay_yape}${settings.pay_titular ? `\nA nombre de: ${settings.pay_titular}` : ''}\n\nEnvíame la captura para separarlo 📦`,
+        texto: `${fc.adelanto_pct ? `Separa tu pedido con el adelanto${adel ? ` de S/${adel}` : ''} (${fc.adelanto_pct}% del total) y lo enviamos 🚚💕` : `Separa solo con S/${adel} y enviamos tu pedido 🚚💕`}\n\n👉 Yape / Plin: ${settings.pay_yape}${settings.pay_titular ? `\nA nombre de: ${settings.pay_titular}` : ''}\n\nEnvíame la captura para separarlo 📦`,
       });
     }
   }

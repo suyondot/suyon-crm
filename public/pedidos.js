@@ -488,6 +488,7 @@ function drawConfig(body) {
         <div class="field"><label>Por mayor desde (unidades)</label><input name="mayor_desde" type="number" min="0" value="${c.mayor_desde}"></div>
         <div class="field"><label>Precio por mayor c/u (S/)</label><input name="mayor_unit" type="number" step="0.5" min="0" value="${c.mayor_unit}"></div>
         <div class="field"><label>Adelanto agencia (S/)</label><input name="adelanto" type="number" step="0.5" min="0" value="${c.adelanto}"></div>
+        <div class="field"><label>…o adelanto en % del total</label><input name="adelanto_pct" type="number" step="1" min="0" max="100" value="${c.adelanto_pct || 0}"><small class="muted">0 = monto fijo. Ej.: 50 → 1 prenda de S/99 = S/49.50 de adelanto</small></div>
         <div class="field"><label>Pedidos de provincia van por</label><select name="prov_modo"><option value="agencia" ${c.prov_modo !== 'ce_prov' ? 'selected' : ''}>Agencia (Shalom, con adelanto)</option><option value="ce_prov" ${c.prov_modo === 'ce_prov' ? 'selected' : ''}>Contraentrega provincia (courier)</option></select></div>
       </div>
       <div class="field"><label>Distritos de Lima sin cobertura (van por agencia)</label><textarea name="sin_cobertura" rows="3" class="notesbox">${e(c.sin_cobertura)}</textarea><span class="note">Separados por coma. Si llegas solo a una parte del distrito, pon entre paréntesis desde dónde ya no llegas: «Ate (después del Real Plaza Puruchuco)». Así la IA pregunta en qué parte está antes de ofrecer contra entrega.</span></div>
@@ -575,7 +576,7 @@ function drawConfig(body) {
     const precios = {};
     for (const n of [1, 2, 3, 4]) if (Number(d['p' + n]) > 0) precios[n] = Number(d['p' + n]);
     try {
-      const r = await H.api('PATCH', `/stores/${H.S.storeId}/pedidos-config`, { producto: d.producto, precios, mayor_desde: Number(d.mayor_desde), mayor_unit: Number(d.mayor_unit), adelanto: Number(d.adelanto), prov_modo: d.prov_modo, sin_cobertura: d.sin_cobertura });
+      const r = await H.api('PATCH', `/stores/${H.S.storeId}/pedidos-config`, { producto: d.producto, precios, mayor_desde: Number(d.mayor_desde), mayor_unit: Number(d.mayor_unit), adelanto: Number(d.adelanto), adelanto_pct: Number(d.adelanto_pct) || 0, prov_modo: d.prov_modo, sin_cobertura: d.sin_cobertura });
       CFG.cfg = r.cfg;
       H.toast('Precios guardados');
     } catch (er) {

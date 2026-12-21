@@ -5,7 +5,7 @@ import { marcarResolver, motivoDe } from './resolver.js';
 import { now, clip, windowOpen, titulo } from './util.js';
 import { sendText, sendList, sendButtons } from './whatsapp.js';
 import { notify, loadSettings, addLabel, botSend, fitWindow, sedeValida } from './bot.js';
-import { cfgOf, addEvent, getOrder, shape, storeColors, units, priceFor } from './orders.js';
+import { cfgOf, addEvent, getOrder, shape, storeColors, units, priceFor, adelantoPara } from './orders.js';
 import { agenciesNear, agenciesIn, agencyOptions } from './shalom.js';
 
 const CUR = (c) => (c === 'olva' ? 'Olva' : 'Shalom');
@@ -135,7 +135,7 @@ export async function provinciaSiguiente(env, store, chat, order0) {
   const s = await loadSettings(env, store.id);
   let adelanto = Number(order.adelanto) || 0;
   if (!adelanto) {
-    adelanto = Number(cfgOf(store).adelanto) || 30;
+    adelanto = adelantoPara(cfgOf(store), order.total) || 30;
     await env.DB.prepare('UPDATE orders SET adelanto = ?, updated_at = ? WHERE id = ?').bind(adelanto, now(), order.id).run();
   }
   const saldo = Math.max(0, (Number(order.total) || 0) - adelanto);

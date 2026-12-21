@@ -961,6 +961,14 @@ try {
     assert.match(formularioNoCuadra([{ texto: 'Shalom:\nSede: Chancay Centro\nPedido: Jumper\nCantidad: 3\nColor: Verde olivo, Negro, Rosado\nMonto total: S/159\nAdelanto: S/30\nMonto restante: S/123' }], cfgJ) || '', /S\/129/);
     assert.match(formularioNoCuadra([{ texto: 'Shalom:\nSede: 20 (Chancay)\nPedido: Jumper\nCantidad: 3\nColor: Verde olivo, Negro, Rosado\nMonto total: S/159\nAdelanto: S/30\nMonto restante: S/129' }], cfgJ) || '', /no es una agencia/);
     assert.equal(formularioNoCuadra([{ texto: 'Shalom:\nSede: [sede elegida]\nPedido: Jumper\nCantidad: 3\nColor: Verde olivo, Negro, Rosado\nMonto total: S/159\nAdelanto: S/30\nMonto restante: S/129' }], cfgJ), null);
+    // Adelanto en % (Jean Sirena 21 dic: 50 % del total)
+    const { adelantoPara } = await import('../src/orders.js');
+    const cfgPct = { precios: { 1: 99, 2: 149, 3: 189 }, adelanto: 40, adelanto_pct: 50 };
+    assert.equal(adelantoPara(cfgPct, 99), 49.5);
+    assert.equal(adelantoPara(cfgPct, 189), 94.5);
+    assert.equal(adelantoPara(cfgJ, 159), 30, 'sin % sigue el monto fijo');
+    assert.match(formularioNoCuadra([{ texto: 'Shalom:\nSede: Chancay Centro\nPedido: Jean\nCantidad: 2\nColor: Negro, Gris\nMonto total: S/149\nAdelanto: S/40\nMonto restante: S/109' }], cfgPct) || '', /S\/74\.5/);
+    assert.equal(formularioNoCuadra([{ texto: 'Shalom:\nSede: Chancay Centro\nPedido: Jean\nCantidad: 2\nColor: Negro, Gris\nMonto total: S/149\nMonto restante: S/74.50' }], cfgPct), null, 'sin línea Adelanto usa el 50 %');
     const { sedeValida } = await import('../src/bot.js');
     assert.ok(!sedeValida('20 (Chancay)') && !sedeValida('30') && sedeValida('CHANCAY CENTRO — Av. Lima 1') && sedeValida('Agencia Puno Centro'));
     assert.equal(followText(fx, {}, { ropa: false }), fx.ia_follow_text);

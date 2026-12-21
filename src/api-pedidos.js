@@ -402,6 +402,7 @@ r.patch('/stores/:id/pedidos-config', async (c) => {
   if ('mayor_desde' in b) cfg.mayor_desde = Math.round(n(b.mayor_desde, 0));
   if ('mayor_unit' in b) cfg.mayor_unit = n(b.mayor_unit, 0);
   if ('adelanto' in b) cfg.adelanto = n(b.adelanto, 30);
+  if ('adelanto_pct' in b) cfg.adelanto_pct = Math.min(100, Math.max(0, Math.round(n(b.adelanto_pct, 0))));
   if ('prov_modo' in b) cfg.prov_modo = b.prov_modo === 'ce_prov' ? 'ce_prov' : 'agencia';
   if ('sin_cobertura' in b) cfg.sin_cobertura = clip(String(b.sin_cobertura || ''), 2000);
   if ('recompra_dias' in b) cfg.recompra_dias = Math.min(Math.max(Math.round(n(b.recompra_dias, 20)), 1), 365);

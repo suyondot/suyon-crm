@@ -108,6 +108,18 @@ export function cfgForChat(store, chat) {
   return cfg;
 }
 
+// Adelanto de provincia: monto fijo (cfg.adelanto) o un % del total (cfg.adelanto_pct, 21 dic: Jean Sirena 50 %)
+export function adelantoPara(cfg, total) {
+  const p = Number(cfg?.adelanto_pct) || 0;
+  const t = Number(total) || 0;
+  if (p > 0 && t > 0) return Math.round(t * p) / 100;
+  return Number(cfg?.adelanto) || 0;
+}
+export function adelantoTexto(cfg) {
+  const p = Number(cfg?.adelanto_pct) || 0;
+  return p > 0 ? `el ${p}% del total` : `S/${Number(cfg?.adelanto) || 0}`;
+}
+
 export function priceFor(units, cfg) {
   const u = Math.max(0, Math.round(Number(units) || 0));
   if (!u) return 0;
@@ -458,7 +470,7 @@ export async function insertOrder(env, store, data, { userId = null, source = 'm
     clean.unidades = 1;
     if (!('total' in clean)) clean.total = priceFor(1, cfg);
   }
-  if (!('adelanto' in clean)) clean.adelanto = modo === 'agencia' ? Number(cfg.adelanto) || 0 : 0;
+  if (!('adelanto' in clean)) clean.adelanto = modo === 'agencia' ? adelantoPara(cfg, clean.total) : 0;
   if (!clean.entrega && modo !== 'agencia') clean.entrega = (await defaultEntrega(env, store)).dia;
   const t = now();
   const ct = Number(createdAt) || t;
@@ -608,7 +620,7 @@ export function draftFromChat(chat, store) {
     sede: sedeCorta(v.sede_shalom || ''),
     items,
     total: priceFor(u, cfg),
-    adelanto: modo === 'agencia' ? Number(cfg.adelanto) || 0 : 0,
+    adelanto: modo === 'agencia' ? adelantoPara(cfg, priceFor(u, cfg)) : 0,
     ad_id: chat.ad_id || null,
     ...(v.courier === 'olva' && modo === 'agencia' ? { courier: 'olva' } : {}),
     aviso: cantidadNoCuadra(v, items),

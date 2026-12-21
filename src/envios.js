@@ -3,7 +3,7 @@ import { resolverPend } from './guias-pend.js';
 import { now, fail, clip, localDay, titulo } from './util.js';
 import { addSpend } from './saldo.js';
 import { iaAllowed, anthropicKeyFor } from './billetera.js';
-import { cfgOf, normPhone, priceFor, insertOrder, getOrder, addEvent, shape } from './orders.js';
+import { cfgOf, normPhone, priceFor, insertOrder, getOrder, addEvent, shape, adelantoPara } from './orders.js';
 import { setOrderStatus } from './automations.js';
 import { strip } from './catalogo.js';
 import { PROV_DESDE } from './cobranza.js';
@@ -190,7 +190,7 @@ export function parseForm(txt, ecfg, adelantoDef = 30) {
   if (o.total === undefined && prod) o.total = priceFor(pr, { precios: prod.precios }) || undefined;
   o.adelanto = money(get(/Adelanto\s*:\s*(.+)/i));
   if (!o.adelanto && /pag[oó]\s*todo/i.test(T) && o.total !== undefined) o.adelanto = o.total;
-  if (o.adelanto === undefined) o.adelanto = adelantoDef;
+  if (o.adelanto === undefined) o.adelanto = typeof adelantoDef === 'function' ? adelantoDef(o.total) : adelantoDef;
   return o;
 }
 
@@ -236,7 +236,8 @@ export async function dupOf(env, store, o) {
 export async function addForms(env, store, { text, fecha, force }, userId) {
   if (!/Nombre\s*:/i.test(String(text || ''))) fail(400, 'No reconocí un formulario: falta la línea «Nombre:».');
   const ecfg = envCfg(store);
-  const adel = Number(cfgOf(store).adelanto) || 0;
+  const acfg = cfgOf(store);
+  const adel = acfg.adelanto_pct ? (t) => adelantoPara(acfg, t) : Number(acfg.adelanto) || 0;
   const tz = store.timezone || 'America/Lima';
   const forms = splitForms(text).slice(0, 30).map((fx) => ({ fx, o: parseForm(fx, ecfg, adel) }));
   const was = [...new Set(forms.map((f) => normPhone(f.o.celular)).filter(Boolean))];
