@@ -1201,6 +1201,32 @@ export const MIGRATIONS = [
     // 21 dic 2026 (pedido de Jordan): quién y cuándo se le quitó el ✅ LIMA (sale en rojo en la hoja y en la cámara)
     sql: [`ALTER TABLE orders ADD COLUMN quitado_at INTEGER`, `ALTER TABLE orders ADD COLUMN quitado_por TEXT`],
   },
+  {
+    id: 79,
+    name: 'jean sirena adelanto 50 por ciento',
+    // 21 dic 2026 (pedido de Jordan): en Jean Sirena (tienda 12) el adelanto de provincia es el 50 % del total
+    // (según cuántos jeans lleve), ya no S/40 fijo. Los montos exactos salen en «CUENTAS YA HECHAS» del sistema.
+    sql: (() => {
+      const R = [
+        ['Separas con S/40 y el resto', 'Separas con el 50% del total y el resto'],
+        ['Separa solo con S/40', 'Separa con el 50% del total'],
+        ['separas con solo S/40', 'separas con solo el 50% del total'],
+        ['Solo adelantas S/40', 'Solo adelantas el 50%'],
+        ['adelanto de S/40', 'adelanto del 50% del total'],
+        ['S/40 de adelanto', 'el 50% del total de adelanto'],
+        ['Adelanto: S/40', 'Adelanto: S/[50% del total]'],
+        ['S/40', 'el 50% del total'],
+      ];
+      const rep = (col) => R.reduce((e, [a, b]) => `REPLACE(${e}, '${a}', '${b}')`, col);
+      const nota = `char(10) || char(10) || '## ADELANTO EN PROVINCIA (21 dic, manda sobre todo lo de arriba)' || char(10) || 'En provincia se separa con el 50% del total, según cuántos jeans lleve (1 jean S/99 → adelanto S/49.50; 2 jeans S/149 → S/74.50; 3 jeans S/189 → S/94.50; por mayor, la mitad del total). Usa los montos de «CUENTAS YA HECHAS». En el formulario pon «Adelanto: S/…» y «Monto restante: S/…» con esos números. Ya NO es S/40 ni S/30. Si pregunta por qué: «Es para separar tu pedido, preciosa 😊 la otra mitad la pagas al recogerlo en la agencia».'`;
+      return [
+        `UPDATE stores SET order_cfg = json_set(COALESCE(order_cfg, '{}'), '$.adelanto_pct', 50), rev = rev + 1 WHERE id = 12 AND name = 'Jean Sirena'`,
+        `UPDATE bot_settings SET ia_prompt = ${rep('ia_prompt')} || ${nota}, ia_knowledge = ${rep('ia_knowledge')}, ia_follow_text = ${rep('ia_follow_text')} WHERE store_id = 12 AND EXISTS (SELECT 1 FROM stores WHERE id = 12 AND name = 'Jean Sirena')`,
+        `UPDATE bot_flows SET graph = ${rep('graph')} WHERE store_id = 12 AND EXISTS (SELECT 1 FROM stores WHERE id = 12 AND name = 'Jean Sirena')`,
+        `UPDATE quick_replies SET texto = ${rep('texto')} WHERE store_id = 12 AND texto LIKE '%S/40%' AND EXISTS (SELECT 1 FROM stores WHERE id = 12 AND name = 'Jean Sirena')`,
+      ];
+    })(),
+  },
 ];
 
 let ready = null;
