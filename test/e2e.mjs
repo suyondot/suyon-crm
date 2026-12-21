@@ -2012,6 +2012,42 @@ try {
       assert.equal((await call('GET', `/api/pedidos/${p3.id}`)).pedido.status, 'confirmado');
       await call('DELETE', `/api/chats/${ch.id}/labels/${lima.id}`);
       // 📅 Reprogramado de días antes → marcado en la hoja y aviso al escanear
+      // 📅 (21 dic) Pedido de Lima que la clienta pidió para otro día: no sale en las etiquetas de hoy sino en las de su día,
+      // la cámara no lo empaca hoy, y desde el escáner «📅 Reprogramado» con día lo pasa a ese día
+      {
+        const dK = (n) => new Date(Date.now() + n * 864e5 - 5 * 3600e3).toISOString().slice(0, 10);
+        let fut = dK(4);
+        if (new Date(`${fut}T12:00:00Z`).getUTCDay() === 0) fut = dK(5);
+        const fp = await call('POST', `/api/stores/${store.id}/pedidos`, { modo: 'lima', nombre: 'Rosa Futuro Diaz', celular: '911222555', distrito: 'Comas', direccion: 'Av. Sol 2', total: 89, entrega: fut, items: [{ producto: 'Pantalón formal', talla: 'S', color: 'Negro', cantidad: 1 }] });
+        const fid2 = fp.pedido?.id || fp.id;
+        await call('PATCH', `/api/pedidos/${fid2}`, { status: 'confirmado' });
+        const dl = await call('GET', '/api/despacho?modo=lima');
+        assert.ok(!dl.lista.some((x) => x.order_id === fid2), 'no sale en la lista de hoy');
+        assert.equal(dl.luego.find((x) => x.order_id === fid2)?.para, fut, JSON.stringify(dl.luego).slice(0, 300));
+        const dF = await call('GET', `/api/despacho?modo=lima&desde=${fut}&hasta=${fut}`);
+        assert.ok(dF.lista.find((x) => x.order_id === fid2)?.para_de, 'sale en la lista de su día');
+        const qrF = (await call('POST', '/api/despacho/etiquetas', { pedidos: [{ order_id: fid2, store_id: store.id }] })).pedidos[0];
+        assert.equal(qrF.entrega, fut);
+        const eF = await call('POST', '/api/despacho/empacar', { code: qrF.qr });
+        assert.match(eF.ya_salio || '', /NO sale hoy/, JSON.stringify(eF));
+        assert.ok(!(await call('GET', `/api/pedidos/${fid2}`)).pedido.desp, 'hoy no se empaca');
+        assert.ok((await call('POST', '/api/despacho/empacar', { code: qrF.qr, dia: fut })).ok, 'ese día sí');
+        // Escáner: «📅 Reprogramado» con día
+        const rp = await call('POST', `/api/stores/${store.id}/pedidos`, { modo: 'lima', nombre: 'Ana Reprog Soto', celular: '911222666', distrito: 'Comas', direccion: 'Av. Sol 3', total: 89, items: [{ producto: 'Pantalón formal', talla: 'M', color: 'Negro', cantidad: 1 }] });
+        const rid = rp.pedido?.id || rp.id;
+        await call('PATCH', `/api/pedidos/${rid}`, { status: 'confirmado' });
+        const mr = await call('POST', '/api/despacho/marcar', { order_id: rid, store_id: store.id, estado: 'reprog', dia: fut });
+        assert.equal(mr.para, fut, JSON.stringify(mr));
+        const rr = (await call('GET', `/api/pedidos/${rid}`)).pedido;
+        assert.equal(rr.entrega, fut);
+        assert.ok(!rr.desp, 'sin marca: ese día se empaca normal');
+        assert.match((await call('POST', '/api/despacho/marcar', { order_id: rid, store_id: store.id, estado: 'reprog', dia: dK(0) })).error || '', /desde mañana/);
+        const { formText, shape } = await import('../src/orders.js');
+        assert.match(formText(shape({ ...rr, items: JSON.stringify(rr.items) }), {}), /📅 PARA EL /);
+        const { varsFromForm } = await import('../src/orders.js');
+        assert.equal(varsFromForm(formText(shape({ ...rr, items: JSON.stringify(rr.items) }), {})).fecha_entrega, fut);
+        for (const id of [rid, fid2]) await call('DELETE', `/api/pedidos/${id}`);
+      }
       const { ojoPedido } = await import('../src/motorizados.js');
       assert.equal(typeof ojoPedido, 'function');
       assert.equal((await fetch(`${BASE}${camino.replace(/[a-z0-9]+$/, 'x'.repeat(20))}/asignar`, { method: 'POST', body: '{}' })).status, 403);

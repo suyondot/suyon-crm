@@ -22,6 +22,12 @@ const nomDia = (k) => {
   const s = new Date(`${k}T12:00:00-05:00`).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric', timeZone: 'America/Lima' });
   return s.charAt(0).toUpperCase() + s.slice(1);
 };
+// «Lun 21»: día corto de un AAAA-MM-DD
+const diaTxt = (k) => {
+  const t = new Date(`${k}T12:00:00-05:00`).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'America/Lima' });
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
+const esFuturo = (x) => x.modo === 'lima' && /^\d{4}-\d{2}-\d{2}$/.test(x.entrega || '') && x.entrega > hoyK();
 const DESP = { salio: ['✅ Salió', '#2E9E5E'], stock: ['❌ Falta stock', '#c0392b'], cancelo: ['🚫 Canceló', '#7a6a58'], reprog: ['📅 Reprogramado', '#c78a0a'] };
 const ENTREGA = { entregado: ['✔ Entregado', '#2E9E5E'], rechazado: ['✖ No entregado', '#c0392b'], reprogramado: ['↻ Reprogramado', '#c78a0a'], en_ruta: ['🛵 En ruta', '#2f6fd0'] };
 const destino = (x) => (x.modo === 'prov' ? `${x.courier === 'olva' ? 'Olva' : 'Shalom'}: ${x.sede || '—'}` : `Lima: ${x.distrito || '—'}`);
@@ -81,7 +87,7 @@ async function refrescar(content) {
     D.sel.add(x.order_id);
     D.nuevos.add(x.order_id);
   }
-  const vivos = new Set(todos().map((x) => x.order_id));
+  const vivos = new Set(conLuego().map((x) => x.order_id));
   for (const id of [...D.sel]) if (!vivos.has(id)) D.sel.delete(id);
   const y = window.scrollY;
   const sc = content.closest('.main, main') || content;
@@ -102,6 +108,8 @@ function marcarDesde(t) {
 }
 
 const todos = () => [...(D.data?.lista || []), ...(D.atras ? D.data?.atras || [] : [])];
+// + los pedidos para otros días (solo si los marcan a mano)
+const conLuego = () => [...todos(), ...(D.data?.luego || [])];
 function filtrar(xs) {
   if (D.f === 'sin') return xs.filter((x) => !x.desp);
   if (D.f === 'salio') return xs.filter((x) => x.desp === 'salio');
@@ -162,7 +170,7 @@ function draw(content) {
       if (k !== k0) {
         const n2 = xs.filter((y) => horaK(y.agendado_at) === k);
         const fal = n2.filter((y) => !y.etiqueta_at).length;
-        out += `<div class="desphora">🕘 ${diaK(x.agendado_at) === D.desde ? '' : `${nomDia(diaK(x.agendado_at))} · `}${horaTxt(x.agendado_at)} <span>${n2.length} pedido${n2.length === 1 ? '' : 's'}${fal ? ` · ${fal} sin etiqueta` : ' · ✅ todas impresas'}</span></div>`;
+        out += `<div class="desphora">${x.para_de ? '📅 La clienta lo pidió para este día (se agendó antes)' : x.para && titulo ? `📅 Para el ${diaTxt(x.para)}` : `🕘 ${diaK(x.agendado_at) === D.desde ? '' : `${nomDia(diaK(x.agendado_at))} · `}${horaTxt(x.agendado_at)}`} <span>${n2.length} pedido${n2.length === 1 ? '' : 's'}${fal ? ` · ${fal} sin etiqueta` : ' · ✅ todas impresas'}</span></div>`;
         k0 = k;
       }
       if (ult && x.order_id === ult.order_id) out += corte;
@@ -214,7 +222,7 @@ function draw(content) {
     </div>
     ${buscadorHtml()}
     <div class="chips">${chips}</div>
-    <div class="desplist">${rows(vis, '') || (visA.length ? '' : '<p class="muted">No hay pedidos en este día con este filtro.</p>')}${rows(visA, `⏰ De los 3 días anteriores sin salir (${visA.length})`)}</div>`;
+    <div class="desplist">${rows(vis, '') || (visA.length ? '' : '<p class="muted">No hay pedidos en este día con este filtro.</p>')}${rows(visA, `⏰ De los 3 días anteriores sin salir (${visA.length})`)}${(d.luego || []).length ? rows(d.luego, `📅 Para otros días (${d.luego.length}) · NO se imprimen hoy: salen solos en la lista de su día`) : ''}</div>`;
   bind(content);
 }
 
@@ -275,7 +283,7 @@ function fila(x, entregas) {
   return `<div class="desprow ${x.desp === 'salio' ? 'ok' : x.desp ? 'bad' : ''}${nuevo ? ' nuevo' : ''}">
     <label class="despsel"><input type="checkbox" data-dsel="${x.order_id}" ${D.sel.has(x.order_id) ? 'checked' : ''}></label>
     <div class="despinfo">
-      <div class="desptop"><span class="despt">🕘 ${diaK(x.agendado_at) === hoyK() ? 'Hoy' : nomDia(diaK(x.agendado_at))} ${hora(x.agendado_at)}</span>${nuevo ? '<span class="despnew">🆕 Nuevo</span>' : ''} <b>#${x.number} ${e(x.nombre)}</b> <span class="muted">· ${e(x.tienda)}</span></div>
+      <div class="desptop">${x.para ? `<span class="despt" style="background:#ece0fb;color:#5b2a86">📅 Para el ${diaTxt(x.para)} · agendado ${nomDia(diaK(x.para_de || x.agendado_at))} ${hora(x.para_de || x.agendado_at)}</span>` : `<span class="despt">🕘 ${diaK(x.agendado_at) === hoyK() ? 'Hoy' : nomDia(diaK(x.agendado_at))} ${hora(x.agendado_at)}</span>`}${nuevo ? '<span class="despnew">🆕 Nuevo</span>' : ''} <b>#${x.number} ${e(x.nombre)}</b> <span class="muted">· ${e(x.tienda)}</span></div>
       <div>${e(destino(x))}${x.modo === 'lima' && x.direccion ? ` · <span class="muted">${e(x.direccion)}</span>` : ''}</div>
       <div class="despprend">📦 ${e(x.empaque || prendasTxt(x))} <span class="muted">(${x.prendas} prenda${x.prendas === 1 ? '' : 's'})</span></div>
       <div class="desptags">${x.etiqueta_at ? '<span class="dtag">🏷️ Impresa</span>' : '<span class="dtag off">🏷️ Sin etiqueta</span>'}${ds ? `<span class="dtag" style="background:${ds[1]};color:#fff">${ds[0]}${x.desp_nota ? ` · ${e(x.desp_nota)}` : ''}</span>` : ''}${en ? `<span class="dtag" style="border-color:${en[1]};color:${en[1]}">${en[0]}</span>` : ''}${x.guia ? `<span class="dtag">🧾 ${e(x.guia)}</span>` : ''}</div>
@@ -411,8 +419,8 @@ function bind(content) {
     if (t.hasAttribute('data-dfotos')) return abrirFotos();
     if (t.dataset.dmark) {
       const [order_id, store_id, estado] = t.dataset.dmark.split(':');
-      const x = todos().find((y) => y.order_id === Number(order_id));
-      return marcar(content, { order_id, store_id, estado: x?.desp === estado ? '' : estado });
+      const x = conLuego().find((y) => y.order_id === Number(order_id));
+      return marcar(content, { order_id, store_id, estado: x?.desp === estado ? '' : estado, lima: x?.modo === 'lima', nombre: x?.nombre });
     }
     if (t.dataset.dent) {
       const [order_id, store_id, estado] = t.dataset.dent.split(':');
@@ -433,7 +441,66 @@ function bind(content) {
   };
 }
 
+// Ventanita: ¿para qué día? (mañana, pasado, el sábado… o una fecha)
+function elegirDia(nombre) {
+  return new Promise((ok) => {
+    const ov = document.createElement('div');
+    ov.className = 'despzoom';
+    ov.style.cssText += ';display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55)';
+    const dias = [];
+    for (let i = 1; i <= 7; i++) {
+      const k = diaK(Date.now() + i * DAY);
+      if (new Date(`${k}T12:00:00-05:00`).getUTCDay() === 0) continue; // domingo no se reparte
+      dias.push(k);
+    }
+    ov.innerHTML = `<div style="background:var(--surface);color:var(--text);border-radius:14px;padding:16px;max-width:360px;width:92%" onclick="event.stopPropagation()">
+      <b>📅 ¿Para qué día lo pidió${nombre ? ` ${e(nombre.split(' ')[0])}` : ''}?</b>
+      <p class="muted" style="margin:6px 0 10px">Hoy no sale. El pedido pasa a ese día: sale en la lista de etiquetas, en el empaque y en la hoja de Lima de ese día.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">${dias.map((k, i) => `<button class="iconbtn" data-dd="${k}">${i === 0 ? 'Mañana · ' : ''}${diaTxt(k)}</button>`).join('')}</div>
+      <label style="display:block;margin-top:10px">Otra fecha <input type="date" data-dfecha min="${diaK(Date.now() + DAY)}"></label>
+      <input data-dnota placeholder="Nota (opcional)" style="width:100%;margin-top:8px">
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button class="iconbtn" data-dno>Cancelar</button><button class="iconbtn btn-solid" data-dok>Guardar</button></div>
+    </div>`;
+    let elegido = '';
+    const fin = (v) => {
+      ov.remove();
+      ok(v);
+    };
+    ov.onclick = (ev) => {
+      const t = ev.target.closest('button');
+      if (!t) return ev.target === ov ? fin(null) : null;
+      if (t.hasAttribute('data-dno')) return fin(null);
+      if (t.dataset.dd) {
+        elegido = t.dataset.dd;
+        ov.querySelectorAll('[data-dd]').forEach((b) => b.classList.toggle('btn-solid', b === t));
+        ov.querySelector('[data-dfecha]').value = '';
+        return;
+      }
+      if (t.hasAttribute('data-dok')) {
+        const f = ov.querySelector('[data-dfecha]').value || elegido;
+        if (!f) return H.toast('Elige el día.');
+        return fin({ dia: f, nota: ov.querySelector('[data-dnota]').value.trim() });
+      }
+    };
+    document.body.appendChild(ov);
+  });
+}
+
 async function marcar(content, b) {
+  // (21 dic) Lima «📅 Reprogramado»: se elige el día y el pedido pasa a ese día (etiquetas, empaque y la hoja)
+  if (b.estado === 'reprog' && b.lima) {
+    const dia = await elegirDia(b.nombre);
+    if (!dia) return null;
+    try {
+      const r = await H.api('POST', '/despacho/marcar', { order_id: b.order_id, store_id: b.store_id, estado: 'reprog', dia: dia.dia, nota: dia.nota });
+      H.toast(`📅 Listo: sale el ${r.para_txt || r.para}. Aparece en la lista y en la hoja de ese día.`, 6000);
+      if (content) await cargar(content);
+      return r.pedido;
+    } catch (er) {
+      H.toast(er.message);
+      return null;
+    }
+  }
   if (b.estado && b.estado !== 'salio') {
     const nota = prompt(b.estado === 'stock' ? '¿Qué falta? (ej. «M Negro»)' : b.estado === 'reprog' ? '¿Para cuándo? (opcional)' : '¿Algún detalle? (opcional)');
     if (nota === null) return null;
@@ -473,7 +540,7 @@ function cargarJS(url, global) {
 const PT = 0.3528; // 1 punto en mm
 
 async function imprimir(content, lista = null, vaciarCesta = false) {
-  const pedidos = lista || todos().filter((x) => D.sel.has(x.order_id));
+  const pedidos = lista || conLuego().filter((x) => D.sel.has(x.order_id));
   if (!pedidos.length) return;
   const ya = pedidos.filter((x) => x.etiqueta_at).length;
   if (ya && !confirm(`${ya} de estas ${pedidos.length} ya tenían su etiqueta impresa. ¿Imprimirlas otra vez?`)) return;
@@ -546,6 +613,17 @@ function pdfEtiquetas(ps) {
     if (i) doc.addPage([W, Hh], 'portrait');
     let y = m;
     const maxw = W - 2 * m;
+    // (21 dic) La clienta lo pidió para otro día: franja negra arriba para que no salga antes
+    if (esFuturo(x)) {
+      doc.setFillColor(0, 0, 0);
+      doc.rect(m, y, maxw, 7.5, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(14);
+      doc.text(`PARA EL ${diaTxt(x.entrega).toUpperCase().replace(/\./g, '')}`, W / 2, y + 5.4, { align: 'center' });
+      doc.setTextColor(0, 0, 0);
+      y += 8.5;
+    }
     const bloque = (tit, val, fs, lineas = 2) => {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(fs * 0.85);
@@ -647,9 +725,10 @@ async function abrirScanner(content) {
       const [order_id, store_id, estado] = t.dataset.smark.split(':');
       const marcadas = ov.querySelectorAll('[data-sitem]');
       if (estado === 'salio' && [...marcadas].some((c) => !c.checked) && !confirm('Falta marcar alguna prenda. ¿Igual salió completo?')) return;
-      const p = await marcar(D.scan.content, { order_id, store_id, estado });
+      const sp = D.scan.p || {};
+      const p = await marcar(D.scan.content, { order_id, store_id, estado, lima: sp.modo === 'lima', nombre: sp.nombre });
       if (p) {
-        res.innerHTML = `<div class="despok">${DESP[estado][0]} · #${p.number} ${e(p.nombre)}</div><button class="iconbtn btn-solid despnext" data-sseguir>📷 Escanear el siguiente</button>`;
+        res.innerHTML = `<div class="despok">${estado === 'reprog' && p.entrega ? `📅 Pasa al ${diaTxt(p.entrega)}` : DESP[estado][0]} · #${p.number} ${e(p.nombre)}</div><button class="iconbtn btn-solid despnext" data-sseguir>📷 Escanear el siguiente</button>`;
         if (navigator.vibrate) navigator.vibrate(80);
       }
     }
@@ -708,6 +787,7 @@ async function buscar(code) {
   res.innerHTML = '<span class="spin"></span> Buscando…';
   try {
     const { pedido: p } = await H.api('GET', `/despacho/qr/${encodeURIComponent(limpio)}`);
+    D.scan.p = p;
     apagarCamara();
     const ds = DESP[p.desp];
     const fo = p.fotos || {};
@@ -716,6 +796,7 @@ async function buscar(code) {
         ${fotoTop ? `<button class="despfoto" data-szoom="${e(fotoTop)}"><img src="${e(fotoTop)}" alt=""></button>${fo.ref ? '<small class="muted">Foto de referencia (la de colores del bot). Sube la del producto en «🖼️ Fotos de productos».</small>' : ''}` : ''}
         <div class="desptop"><b>#${p.number} ${e(p.nombre)}</b> <span class="muted">· ${e(p.tienda)}</span></div>
         <div>${e(destino(p))}</div>
+        ${esFuturo(p) ? `<div class="cobup" style="background:#ece0fb;color:#5b2a86;font-weight:700">📅 Este pedido es para el ${diaTxt(p.entrega)}: NO sale hoy. Guárdalo para ese día.</div>` : ''}
         ${ds ? `<div class="dtag" style="background:${ds[1]};color:#fff">Ya marcado: ${ds[0]}${p.desp_nota ? ` · ${e(p.desp_nota)}` : ''}</div>` : '<div class="dtag" style="border-color:#b26a00;color:#b26a00;font-weight:600">⏳ Todavía NO está marcado · toca «✅ Salió» abajo</div>'}
         <div class="despemp">📦 ${e(p.empaque)}</div>
         ${p.incompleto ? '<div class="cobup">⚠️ A una prenda le falta la talla o el color: revisa el formulario de abajo.</div>' : ''}

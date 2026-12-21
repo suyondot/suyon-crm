@@ -49,7 +49,7 @@ export const esQuitado = (o) => o.modo === 'lima' && !!o.quitado_at && ['nuevo',
 
 // (21 dic, pedido de Jordan) Avisos al pasar el QR de un pedido de Lima: se le quitó el ✅ LIMA, o es de días antes y se
 // reprogramó para otro día (hay que confirmarle a la clienta)
-export async function ojoPedido(env, o) {
+export async function ojoPedido(env, o, hoy = null) {
   const out = {};
   if (!o || o.modo !== 'lima') return out;
   if (esQuitado(o)) out.quitado = quitadoTxt(o);
@@ -60,12 +60,15 @@ export async function ojoPedido(env, o) {
     const ag = ev?.t || o.created_at;
     const aj = await ajustes(env, [o.store_id]);
     const nat = diaEntrega(ag, aj[o.store_id]);
-    if (o.entrega > nat) out.reprog = `📅 REPROGRAMADO: se agendó el ${diaCorto(localDay(ag, TZ))} y se pasó al ${diaCorto(o.entrega)}. Confírmale a la clienta que hoy le llega`;
+    const dHoy = okDia(hoy) ? hoy : localDay(now(), TZ);
+    // (21 dic) La clienta pidió otro día o se reprogramó para más adelante: hoy NO sale
+    if (o.entrega > nat && o.entrega > dHoy) out.futuro = `📅 Este pedido es para el ${diaCorto(o.entrega)} (se agendó el ${diaCorto(localDay(ag, TZ))}): NO sale hoy. Guárdalo y empácalo ese día`;
+    else if (o.entrega > nat) out.reprog = `📅 REPROGRAMADO: se agendó el ${diaCorto(localDay(ag, TZ))} y se pasó al ${diaCorto(o.entrega)}. Confírmale a la clienta que hoy le llega`;
   }
   return out;
 }
 
-async function ajustes(env, ids) {
+export async function ajustes(env, ids) {
   if (!ids.length) return {};
   const { results } = await env.DB.prepare(`SELECT store_id, corte_h, entrega_sab, entrega_dom FROM bot_settings WHERE store_id IN (${ph(ids)})`).bind(...ids).all();
   return Object.fromEntries(results.map((r) => [r.store_id, r]));
@@ -258,8 +261,9 @@ export async function asignarMoto(env, stores, { code, moto_id, dia, ver }, user
   const st = stores.find((s) => s.id === o.store_id);
   const pedido = filaLima(o, st);
   if (o.modo !== 'lima') return { pedido, aviso: 'Es de PROVINCIA: no va con motorizado.' };
-  const ojo = await ojoPedido(env, o);
+  const ojo = await ojoPedido(env, o, okDia(dia) ? dia : null);
   if (ojo.quitado) return { pedido, aviso: ojo.quitado };
+  if (ojo.futuro) return { pedido, aviso: ojo.futuro };
   if (o.status === 'cancelado') return { pedido, aviso: 'Este pedido está CANCELADO: no sale.' };
   if (o.status === 'entregado') return { pedido, aviso: 'Este pedido YA FUE ENTREGADO: no lo mandes otra vez.' };
   if (!['salio'].includes(o.desp || '')) {

@@ -142,10 +142,15 @@ export async function empacar(env, stores, code, userId, dia) {
     return { ok: true, ya_salio: `Está marcado «${DESP_TXT[o.desp] || o.desp}»${o.desp_nota ? `: ${o.desp_nota}` : ''}. NO lo empaques ni lo mandes.`, ...base, cuenta: await cuentaDia(env, ids, diaIni(dia), o.modo === 'agencia' ? 'agencia' : 'lima') };
   }
   // Lima (21 dic): le quitaron el ✅ LIMA → no va; reprogramado de días antes → aviso para confirmarle a la clienta
-  const ojo = o.modo !== 'agencia' ? await ojoPedido(env, o) : {};
+  const ojo = o.modo !== 'agencia' ? await ojoPedido(env, o, dia) : {};
   if (ojo.quitado) {
     await addEvent(env, o.id, 'edicion', '⛔ Se escaneó para empacar, pero le habían quitado el ✅ LIMA: no se empacó', userId).catch(() => {});
     return { ok: true, ya_salio: `${ojo.quitado}. NO lo empaques.`, ...base, cuenta: await cuentaDia(env, ids, diaIni(dia), 'lima') };
+  }
+  // (21 dic) Es para otro día (lo pidió la clienta o se reprogramó): hoy no se empaca, sale ese día
+  if (ojo.futuro && o.desp !== 'salio') {
+    await addEvent(env, o.id, 'edicion', `📅 Se escaneó para empacar, pero es para el ${o.entrega}: no se empacó`, userId).catch(() => {});
+    return { ok: true, ya_salio: ojo.futuro, ...base, cuenta: await cuentaDia(env, ids, diaIni(dia), 'lima') };
   }
   let ya = o.desp === 'salio';
   const antes = ya ? { at: o.desp_at, por: o.desp_by ? (await env.DB.prepare('SELECT name FROM users WHERE id = ?').bind(o.desp_by).first())?.name || '' : '' } : null;

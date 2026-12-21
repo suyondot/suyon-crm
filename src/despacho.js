@@ -5,6 +5,7 @@
 import { now, sedeCorta, titulo, localDay } from './util.js';
 import { addEvent, cfgOf, formText, shape } from './orders.js';
 import { codigoEmpaque } from './empaque.js';
+import { ajustes, diaEntrega } from './motorizados.js';
 
 const DAY = 864e5;
 // Agendado = pasó por ✅ (Lima: Confirmado; provincia: Validado) y estados siguientes
@@ -60,6 +61,7 @@ function fila(o, store, agendadoAt) {
     enviado_at: o.enviado_at || null,
     guia_creada: !!o.guia_ose,
     agendado_at: agendadoAt || o.created_at,
+    entrega: prov ? null : o.entrega || null,
     qr: o.qr || '',
     etiqueta_at: o.etiqueta_at || null,
     desp: o.desp || '',
@@ -88,22 +90,44 @@ export async function listarDespacho(env, stores, { modo = 'prov', desde, hasta 
      FROM orders o
      WHERE o.store_id IN (${ids.map(() => '?').join(',')}) AND o.modo IN (${modos.map(() => '?').join(',')})
        AND o.status IN (${sts.map(() => '?').join(',')}) AND o.created_at >= ? AND o.created_at < ?
-     ORDER BY o.created_at LIMIT 1500`
-  ).bind(...ids, ...modos, ...sts, atrasDesde - 10 * DAY, fin).all();
+       AND (o.created_at >= ? OR COALESCE(o.entrega, '') >= ?)
+     ORDER BY o.created_at DESC LIMIT 1500`
+  ).bind(...ids, ...modos, ...sts, atrasDesde - (modo === 'lima' ? 25 : 10) * DAY, fin, atrasDesde - 10 * DAY, d0).all();
   const byId = Object.fromEntries(stores.map((s) => [s.id, s]));
+  const aj = modo === 'lima' ? await ajustes(env, ids) : {};
   const lista = [];
   const atras = [];
+  const luego = [];
+  const diaAtras = localDay(atrasDesde, tz);
+  const enAlmacen = (o) => EN_ALMACEN[modo]?.includes(o.status) && !['salio', 'cancelo'].includes(o.desp || '');
   for (const o of results) {
     // (15 dic) Sin evento de agendado se usa cuándo se creó, NO status_at: status_at cambia al registrar la guía
     // o avanzar el rastreo, y un pedido del 11 dic salía como «agendado hoy» (caso #114 Noemi, Jean Sirena)
     const ag = o.ag_at || o.created_at;
+    // (21 dic, pedido de Jordan) Lima: si la clienta pidió otro día (o se reprogramó desde el escáner), el pedido sale en
+    // la lista de ESE día y no en la del día en que se agendó. Antes se imprimía el mismo día y se mezclaba.
+    const nat = modo === 'lima' ? diaEntrega(ag, aj[o.store_id]) : null;
+    const para = modo === 'lima' && /^\d{4}-\d{2}-\d{2}$/.test(o.entrega || '') && o.entrega > nat ? o.entrega : null;
+    if (para) {
+      const f = fila(o, byId[o.store_id], ag);
+      f.para = para;
+      if (para >= d0 && para <= d1) {
+        // Va arriba del todo del día: es de días antes, pero hoy es su día
+        f.para_de = ag;
+        f.agendado_at = Date.parse(`${para}T00:00:00-05:00`) + 60e3;
+        lista.push(f);
+      } else if (para > d1 && enAlmacen(o)) luego.push(f);
+      else if (para < d0 && para >= diaAtras && enAlmacen(o)) atras.push(f);
+      continue;
+    }
     const f = fila(o, byId[o.store_id], ag);
     if (ag >= ini && ag < fin) lista.push(f);
     // De días anteriores: siguen en el almacén y no salieron (falta stock, reprogramado o nunca se escaneó)
-    else if (ag >= atrasDesde && ag < ini && EN_ALMACEN[modo]?.includes(o.status) && !['salio', 'cancelo'].includes(o.desp || '')) atras.push(f);
+    else if (ag >= atrasDesde && ag < ini && enAlmacen(o)) atras.push(f);
   }
   const orden = (a, b) => b.agendado_at - a.agendado_at; // lo más reciente arriba
-  return { lista: lista.sort(orden), atras: atras.sort(orden), desde: d0, hasta: d1 };
+  luego.sort((a, b) => a.para.localeCompare(b.para) || b.agendado_at - a.agendado_at);
+  return { lista: lista.sort(orden), atras: atras.sort(orden), luego, desde: d0, hasta: d1 };
 }
 
 // Cuántos pedidos siguen en el almacén sin etiqueta impresa (para los botones Provincia / Lima)
@@ -112,8 +136,8 @@ export async function porImprimir(env, stores) {
   const ids = stores.map((s) => s.id);
   const { results } = await env.DB.prepare(
     `SELECT modo, COUNT(*) AS n FROM orders WHERE store_id IN (${ids.map(() => '?').join(',')}) AND etiqueta_at IS NULL AND desp IS NULL
-       AND ((modo = 'agencia' AND status = 'validado') OR (modo = 'lima' AND status IN ('confirmado', 'reprogramado'))) AND created_at >= ? GROUP BY modo`
-  ).bind(...ids, now() - 4 * DAY).all();
+       AND ((modo = 'agencia' AND status = 'validado') OR (modo = 'lima' AND status IN ('confirmado', 'reprogramado') AND COALESCE(entrega, '') <= ?)) AND created_at >= ? GROUP BY modo`
+  ).bind(...ids, localDay(now() + DAY, 'America/Lima'), now() - 4 * DAY).all();
   const n = Object.fromEntries(results.map((r) => [r.modo, r.n]));
   return { prov: n.agencia || 0, lima: n.lima || 0 };
 }
@@ -253,6 +277,19 @@ export async function marcarDespacho(env, stores, b, userId) {
   if (!o) return { error: 'No encontré ese pedido.' };
   const estado = b.estado && DESP[b.estado] ? b.estado : '';
   const nota = String(b.nota || '').trim().slice(0, 200);
+  // (21 dic, pedido de Jordan) Lima «📅 Reprogramado» con el día que pidió la clienta: el pedido pasa a ese día (sale en
+  // la lista de etiquetas, en el empaque y en la hoja de ese día) y se quita la marca para que ese día se empaque normal
+  if (estado === 'reprog' && o.modo !== 'agencia' && /^\d{4}-\d{2}-\d{2}$/.test(b.dia || '')) {
+    const hoy = localDay(now(), 'America/Lima');
+    if (b.dia <= hoy) return { error: 'Elige un día desde mañana.' };
+    if (b.dia > localDay(now() + 45 * DAY, 'America/Lima')) return { error: 'Ese día está muy lejos (máximo 45 días).' };
+    const t = now();
+    await env.DB.prepare('UPDATE orders SET entrega = ?, desp = NULL, desp_at = NULL, desp_by = NULL, desp_nota = NULL, updated_at = ? WHERE id = ?').bind(b.dia, t, o.id).run();
+    await env.DB.prepare('DELETE FROM moto_viajes WHERE order_id = ? AND dia >= ? AND dia < ? AND resultado IS NULL').bind(o.id, hoy, b.dia).run().catch(() => {});
+    const dTxt = new Date(`${b.dia}T12:00:00-05:00`).toLocaleDateString('es-PE', { timeZone: 'America/Lima', weekday: 'long', day: 'numeric', month: 'short' });
+    await addEvent(env, o.id, 'edicion', `📅 Despacho: reprogramado para el ${dTxt}${nota ? ` (${nota})` : ''}: sale ese día`, userId).catch(() => {});
+    return { ok: true, para: b.dia, para_txt: dTxt, pedido: fila({ ...o, entrega: b.dia, desp: null, desp_at: null, desp_nota: null }, st) };
+  }
   await env.DB.prepare('UPDATE orders SET desp = ?, desp_at = ?, desp_by = ?, desp_nota = ?, updated_at = ? WHERE id = ?')
     .bind(estado || null, estado ? now() : null, estado ? userId : null, estado ? nota || null : null, now(), o.id).run();
   await addEvent(env, o.id, 'edicion', estado ? `📦 Despacho: ${DESP[estado]}${nota ? ` (${nota})` : ''}` : '📦 Despacho: se quitó la marca', userId).catch(() => {});

@@ -5,6 +5,7 @@ import { sendText } from './whatsapp.js';
 import { entregaDia, loadSettings, sedeValida } from './bot.js';
 import { onOrderCreated, setOrderStatus, aLaHora } from './automations.js';
 import { diaTexto } from './fecha.js';
+import { ajustes, diaEntrega } from './motorizados.js';
 
 // Lo que completó la asesora en la ventanita de ✅ PROVINCIA (DNI, nombre, agencia…) manda sobre el formulario
 export function aplicarFix(v) {
@@ -34,7 +35,44 @@ async function formLimaNuevo(env, chatId, o) {
   return lima ? f : null;
 }
 
+// (21 dic, pedido de Jordan) Si la clienta pidió su pedido para otro día (el bot lo guardó en fecha_entrega), el pedido
+// queda para ESE día aunque la asesora lo agende sin leer: sale en las etiquetas, el empaque y la hoja de ese día.
+// Devuelve también «para» (el día) para avisarle a la asesora.
 export async function pedidoAlAgendar(env, store, chatId, zona, userId) {
+  const r = await pedidoAlAgendar0(env, store, chatId, zona, userId);
+  if (zona !== 'lima' || !r?.id) return r;
+  try {
+    const o = await env.DB.prepare('SELECT id, modo, entrega, status FROM orders WHERE id = ?').bind(r.id).first();
+    if (!o || o.modo === 'agencia') return r;
+    const ch = await env.DB.prepare('SELECT bot_vars FROM chats WHERE id = ?').bind(chatId).first();
+    let fe = null;
+    try {
+      fe = JSON.parse(ch?.bot_vars || '{}').fecha_entrega || null;
+    } catch {}
+    // Si la asesora escribió «📅 PARA EL LUNES 21…» en el formulario, manda eso
+    const fm = await env.DB.prepare("SELECT body FROM messages WHERE chat_id = ? AND direction = 'out' AND body LIKE '%Pedido:%' AND (body LIKE '%Cantidad%' OR body LIKE '%Monto total%') ORDER BY id DESC LIMIT 1").bind(chatId).first();
+    const ff = fm?.body ? varsFromForm(fm.body).fecha_entrega : null;
+    if (ff) fe = ff;
+    const tz = store.timezone || 'America/Lima';
+    const hoy = localDay(now(), tz);
+    let ent = /^\d{4}-\d{2}-\d{2}$/.test(o.entrega || '') ? o.entrega : null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fe || '') && fe > hoy && fe !== ent) {
+      await env.DB.prepare('UPDATE orders SET entrega = ?, updated_at = ? WHERE id = ?').bind(fe, now(), o.id).run();
+      await addEvent(env, o.id, 'edicion', `📅 La clienta lo pidió para el ${fe.split('-').reverse().join('/')}: sale ese día`, userId).catch(() => {});
+      ent = fe;
+    }
+    const aj = await ajustes(env, [store.id]);
+    if (ent && ent > diaEntrega(now(), aj[store.id] || {})) {
+      r.para = ent;
+      r.para_txt = new Date(`${ent}T12:00:00-05:00`).toLocaleDateString('es-PE', { timeZone: 'America/Lima', weekday: 'long', day: 'numeric', month: 'short' });
+    }
+  } catch (e) {
+    console.error('para', e);
+  }
+  return r;
+}
+
+async function pedidoAlAgendar0(env, store, chatId, zona, userId) {
   const open = await env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND status NOT IN ('cancelado') AND created_at > ? ORDER BY id DESC LIMIT 1").bind(chatId, now() - 7 * 864e5).first();
   if (open) {
     // El pedido que creó la IA (🟡 Terminar de agendar) pasa a agendado: Lima → Confirmado, Shalom → Validado

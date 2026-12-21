@@ -3,6 +3,7 @@ import { now, clip, fail, localDay, titulo, sedeCorta } from './util.js';
 import { codigoEmpaque, lineaEmpaque } from './empaque.js';
 import { colorsOf, tallaOf } from './catalogo.js';
 import { entregaDia, loadSettings } from './bot.js';
+import { diaTexto } from './fecha.js';
 
 export const MODOS = {
   lima: 'Contraentrega Lima',
@@ -527,6 +528,19 @@ export function varsFromForm(text) {
   // «Pedido: Leggins Cargo ✨» → solo el nombre (sin emojis); si no queda texto, no cuenta
   if (out.producto) out.producto = out.producto.replace(/[^\p{L}\p{N} .\-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 80);
   if (!out.producto) delete out.producto;
+  // (21 dic) «📅 PARA EL LUNES 21 DE DICIEMBRE» (o «Para el 21 de diciembre») → fecha_entrega
+  const pf = String(text || '').match(/para\s+el\s+(?:[a-záéíóúñ]+\s+)?(\d{1,2})\s+de\s+([a-záéíóú]+)/i);
+  if (pf && /📅|^\s*para\s+el/im.test(text)) {
+    const mes = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'].indexOf(pf[2].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace('setiembre', 'septiembre'));
+    const dd = Number(pf[1]);
+    if (mes >= 0 && dd >= 1 && dd <= 31) {
+      const hoy = localDay(now(), 'America/Lima');
+      let y = Number(hoy.slice(0, 4));
+      let f = `${y}-${String(mes + 1).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+      if (f < hoy && hoy.slice(5, 7) === '12' && mes < 2) f = `${++y}-${f.slice(5)}`;
+      if (f >= hoy) out.fecha_entrega = f;
+    }
+  }
   return out;
 }
 
@@ -566,7 +580,10 @@ export function formText(d, cfg) {
   // Lima con el distrito al lado («Envío para: Lima - Los Olivos»)
   const dest = d.modo === 'ce_prov' && d.ciudad ? titulo(d.ciudad) : `Lima${String(d.distrito || '').trim() ? ` - ${titulo(String(d.distrito).trim())}` : ''}`;
   const lugar = [d.direccion, d.distrito, d.modo === 'ce_prov' ? d.ciudad : null].filter((x) => String(x || '').trim()).map(titulo).join(', ');
-  return [`Envío para: ${dest} 📦`, '', `➡️ Nombre: ${titulo(d.nombre || '')}`, `➡️ CEL: ${String(d.celular || '').replace(/^51(?=9\d{8}$)/, '')}`, `➡️ Dirección: ${lugar}`, '', pedido, '', `Monto total: ${money(d.total)}`, ...empaque].join('\n');
+  // (21 dic, pedido de Jordan) La clienta lo pidió para otro día: va arriba, bien visible, para que no se confundan
+  const hoyL = localDay(now(), 'America/Lima');
+  const para = /^\d{4}-\d{2}-\d{2}$/.test(d.entrega || '') && d.entrega > hoyL ? [`📅 PARA EL ${diaTexto(d.entrega).replace(/^el /, '').toUpperCase()}`, ''] : [];
+  return [...para, `Envío para: ${dest} 📦`, '', `➡️ Nombre: ${titulo(d.nombre || '')}`, `➡️ CEL: ${String(d.celular || '').replace(/^51(?=9\d{8}$)/, '')}`, `➡️ Dirección: ${lugar}`, '', pedido, '', `Monto total: ${money(d.total)}`, ...empaque].join('\n');
 }
 
 // Borrador desde la conversación: lo que guardó el bot + el chat

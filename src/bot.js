@@ -1662,6 +1662,16 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
       return nuevo === t ? m : { ...m, texto: nuevo };
     });
   }
+  // (21 dic, pedido de Jordan) La clienta pidió su pedido para otro día: el formulario de Lima lo dice arriba, así la
+  // asesora que lo copia al grupo no se confunde
+  if (sendIt && Array.isArray(reply.mensajes) && /^\d{4}-\d{2}-\d{2}$/.test(vars.fecha_entrega || '') && vars.fecha_entrega > localDay(now(), store.timezone || 'America/Lima')) {
+    const linea = `📅 PARA EL ${diaTexto(vars.fecha_entrega).replace(/^el /, '').toUpperCase()}`;
+    reply.mensajes = reply.mensajes.map((m) => {
+      const t = String(m.texto || '');
+      if (!/env[ií]o\s+para\s*:\s*lima/i.test(t) || !/Pedido:/i.test(t) || /📅\s*PARA EL/i.test(t)) return m;
+      return { ...m, texto: `${linea}\n\n${t}` };
+    });
+  }
   // Clienta de Lima con cobertura: si la IA dijo el día pero se olvidó el horario, se agrega (caso real Sally 8 dic)
   if (sendIt && horarioLima && Array.isArray(reply.mensajes)) {
     const txts = reply.mensajes.map((m) => String(m.texto || ''));
