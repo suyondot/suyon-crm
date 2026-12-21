@@ -204,7 +204,13 @@ function dia_(dia) {
   sh.getRange(2, 2).setValue(d.titulo).setFontWeight('bold').setFontSize(13);
   sh.getRange(2, 5).setValue('Actualizado: ' + Utilities.formatDate(new Date(d.hecho), 'America/Lima', 'h:mm a')).setFontColor('#888888');
   let col = 2;
+  // La hoja nueva trae 26 columnas: se agregan las que falten para las tablas lado a lado
+  const asegurar = function (nFilas) {
+    if (sh.getMaxColumns() < col + 8) sh.insertColumnsAfter(sh.getMaxColumns(), col + 8 - sh.getMaxColumns());
+    if (sh.getMaxRows() < nFilas + 8) sh.insertRowsAfter(sh.getMaxRows(), nFilas + 8 - sh.getMaxRows());
+  };
   const bloque = function (titulo, color, filas, conTarifa) {
+    asegurar(filas.length);
     const cab = ['Distrito', 'Cliente', 'Pedido', 'Precio', 'Tarifa', 'Nota', 'id'];
     sh.getRange(3, col, 1, 6).merge().setValue(titulo).setBackground(color).setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center');
     sh.getRange(4, col, 1, 7).setValues([cab]).setBackground(color).setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center');
@@ -230,6 +236,7 @@ function dia_(dia) {
   };
   const ag = d.agendados || [];
   if (ag.length) {
+    asegurar(ag.length);
     const color = '#b26a00';
     sh.getRange(3, col, 1, 6).merge().setValue('AGENDADOS · ' + ag.length + ' · elige el motorizado ▼').setBackground(color).setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center');
     sh.getRange(4, col, 1, 7).setValues([['Distrito', 'Cliente', 'Pedido', 'Precio', 'Despacho', 'Motorizado', 'id']]).setBackground(color).setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center');
