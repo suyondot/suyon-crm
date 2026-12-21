@@ -6,7 +6,7 @@ import { now, localDay } from './util.js';
 import { grupoDe } from './shalompro.js';
 import { loteLima, impresasLima, listaMotos } from './motorizados.js';
 import { codigoEmpaque } from './empaque.js';
-import { cfgOf } from './orders.js';
+import { cfgOf, addEvent } from './orders.js';
 
 const DIAS = ['DOMINGO', 'LUNES', 'MARTES', 'MIÉRCOLES', 'JUEVES', 'VIERNES', 'SÁBADO'];
 const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SET', 'OCT', 'NOV', 'DIC'];
@@ -53,6 +53,9 @@ export async function datosSheet(env, companyId, dia) {
   const sinMoto = despachados.filter((x) => !conMoto.has(x.order_id)).map(fila).sort(porDistrito);
   const noSalen = imp.filter((x) => (x.desp && x.desp !== 'salio') || x.status === 'cancelado').map((x) => ({ ...fila(x), nota: x.status === 'cancelado' ? 'Canceló' : { stock: 'Falta stock', cancelo: 'Canceló', reprog: 'Reprogramado' }[x.desp] || x.desp }));
   const porDespachar = imp.filter((x) => !x.desp && x.status !== 'cancelado').map(fila).sort(porDistrito);
+  // (21 dic, pedido de Jordan) Todo lo agendado para ese día que todavía no tiene motorizado, con su estado de empaque:
+  // en la hoja se elige Smith o Víctor en la columna «Motorizado» y vuelve a Control Total
+  const agendados = filas.filter((x) => !x.moto_id && !(x.desp && x.desp !== 'salio')).map((x) => ({ ...fila(x), despacho: estadoDesp(x) })).sort(porDistrito);
   // Para otro día: pedidos de Lima que la clienta pidió (o se reprogramaron) para un día después de este
   const ids = stores.map((s) => s.id);
   const byId = Object.fromEntries(stores.map((s) => [s.id, s]));
@@ -84,23 +87,91 @@ export async function datosSheet(env, companyId, dia) {
     no_salen: noSalen,
     otro_dia: Object.entries(otroDia).map(([titulo, filas]) => ({ titulo, filas })),
     impresos: imp.length,
+    agendados,
+    motos_nombres: motos.filter((m) => m.activo).map((m) => m.nombre),
   };
+}
+
+function estadoDesp(x) {
+  if (x.status === 'cancelado') return 'Canceló';
+  if (x.desp === 'salio') return 'EMPACADO';
+  if (x.desp) return { stock: 'Falta stock', cancelo: 'Canceló', reprog: 'Reprogramado' }[x.desp] || x.desp;
+  return x.etiqueta_at ? 'FALTA EMPACAR' : 'FALTA IMPRIMIR';
+}
+
+const sinTilde = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+// La hoja eligió (o quitó) el motorizado de un pedido de Lima
+export async function asignarDesdeHoja(env, companyId, b) {
+  const stores = await tiendasDe(env, companyId);
+  const ids = stores.map((s) => s.id);
+  const id = Number(b.id) || 0;
+  if (!id || !ids.length) return { error: 'Pedido no válido.' };
+  const o = await env.DB.prepare(`SELECT * FROM orders WHERE id = ? AND store_id IN (${ph(ids)})`).bind(id, ...ids).first();
+  if (!o) return { error: 'Ese pedido no es de tus tiendas.' };
+  if (o.modo !== 'lima') return { error: 'Es de provincia: no va con motorizado.' };
+  if (['cancelado', 'entregado'].includes(o.status)) return { error: o.status === 'cancelado' ? 'Está cancelado.' : 'Ya fue entregado.' };
+  const dia = okDia(b.dia) ? b.dia : localDay(now(), 'America/Lima');
+  const v = await env.DB.prepare('SELECT v.*, m.nombre AS moto FROM moto_viajes v LEFT JOIN motorizados m ON m.id = v.moto_id WHERE v.order_id = ? AND v.dia = ?').bind(o.id, dia).first();
+  const t = now();
+  if (!sinTilde(b.moto)) {
+    if (!v) return { ok: true };
+    await env.DB.prepare('DELETE FROM moto_viajes WHERE id = ?').bind(v.id).run();
+    await env.DB.prepare('UPDATE orders SET moto_id = NULL, updated_at = ? WHERE id = ? AND moto_id = ?').bind(t, o.id, v.moto_id).run();
+    await addEvent(env, o.id, 'edicion', '🛵 Se quitó el motorizado (desde la hoja de Google)').catch(() => {});
+    return { ok: true };
+  }
+  const moto = (await listaMotos(env, stores)).find((m) => sinTilde(m.nombre) === sinTilde(b.moto));
+  if (!moto) return { error: `No hay un motorizado llamado ${b.moto}.` };
+  if (v?.moto_id === moto.id) return { ok: true, ya: true };
+  if (v) await env.DB.prepare('UPDATE moto_viajes SET moto_id = ?, created_at = ? WHERE id = ?').bind(moto.id, t, v.id).run();
+  else await env.DB.prepare('INSERT INTO moto_viajes (order_id, store_id, moto_id, dia, created_at) VALUES (?, ?, ?, ?, ?)').bind(o.id, o.store_id, moto.id, dia, t).run();
+  await env.DB.prepare('UPDATE orders SET moto_id = ?, updated_at = ? WHERE id = ?').bind(moto.id, t, o.id).run();
+  await addEvent(env, o.id, 'edicion', `🛵 Va con ${moto.nombre}${v ? ` (antes ${v.moto || 'otro'})` : ''} · desde la hoja de Google`).catch(() => {});
+  return { ok: true, moto: moto.nombre, aviso: o.desp === 'salio' ? null : 'Todavía no está empacado' };
 }
 
 // Código del Apps Script que se pega en la hoja (Extensiones → Apps Script)
 export function scriptSheet(url) {
-  return `// Control Total → esta hoja. Arma una pestaña por día con la lista de cada motorizado.
-// Se actualiza sola cada 5 minutos. Las columnas Tarifa y Nota que escribas a mano se conservan.
+  return `// Control Total → esta hoja. Arma una pestaña por día: los AGENDADOS (con su estado de empaque) y la lista de
+// cada motorizado. Se actualiza sola cada 5 minutos. En «Motorizado» se elige Smith, Víctor… y la fila pasa a su
+// tabla (y a Control Total). Las columnas Tarifa y Nota que escribas a mano se conservan.
 const URL_CT = '${url}';
 const COLORES = ['#1f4e9c', '#1f6b3a', '#8a3b12', '#6b2c7a', '#0f6e6e', '#7a5a12'];
 
 function instalar() {
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('actualizar').timeBased().everyMinutes(5).create();
+  ScriptApp.newTrigger('alEditar').forSpreadsheet(SpreadsheetApp.getActive()).onEdit().create();
   actualizar();
 }
 
+// Al elegir Smith, Víctor… en la columna «Motorizado» se lo dice a Control Total y la fila pasa a su tabla
+function alEditar(e) {
+  if (!e || !e.range || e.range.getNumRows() !== 1 || e.range.getNumColumns() !== 1) return;
+  const sh = e.range.getSheet();
+  const fila = e.range.getRow();
+  const col = e.range.getColumn();
+  if (fila < 5 || String(sh.getRange(4, col).getValue()) !== 'Motorizado') return;
+  const id = sh.getRange(fila, col + 1).getValue();
+  const dia = String(sh.getRange(1, 1).getValue() || '');
+  if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(dia)) return;
+  const r = UrlFetchApp.fetch(URL_CT + '/asignar', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    payload: JSON.stringify({ id: id, moto: e.value || '', dia: dia }) });
+  let j = {};
+  try { j = JSON.parse(r.getContentText()); } catch (er) {}
+  if (j.error) { e.range.setNote('⚠️ ' + j.error); return; }
+  const lock = LockService.getScriptLock();
+  if (lock.tryLock(20000)) { try { dia_(dia); } finally { lock.releaseLock(); } }
+}
+
 function actualizar() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return;
+  try { actualizar_(); } finally { lock.releaseLock(); }
+}
+
+function actualizar_() {
   const ayer = Utilities.formatDate(new Date(Date.now() - 864e5), 'America/Lima', 'yyyy-MM-dd');
   const hoy = Utilities.formatDate(new Date(), 'America/Lima', 'yyyy-MM-dd');
   const hora = Number(Utilities.formatDate(new Date(), 'America/Lima', 'H'));
@@ -112,7 +183,7 @@ function dia_(dia) {
   const r = UrlFetchApp.fetch(URL_CT + '?dia=' + dia, { muteHttpExceptions: true });
   if (r.getResponseCode() !== 200) throw new Error('Control Total respondió ' + r.getResponseCode() + ': ' + r.getContentText().slice(0, 200));
   const d = JSON.parse(r.getContentText());
-  const tieneAlgo = d.motos.some(function (g) { return g.filas.length; }) || d.sin_moto.length || d.impresos;
+  const tieneAlgo = d.motos.some(function (g) { return g.filas.length; }) || d.sin_moto.length || d.impresos || (d.agendados || []).length;
   const ss = SpreadsheetApp.getActive();
   let sh = ss.getSheetByName(d.titulo);
   if (!sh && !tieneAlgo) return;
@@ -121,13 +192,14 @@ function dia_(dia) {
   if (sh) {
     const v = sh.getDataRange().getValues();
     for (let i = 0; i < v.length; i++) for (let j = 0; j + 6 < v[i].length; j++) {
-      if (v[i][j + 6] && /^id/.test(String((v[3] || [])[j + 6] || ''))) manual[v[i][j + 6]] = [v[i][j + 4], v[i][j + 5]];
+      if (v[i][j + 6] && /^id/.test(String((v[3] || [])[j + 6] || '')) && String((v[3] || [])[j + 4]) === 'Tarifa') manual[v[i][j + 6]] = [v[i][j + 4], v[i][j + 5]];
     }
     sh.clear();
-    sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart();
+    sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart().clearDataValidations().clearNote();
   } else {
     sh = ss.insertSheet(d.titulo, 0);
   }
+  sh.getRange(1, 1).setValue(d.dia).setFontColor('#ffffff');
   sh.getRange(2, 2).setValue(d.titulo).setFontWeight('bold').setFontSize(13);
   sh.getRange(2, 5).setValue('Actualizado: ' + Utilities.formatDate(new Date(d.hecho), 'America/Lima', 'h:mm a')).setFontColor('#888888');
   let col = 2;
@@ -155,11 +227,27 @@ function dia_(dia) {
     sh.setColumnWidth(col, 120); sh.setColumnWidth(col + 1, 95); sh.setColumnWidth(col + 2, 170); sh.setColumnWidth(col + 3, 55); sh.setColumnWidth(col + 4, 55); sh.setColumnWidth(col + 5, 110);
     col += 8;
   };
+  const ag = d.agendados || [];
+  if (ag.length) {
+    const color = '#b26a00';
+    sh.getRange(3, col, 1, 6).merge().setValue('AGENDADOS · ' + ag.length + ' · elige el motorizado ▼').setBackground(color).setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center');
+    sh.getRange(4, col, 1, 7).setValues([['Distrito', 'Cliente', 'Pedido', 'Precio', 'Despacho', 'Motorizado', 'id']]).setBackground(color).setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center');
+    sh.getRange(5, col, ag.length, 7).setValues(ag.map(function (x) { return [x.distrito, x.cliente, x.pedido, x.precio, x.despacho, '', x.id]; })).setHorizontalAlignment('center').setFontSize(10);
+    ag.forEach(function (x, i) {
+      sh.getRange(5 + i, col + 4).setBackground(x.despacho === 'EMPACADO' ? '#d9f2e1' : /^FALTA/.test(x.despacho) ? '#fff1cc' : '#fbdcdc');
+    });
+    if ((d.motos_nombres || []).length) {
+      const regla = SpreadsheetApp.newDataValidation().requireValueInList(d.motos_nombres, true).setAllowInvalid(false).build();
+      sh.getRange(5, col + 5, ag.length, 1).setDataValidation(regla).setBackground('#fffbe6');
+    }
+    sh.getRange(4, col, ag.length + 1, 6).setBorder(true, true, true, true, true, true, '#999999', SpreadsheetApp.BorderStyle.SOLID);
+    sh.hideColumns(col + 6);
+    sh.setColumnWidth(col, 120); sh.setColumnWidth(col + 1, 95); sh.setColumnWidth(col + 2, 170); sh.setColumnWidth(col + 3, 55); sh.setColumnWidth(col + 4, 110); sh.setColumnWidth(col + 5, 110);
+    col += 8;
+  }
   d.motos.forEach(function (g, i) {
     bloque(g.nombre.toUpperCase() + ' · ' + g.filas.length, COLORES[i % COLORES.length], g.filas, true);
   });
-  if (d.sin_moto.length) bloque('LISTOS SIN MOTORIZADO · ' + d.sin_moto.length, '#b26a00', d.sin_moto, false);
-  if (d.por_despachar.length) bloque('IMPRESOS SIN DESPACHAR · ' + d.por_despachar.length, '#777777', d.por_despachar, false);
   if (d.no_salen.length) bloque('NO SALEN · ' + d.no_salen.length, '#a52a2a', d.no_salen, false);
   d.otro_dia.forEach(function (g) { bloque('PARA EL ' + g.titulo + ' · ' + g.filas.length, '#5b2333', g.filas, false); });
   sh.setFrozenRows(4);

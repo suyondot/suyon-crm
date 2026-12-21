@@ -1968,6 +1968,34 @@ try {
     assert.ok(pl.titulo && Array.isArray(pl.motos), JSON.stringify(pl).slice(0, 300));
     assert.ok(pl.otro_dia.some((g) => g.filas.some((x) => x.id === p.id)), JSON.stringify(pl.otro_dia));
     assert.equal((await fetch(`${BASE}${camino.replace(/[a-z0-9]+$/, 'x'.repeat(20))}`)).status, 403);
+    // La hoja muestra los AGENDADOS con su estado de empaque y desde la hoja se elige el motorizado
+    {
+      const mh = await call('POST', '/api/motos', { nombre: 'Hoja Prueba' });
+      const p3 = await nuevo('Karina Hoja Ruiz');
+      let dh = null;
+      let ph = null;
+      for (let k = 0; k < 4 && !dh; k++) {
+        const dk = new Date(Date.now() + k * 864e5 - 5 * 3600e3).toISOString().slice(0, 10);
+        ph = await (await fetch(`${BASE}${camino}?dia=${dk}`)).json();
+        if ((ph.agendados || []).some((x) => x.id === p3.id)) dh = dk;
+      }
+      assert.ok(dh, 'sale en agendados ' + JSON.stringify(ph).slice(0, 300));
+      assert.equal(ph.agendados.find((x) => x.id === p3.id).despacho, 'FALTA IMPRIMIR');
+      assert.ok(ph.motos_nombres.includes('Hoja Prueba'));
+      const post = (b) => fetch(`${BASE}${camino}/asignar`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json());
+      assert.match((await post({ id: p3.id, moto: 'Nadie', dia: dh })).error || '', /No hay un motorizado/);
+      const as = await post({ id: p3.id, moto: 'hoja prueba', dia: dh });
+      assert.ok(as.ok && as.moto === 'Hoja Prueba', JSON.stringify(as));
+      ph = await (await fetch(`${BASE}${camino}?dia=${dh}`)).json();
+      assert.ok(!ph.agendados.some((x) => x.id === p3.id));
+      assert.ok(ph.motos.find((g) => g.nombre === 'Hoja Prueba').filas.some((x) => x.id === p3.id));
+      assert.ok((await post({ id: p3.id, moto: '', dia: dh })).ok);
+      ph = await (await fetch(`${BASE}${camino}?dia=${dh}`)).json();
+      assert.ok(ph.agendados.some((x) => x.id === p3.id), 'quitado vuelve a agendados');
+      assert.equal((await fetch(`${BASE}${camino.replace(/[a-z0-9]+$/, 'x'.repeat(20))}/asignar`, { method: 'POST', body: '{}' })).status, 403);
+      await call('POST', '/api/motos', { id: mh.id, nombre: 'Hoja Prueba', activo: false });
+      await call('DELETE', `/api/pedidos/${p3.id}`);
+    }
     // 🚫 Rechazó en puerta → no se le escribe
     await call('POST', '/api/motos/resultado', { order_id: p.id, store_id: store.id, estado: '' });
     n0 = toWa().length;

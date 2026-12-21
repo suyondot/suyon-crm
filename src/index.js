@@ -23,7 +23,7 @@ import { guiasEnFila } from './crearguias.js';
 import { guiasPorChat } from './envios.js';
 import { instalarEnvoltura, olvidarMemo } from './dbwrap.js';
 import { metaAdsCron } from './metaads.js';
-import { datosSheet } from './planilla-sheet.js';
+import { datosSheet, asignarDesdeHoja } from './planilla-sheet.js';
 
 const app = new Hono();
 
@@ -135,6 +135,15 @@ app.get('/planilla/:companyId/:key', async (c) => {
   const q = c.req.query('dia');
   const dia = /^\d{4}-\d{2}-\d{2}$/.test(q || '') ? q : new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
   return c.json(await datosSheet(c.env, id, dia));
+});
+// La hoja eligió el motorizado (Smith, Víctor…) de un pedido de Lima
+app.post('/planilla/:companyId/:key/asignar', async (c) => {
+  const id = Number(c.req.param('companyId')) || 0;
+  const key = String(c.req.param('key') || '');
+  const row = key.length >= 16 ? await c.env.DB.prepare('SELECT planilla_key FROM companies WHERE id = ?').bind(id).first() : null;
+  if (!row?.planilla_key || row.planilla_key !== key) return c.json({ error: 'Enlace no válido' }, 403);
+  const b = await c.req.json().catch(() => ({}));
+  return c.json(await asignarDesdeHoja(c.env, id, b));
 });
 
 /* ---------- Webhook de Meta ---------- */
