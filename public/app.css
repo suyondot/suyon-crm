@@ -1901,6 +1901,10 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 #iaAlert .iatxt { display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 1.35; }
 #iaAlert .iatxt b { font-size: 15px; }
 #iaAlert .iaacts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+#topeAlert { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 951; width: min(720px, calc(100vw - 24px)); border-radius: 12px; padding: 10px 14px; box-shadow: 0 10px 30px rgba(0,0,0,.25); color: #2b2220; background: #fde8e8; border: 2px solid #c62828; }
+#topeAlert .iatxt { display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 1.35; }
+#topeAlert .iaacts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+#topeAlert .iab { border: 1px solid #7A1F35; background: #7A1F35; color: #fff; border-radius: 9px; padding: 7px 12px; font-weight: 700; font-size: 13px; cursor: pointer; }
 #iaAlert.ia-caido { background: #fde8e8; border: 2px solid #c62828; }
 #iaAlert.ia-bajo { background: #fff3e0; border: 2px solid #ef8a00; }
 #iaAlert.ia-recargo { background: #e8f4fd; border: 2px solid #2b78c5; }

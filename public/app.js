@@ -2014,6 +2014,7 @@ async function poll() {
   try {
     const s = await api('GET', '/sync');
     pintarIA(s.ia);
+    pintarTopes(s.topes);
     let changed = false;
     let newUnread = false;
     for (const st of s.stores) {
@@ -3624,6 +3625,56 @@ function iaAviso(title, body) {
     else new Notification(title, opt);
   }).catch(() => {});
 }
+// Tienda que llegó a su tope diario de IA: la IA responde «Estamos validando» a todas hasta mañana.
+// Franja para el dueño con «Subir tope»; los chats que se quedaron esperando vuelven solos al bot (rescate cada 5 min).
+const topeSubido = new Map();
+let topeVisto = '';
+function pintarTopes(topes) {
+  const lista = (topes || []).filter((t) => !(topeSubido.get(t.id) > Date.now()));
+  let box = document.getElementById('topeAlert');
+  if (!lista.length) {
+    box?.remove();
+    topeVisto = '';
+    return;
+  }
+  const k = lista.map((t) => t.id + ':' + t.cap).join(',');
+  if (k !== topeVisto) {
+    if (topeVisto === '' || lista.some((t) => !topeVisto.includes(t.id + ':'))) {
+      ding();
+      iaAviso('🚨 Una tienda llegó a su tope de IA', `${lista.map((t) => t.name).join(', ')}: el bot está respondiendo «Estamos validando». Sube el tope.`);
+    }
+    topeVisto = k;
+  }
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'topeAlert';
+    document.body.appendChild(box);
+    box.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-topeup]');
+      if (!b) return;
+      const id = Number(b.dataset.topeup);
+      const cap = Number(b.dataset.cap);
+      b.disabled = true;
+      b.textContent = 'Subiendo…';
+      try {
+        await api('PATCH', `/stores/${id}/bot/settings`, { ia_daily_cap: cap });
+        topeSubido.set(id, Date.now() + 3 * 60e3);
+        toast(`✅ Tope subido a US$${cap}. Los chats que se quedaron en «Estamos validando» vuelven solos al bot en unos minutos.`, 8000);
+        pintarTopes(topes);
+      } catch (err) {
+        toast(err.message, 7000);
+        b.disabled = false;
+        b.textContent = `Subir a US$${cap}`;
+      }
+    });
+  }
+  box.className = 'ia-caido';
+  box.innerHTML = `<div class="iatxt"><b>🚨 El bot dejó de contestar en ${lista.length > 1 ? 'estas tiendas' : esc(lista[0].name)}</b><span>Llegó al tope de gasto de IA de hoy. Las clientas reciben «Estamos validando tu consulta». Sube el tope: los chats que se quedaron esperando se reactivan solos.</span>${lista.map((t) => {
+    const nuevo = Math.max(10, Math.ceil(t.cap * 2));
+    return `<div class="iaacts"><span style="align-self:center">${lista.length > 1 ? `<b>${esc(t.name)}</b> · ` : ''}gastó US$${t.cost.toFixed(2)} de US$${t.cap}</span><button class="iab iab1" data-topeup="${t.id}" data-cap="${nuevo}">Subir a US$${nuevo}</button></div>`;
+  }).join('')}</div>`;
+}
+
 function pintarIA(ia) {
   iaUltimo = ia || null;
   let box = document.getElementById('iaAlert');

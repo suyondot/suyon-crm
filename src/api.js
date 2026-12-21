@@ -1025,7 +1025,25 @@ api.get('/sync', async (c) => {
     }
     if (pc.v) ia = { caido: est.caido.at, equipo: true };
   }
-  return c.json({ t: now(), ia, stores: stores.map((s) => ({ id: s.id, rev: s.rev, unread: unread[s.id] || 0, avisos: avisos[s.id] || 0, status: s.status })) });
+  // Tiendas que llegaron a su tope diario de IA (solo dueño y dueño de tienda; 60 s en memoria):
+  // con el tope lleno la IA responde «Estamos validando» a todas → franja para subirlo.
+  let topes;
+  const jefeIds = stores.filter((s) => s.role === 'dueno' || s.role === 'tienda').map((s) => s.id);
+  if (jefeIds.length) {
+    const tk = 'tope:' + jefeIds.join(',');
+    let tc = SYNC_COUNTS.get(tk);
+    if (!tc || now() - tc.t > 60000) {
+      const { results: tp } = await c.env.DB.prepare(
+        `SELECT s.id, s.name, s.timezone, b.ia_daily_cap AS cap, u.cost, u.day FROM stores s JOIN bot_settings b ON b.store_id = s.id
+           JOIN ia_usage u ON u.store_id = s.id AND u.day >= ?
+         WHERE s.id IN (${inList(jefeIds.length)}) AND b.bot_on = 1 AND b.ia_daily_cap > 0 AND u.cost >= b.ia_daily_cap`
+      ).bind(localDay(now() - 864e5, 'America/Lima'), ...jefeIds).all().catch(() => ({ results: [] }));
+      tc = { t: now(), v: tp.filter((r) => r.day === localDay(now(), r.timezone || 'America/Lima')).map((r) => ({ id: r.id, name: r.name, cap: r.cap, cost: Math.round(r.cost * 100) / 100 })) };
+      SYNC_COUNTS.set(tk, tc);
+    }
+    if (tc.v.length) topes = tc.v;
+  }
+  return c.json({ t: now(), ia, topes, stores: stores.map((s) => ({ id: s.id, rev: s.rev, unread: unread[s.id] || 0, avisos: avisos[s.id] || 0, status: s.status })) });
 });
 
 async function attachLabels(db, chats) {
