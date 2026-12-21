@@ -3617,8 +3617,13 @@ try {
         assert.equal(fl.apellido, 'Moto Prueba');
         assert.match(fl.pedido, /2 Pantalón formal: 2 M Negro/);
         assert.ok(tb.motos.some((m) => m.nombre === 'Smith'), 'nombre con mayúscula');
-        assert.match((await call('POST', '/api/motos/asignar', { code: qrL, moto_id: smith.id, dia })).aviso || '', /NO está empacado/);
         assert.ok((await call('GET', `/api/despacho/lima-empaque?dia=${dia}`)).filas.some((x) => x.order_id === lid));
+        // Pasar el QR para un motorizado sin empacar: lo cuenta como empacado y lo asigna (21 dic)
+        const a0 = await call('POST', '/api/motos/asignar', { code: qrL, moto_id: smith.id, dia });
+        assert.ok(a0.ok && a0.empaco && a0.moto === 'Smith', JSON.stringify(a0));
+        await call('POST', '/api/motos/quitar', { order_id: lid, dia }).catch(() => {});
+        const um = await call('POST', '/api/despacho/marcar', { order_id: lid, store_id: fl.store_id, estado: '' });
+        assert.ok(um.ok, JSON.stringify(um));
         const e1 = await call('POST', '/api/despacho/empacar', { code: qrL });
         assert.ok(e1.ok && !e1.ya && e1.pedido.lima, JSON.stringify(e1));
         const e2 = await call('POST', '/api/despacho/empacar', { code: qrL });

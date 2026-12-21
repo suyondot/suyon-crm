@@ -414,7 +414,7 @@ function drawM() {
       <div class="limachips">${activos.length ? activos.map((m) => `<button class="chip ${m.id === M.sel ? 'on' : ''}" data-msel="${m.id}">🛵 ${e(m.nombre)} <span class="n">${asig.filter((x) => x.moto_id === m.id).length}</span></button>`).join('') : '<span class="muted">Primero agrega tus motorizados →</span>'}
         <button class="chip" data-madd>+ Agregar motorizado</button></div>
       <button class="iconbtn btn-solid despscan" data-mscan ${sel ? '' : 'disabled'}>📷 Escanear paquetes para ${sel ? e(sel.nombre) : '…'}</button>
-      <small class="muted">Elige el motorizado y pasa sus paquetes por la cámara: cada QR queda para él. Puedes cambiar de motorizado sin cerrar la cámara. ${porAsignar.length ? `<b>${porAsignar.length} empacado${porAsignar.length === 1 ? '' : 's'} todavía sin motorizado.</b>` : ''}</small>
+      <small class="muted">Elige el motorizado y pasa sus paquetes por la cámara: cada QR queda para él (si no estaba empacado, queda empacado). Puedes cambiar de motorizado sin cerrar la cámara. ${porAsignar.length ? `<b>${porAsignar.length} empacado${porAsignar.length === 1 ? '' : 's'} todavía sin motorizado.</b>` : ''}</small>
     </div>
     <div class="limalive">
       <b>🔎 Buscar clienta de Lima</b>

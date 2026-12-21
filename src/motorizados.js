@@ -266,15 +266,23 @@ export async function asignarMoto(env, stores, { code, moto_id, dia, ver }, user
   if (ojo.futuro) return { pedido, aviso: ojo.futuro };
   if (o.status === 'cancelado') return { pedido, aviso: 'Este pedido está CANCELADO: no sale.' };
   if (o.status === 'entregado') return { pedido, aviso: 'Este pedido YA FUE ENTREGADO: no lo mandes otra vez.' };
-  if (!['salio'].includes(o.desp || '')) {
+  if (o.desp && o.desp !== 'salio') {
     const m = { stock: 'Está marcado ❌ Falta stock', cancelo: 'Está marcado 🚫 Canceló', reprog: 'Está marcado 📅 Reprogramado' }[o.desp];
-    return { pedido, aviso: m ? `${m}: no sale.` : 'Todavía NO está empacado: que lo pasen primero por la cámara de empaque.' };
+    return { pedido, aviso: `${m || 'Está marcado que no sale'}: no sale.` };
+  }
+  // 21 dic (Jordan): si pasan el QR para un motorizado, el paquete ya está en la mano → cuenta como empacado
+  let empaco = false;
+  if (!o.desp && !ver) {
+    const te = now();
+    await env.DB.prepare("UPDATE orders SET desp = 'salio', desp_at = ?, desp_by = ?, desp_nota = NULL, updated_at = ? WHERE id = ? AND desp IS NULL").bind(te, userId, te, o.id).run();
+    await addEvent(env, o.id, 'edicion', '📦 Empacado (se pasó su QR al darlo al motorizado)', userId).catch(() => {});
+    empaco = true;
   }
   const d = okDia(dia) ? dia : localDay(now(), TZ);
   const v = await env.DB.prepare('SELECT v.*, m.nombre AS moto FROM moto_viajes v LEFT JOIN motorizados m ON m.id = v.moto_id WHERE v.order_id = ? AND v.dia = ?').bind(o.id, d).first();
   // Solo ver (escanear y elegir el motorizado después): no asigna nada
   if (ver) return { pedido, ver: true, moto: v?.moto || null, moto_id: v?.moto_id || null, ojo: ojo.reprog || null };
-  if (v?.moto_id === moto.id) return { pedido, ya: true, moto: moto.nombre, ojo: ojo.reprog || null };
+  if (v?.moto_id === moto.id) return { pedido, ya: true, moto: moto.nombre, ojo: ojo.reprog || null, empaco };
   const t = now();
   if (v) {
     await env.DB.prepare('UPDATE moto_viajes SET moto_id = ?, created_at = ?, created_by = ? WHERE id = ?').bind(moto.id, t, userId, v.id).run();
@@ -283,7 +291,7 @@ export async function asignarMoto(env, stores, { code, moto_id, dia, ver }, user
   }
   await env.DB.prepare('UPDATE orders SET moto_id = ?, updated_at = ? WHERE id = ?').bind(moto.id, t, o.id).run();
   await addEvent(env, o.id, 'edicion', `🛵 Va con ${moto.nombre}${v ? ` (antes ${v.moto || 'otro'})` : ''}`, userId).catch(() => {});
-  return { ok: true, pedido, moto: moto.nombre, antes: v?.moto || null, ojo: ojo.reprog || null };
+  return { ok: true, pedido, moto: moto.nombre, antes: v?.moto || null, ojo: ojo.reprog || null, empaco };
 }
 
 export async function quitarMoto(env, stores, { order_id, dia }, userId) {
