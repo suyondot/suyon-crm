@@ -55,7 +55,8 @@ export async function datosSheet(env, companyId, dia) {
   const porDespachar = imp.filter((x) => !x.desp && x.status !== 'cancelado').map(fila).sort(porDistrito);
   // (21 dic, pedido de Jordan) Todo lo agendado para ese día que todavía no tiene motorizado, con su estado de empaque:
   // en la hoja se elige Smith o Víctor en la columna «Motorizado» y vuelve a Control Total
-  const agendados = filas.filter((x) => !x.moto_id && !(x.desp && x.desp !== 'salio')).map((x) => ({ ...fila(x), despacho: estadoDesp(x) })).sort(porDistrito);
+  // Solo los que tocan ESE día: los de días anteriores que salieron sin marcar la entrega no se repiten
+  const agendados = filas.filter((x) => x.tipo === 'hoy' && !x.moto_id && !(x.desp && x.desp !== 'salio')).map((x) => ({ ...fila(x), despacho: estadoDesp(x) })).sort(porDistrito);
   // Para otro día: pedidos de Lima que la clienta pidió (o se reprogramaron) para un día después de este
   const ids = stores.map((s) => s.id);
   const byId = Object.fromEntries(stores.map((s) => [s.id, s]));
