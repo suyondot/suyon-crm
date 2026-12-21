@@ -8,6 +8,7 @@ import { getOrder, addEvent, shape } from './orders.js';
 import { setOrderStatus, loadAutos, soltarAvisoGuia, queueAuto } from './automations.js';
 import { trackOrder } from './rastreo.js';
 import { listaCobranzas } from './cobranza.js';
+import { repartoDe, filtrarReparto } from './reparto.js';
 import { controlGuias } from './control-guias.js';
 import { misTiendas } from './api-reportes.js';
 import { guardarFotoGuia, mandarFotoGuia } from './guias.js';
@@ -114,7 +115,7 @@ const sinStore = ({ store, ...x }) => x;
 r.get('/control-guias', async (c) => {
   const { user, stores } = await loadAccess(c);
   const q = c.req.query();
-  return c.json(await recordar(`cg:${user.id}:${JSON.stringify(q)}`, 30, () => controlGuias(c.env, misTiendas(stores, user), q)));
+  return c.json(await recordar(`cg:${user.id}:${JSON.stringify(q)}`, 30, () => controlGuias(c.env, misTiendas(stores, user), q, user)));
 });
 
 // Cobranzas: todas las tiendas juntas (quien puede ver chats)
@@ -133,8 +134,10 @@ async function armarCobranzas(c, user, stores) {
     ).bind(user.id, ...duenoDe).all();
     for (const x of results) ajenas.add(x.store_id);
   }
+  // Una tienda repartida por fecha (21 dic: Falda Cargo, antes del vestido de Angelo) no es ajena: el dueño ve lo nuevo
+  for (const s of stores) if (repartoDe(s)) ajenas.delete(s.id);
   const mias = stores.filter((s) => !s.company_blocked && ['dueno', 'asesora', 'tienda'].includes(s.role) && !(s.role === 'dueno' && ajenas.has(s.id)));
-  const lista = await listaCobranzas(c.env, mias);
+  const lista = filtrarReparto(user, mias, await listaCobranzas(c.env, mias));
   // 🔒 clave de recojo de cada guía (la guardada o la del día en que salió)
   const cfgs = new Map();
   for (const s of mias) if (!cfgs.has(s.company_id)) cfgs.set(s.company_id, await cfgEfectivo(c.env, s.company_id).catch(() => null));

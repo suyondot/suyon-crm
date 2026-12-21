@@ -1,3 +1,4 @@
+import { meToca } from './reparto.js';
 // Control de guías (9 dic 2026, pedido de Jordan): una tabla con cada pedido de provincia agendado (✅) de MIS tiendas,
 // por fecha: destino, DNI, nombre, pedido, producto, estado (Registrado = solo tiene el ✅ · Enviado = ya tiene su guía)
 // y en qué paso está («se le mandó la plantilla, aún no contesta para mandarle la guía», «en fila», «no se pudo»…).
@@ -86,7 +87,7 @@ function proceso(o, x) {
   return paso;
 }
 
-export async function controlGuias(env, tiendas, q = {}) {
+export async function controlGuias(env, tiendas, q = {}, user = null) {
   const re = /^\d{4}-\d{2}-\d{2}$/;
   const hoy = localDay(now(), TZ);
   // Por defecto la última semana (antes desde el 6 dic: cada día leía más mensajes)
@@ -143,6 +144,8 @@ export async function controlGuias(env, tiendas, q = {}) {
   const nombreT = Object.fromEntries(tiendas.map((s) => [s.id, s]));
   const filas = [];
   for (const o of ords) {
+    // Tienda repartida por fecha (Falda Cargo: lo de antes es de Angelo): cada quien ve solo lo suyo
+    if (user && !meToca(user, nombreT[o.store_id], o.created_at)) continue;
     const agendado = valid.get(o.id) || o.created_at;
     if (agendado < ini || agendado >= fin) continue;
     const ms = [...(porOrden.get(o.id) || []), ...(porOrden.get(`c${o.chat_id}`) || [])].sort((a, b) => b.created_at - a.created_at);

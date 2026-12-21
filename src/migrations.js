@@ -1183,6 +1183,18 @@ export const MIGRATIONS = [
     // 19 dic 2026: el gasto de Meta se reparte por el anuncio (a qué tienda escribieron las clientas de cada anuncio)
     sql: [`CREATE INDEX IF NOT EXISTS chats_ad ON chats (ad_id)`],
   },
+  {
+    id: 77,
+    name: 'reparto de una tienda por fecha',
+    // 21 dic 2026 (pedido de Jordan): el número de Falda Cargo (tienda 11) antes vendía el vestido de Angelo.
+    // Pedidos creados antes de `hasta` son de `user_id` (Angelo); desde `hasta`, del dueño de la empresa (Jordan).
+    sql: [
+      `ALTER TABLE stores ADD COLUMN reparto TEXT`,
+      `UPDATE stores SET reparto = (SELECT json_object('hasta', 1797224400000, 'user_id', u.id, 'nombre', u.name)
+         FROM users u WHERE lower(u.email) = 'suyonangelo@gmail.com')
+       WHERE id = 11 AND name = 'Falda Cargo' AND EXISTS (SELECT 1 FROM users WHERE lower(email) = 'suyonangelo@gmail.com')`,
+    ],
+  },
 ];
 
 let ready = null;
