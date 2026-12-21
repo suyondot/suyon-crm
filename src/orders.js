@@ -620,7 +620,8 @@ export function draftFromChat(chat, store) {
     sede: sedeCorta(v.sede_shalom || ''),
     items,
     total: priceFor(u, cfg),
-    adelanto: modo === 'agencia' ? adelantoPara(cfg, priceFor(u, cfg)) : 0,
+    // Adelanto puesto a mano con el botón 💸 de la ficha (21 dic) manda sobre el % / monto fijo
+    adelanto: modo === 'agencia' ? (v.__fix?.adelanto != null ? Number(v.__fix.adelanto) || 0 : adelantoPara(cfg, priceFor(u, cfg))) : 0,
     ad_id: chat.ad_id || null,
     ...(v.courier === 'olva' && modo === 'agencia' ? { courier: 'olva' } : {}),
     aviso: cantidadNoCuadra(v, items),

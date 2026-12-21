@@ -73,10 +73,22 @@ function matchLine(p, app) {
   return '';
 }
 
+// Lo que la IA leyó de la captura (21 dic): monto, número de operación y si el mismo Yape ya se usó en otro chat
+function leidoLine(lp, ex) {
+  if (!lp || lp.tipo !== 'pago') return '';
+  if (lp.dup) return `<div class="pgmatch no" style="border-color:#c0392b;color:#c0392b">⛔ <b>Yape repetido</b>: el mismo Yape${lp.op ? ` (operación ${e(lp.op)})` : ''} ya lo mandó <b>${e(lp.dup.nombre)}</b>${lp.dup.pedido ? ` (pedido #${e(lp.dup.pedido)})` : ''} en <b>${e(lp.dup.tienda)}</b>. No lo confirmes sin revisar.</div>`;
+  if (!lp.monto) return lp.op ? `<div class="pgmatch">🧾 Operación ${e(lp.op)}</div>` : '';
+  const m = lp.esperado || ex.adelanto || 0;
+  const pagado = lp.pagado || lp.monto;
+  const corto = m && pagado < m - 0.5;
+  return `<div class="pgmatch ${corto ? 'no' : 'ok'}">🧾 La captura dice <b>${money(lp.monto)}</b>${lp.op ? ` · operación ${e(lp.op)}` : ''}${lp.destino ? ` · a ${e(lp.destino)}` : ''}${corto ? ` · ⚠️ le faltan ${money(m - pagado)} (ya se le pidió)` : ''}</div>`;
+}
+
 function card(p, app) {
   const st = p.order ? ESTADO[p.order.status] : null;
   const ex = p.esperado;
-  const val = p.sugerido?.monto || ex.adelanto || ex.total || '';
+  const lp = p.captura?.pago;
+  const val = p.sugerido?.monto || lp?.monto || ex.adelanto || ex.total || '';
   const chips = [ex.adelanto && ['Adelanto', ex.adelanto], ex.total && ex.total !== ex.adelanto && ['Pago completo', ex.total]].filter(Boolean);
   return `<div class="pgcard" data-chat="${p.chat_id}" data-msg="${p.captura?.id || 0}" data-pago="${p.sugerido?.id || ''}">
     ${thumb(p)}
@@ -86,6 +98,7 @@ function card(p, app) {
         <span class="grow"></span><span class="note">${p.captura ? `captura ${ago(p.captura.at)}` : ago(p.at)}</span></div>
       <div class="pgexp">${p.zona === 'lima' ? '🛵 Lima' : '🚚 Provincia'}${ex.adelanto ? ` · Adelanto <b>${money(ex.adelanto)}</b>` : ''}${ex.total ? ` · Total <b>${money(ex.total)}</b>` : ''}</div>
       ${p.agendado ? '<div class="pgmatch no">📌 Tu equipo ya lo agendó (✅ PROVINCIA). Revisa en tu Yape que el adelanto llegó y confírmalo.</div>' : ''}
+      ${leidoLine(lp, ex)}
       ${matchLine(p, app)}
       <div class="pgact">
         <label class="pgmonto">Recibió S/ <input type="number" inputmode="decimal" min="0" step="0.01" value="${e(val)}" aria-label="Monto que llegó"></label>
@@ -187,6 +200,12 @@ async function onClick(ev) {
           } catch (e2) {
             er = e2;
           }
+        }
+        // Yape repetido (mismo número de operación en otro chat): solo si es un solo pago para los dos pedidos
+        if (!res && er.status === 409 && er.data?.dup) {
+          if (!confirm(`⛔ ${er.message}\n\n¿Es UN SOLO pago para los dos pedidos y ya lo revisaste en tu Yape? Si no, toca Cancelar.`)) throw new Error('No se confirmó: Yape repetido.');
+          cuerpo.forzar = true;
+          res = await H.api('POST', `/chats/${cardEl.dataset.chat}/pago`, cuerpo);
         }
         // Provincia sin DNI, apellidos o agencia real: se completa en la ventanita y se vuelve a confirmar
         if (!res && (er.status !== 409 || !er.data?.revisar)) throw er;

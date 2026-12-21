@@ -1227,6 +1227,17 @@ export const MIGRATIONS = [
       ];
     })(),
   },
+  {
+    id: 80,
+    name: 'yapes leidos (numero de operacion) para detectar repetidos',
+    // 21 dic 2026 (pedido de Jordan): la IA lee de cada captura el monto y el número de operación. El mismo Yape mandado
+    // a otro chat u otra tienda (que comparten la cuenta) queda como repetido.
+    sql: [
+      `CREATE TABLE yapes (id INTEGER PRIMARY KEY, company_id INTEGER, store_id INTEGER NOT NULL, chat_id INTEGER NOT NULL,
+        msg_id INTEGER NOT NULL UNIQUE, op TEXT NOT NULL, monto REAL, created_at INTEGER NOT NULL)`,
+      `CREATE INDEX yapes_op ON yapes (op)`,
+    ],
+  },
 ];
 
 let ready = null;

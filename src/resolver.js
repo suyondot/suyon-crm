@@ -18,6 +18,8 @@ export const MOTIVOS = [
   ['cambio', '👕 Cambio de talla o color', /cambi\w* (de |la |el |por )?(talla|color|prenda|modelo)|no me queda|me queda (chic|grand|apretad|ajustad|suelt|pequen)|(es|esta|estan|son) (muy )?(chic|grand|pequen|apretad)|quiero (otra|otro) (talla|color)/],
   ['cancelar', '❌ Quiere cancelar o devolver', /cancel|anula|ya no (lo |la |los |las )?quiero|devolucion|devolver|reembols|devuelvan|devuelve mi|mi dinero|mi plata/],
   ['reclamo', '😡 Reclamo o queja', /reclam|queja|estaf|engan|pesim|mal servicio|denunci|indecopi|me robaron|nadie (me )?responde|no me responden|no contestan|que falta de|irresponsab|ladron/],
+  // (21 dic) Lo pone el sistema al leer la captura: el mismo Yape (mismo número de operación) ya llegó en otro chat o tienda
+  ['yape_dup', '⚠️ Yape repetido (ya se usó en otro pedido)', /(?!)/],
   ['persona', '🙋 Pide hablar con una persona', /(hablar|comunicar|atender)\w* con (una |alguien|la |el |un )?(persona|asesor|human|encargad|duen)|quiero (una |un |hablar con )?(persona|asesor|human)|eres (un )?(bot|robot|maquina)|me atiende (un )?(bot|robot)/],
 ];
 const TXT = Object.fromEntries(MOTIVOS.map(([k, t]) => [k, t]));

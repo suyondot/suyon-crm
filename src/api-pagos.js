@@ -70,6 +70,16 @@ export const PAGOS_DESDE = Date.parse('2026-12-09T00:00:00-05:00');
 const YA_AGENDADO = ['validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar'];
 const pideRevision = (o) => !!o && o.modo !== 'lima' && YA_AGENDADO.includes(o.status) && o.created_at >= PAGOS_DESDE;
 
+// Lo que la IA leyó de la captura (monto, número de operación, si es un Yape repetido)
+const leido = (j) => {
+  try {
+    const p = typeof j === 'string' ? JSON.parse(j) : j;
+    return p && p.tipo ? { tipo: p.tipo, monto: p.monto || null, op: p.op || null, destino: p.destino || null, dup: p.dup || null, esperado: p.esperado || null, pagado: p.pagado || null } : null;
+  } catch {
+    return null;
+  }
+};
+
 const zonaDeForm = (f) => (/Shalom:|Sede:|Monto restante|Adelanto:/i.test(String(f || '')) ? 'provincia' : 'lima');
 
 // Chats con un pago por revisar (pedido «Yape por validar», Lima con captura, o YAPE PENDIENTE / formulario Shalom con captura)
@@ -92,7 +102,7 @@ async function pendientes(env, st) {
   const rows = await Promise.all(chats.map(async (c) => {
     const [o, cap, form, marks] = await env.DB.batch([
       env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND status != 'cancelado' AND created_at > ? ORDER BY id DESC LIMIT 1").bind(c.id, desde),
-      env.DB.prepare("SELECT id, type, media_mime, media_name, created_at FROM messages WHERE chat_id = ? AND direction = 'in' AND type IN ('image', 'document') AND created_at > ? ORDER BY id DESC LIMIT 1").bind(c.id, desde),
+      env.DB.prepare("SELECT id, type, media_mime, media_name, created_at, json_extract(extra, '$.pago') AS pago FROM messages WHERE chat_id = ? AND direction = 'in' AND type IN ('image', 'document') AND created_at > ? ORDER BY id DESC LIMIT 1").bind(c.id, desde),
       env.DB.prepare("SELECT id, body, created_at FROM messages WHERE chat_id = ? AND direction = 'out' AND body LIKE '%Pedido:%' AND (body LIKE '%Cantidad%' OR body LIKE '%Monto total%') ORDER BY id DESC LIMIT 1").bind(c.id),
       env.DB.prepare('SELECT msg_id, order_id FROM pago_marks WHERE chat_id = ?').bind(c.id),
     ]);
@@ -118,7 +128,7 @@ async function pendientes(env, st) {
       chat_id: c.id,
       nombre: c.name || c.profile_name || order?.nombre || '',
       wa_id: c.wa_id,
-      captura: captura ? { id: captura.id, type: captura.type, mime: captura.media_mime, name: captura.media_name, at: captura.created_at } : null,
+      captura: captura ? { id: captura.id, type: captura.type, mime: captura.media_mime, name: captura.media_name, at: captura.created_at, pago: leido(captura.pago) } : null,
       order: order ? { id: order.id, number: order.number, status: order.status, modo: order.modo, total: order.total, adelanto: order.adelanto, nombre: order.nombre, created_at: order.created_at } : null,
       zona: order ? (order.modo === 'lima' ? 'lima' : 'provincia') : zonaDeForm(f?.body),
       agendado: pideRevision(order),
@@ -224,6 +234,14 @@ r.post('/chats/:id/pago', async (c) => {
   }
   const ya = await c.env.DB.prepare('SELECT id FROM pago_marks WHERE chat_id = ? AND msg_id = ? LIMIT 1').bind(chat.id, msgId).first();
   if (ya && msgId) fail(409, 'Este pago ya se revisó.');
+  // (21 dic) Yape repetido: no se confirma sin que el equipo diga que es un solo pago para los dos pedidos
+  if (accion === 'ok' && msgId && !b.forzar) {
+    const mp = await c.env.DB.prepare("SELECT json_extract(extra, '$.pago.dup') AS dup FROM messages WHERE id = ?").bind(msgId).first();
+    if (mp?.dup) {
+      const d = JSON.parse(mp.dup);
+      fail(409, `Este Yape ya se usó en el chat de ${d.nombre}${d.pedido ? ` (pedido #${d.pedido})` : ''} · ${d.tienda}.`, { dup: d });
+    }
+  }
   const monto = Number(b.monto) > 0 ? Math.round(Number(b.monto) * 100) / 100 : null;
   let order = await c.env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND status != 'cancelado' AND created_at > ? ORDER BY id DESC LIMIT 1").bind(chat.id, now() - VENTANA * DAY).first();
   const nota = clip(String(b.nota || '').trim(), 200) || null;

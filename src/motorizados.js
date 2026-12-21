@@ -296,7 +296,7 @@ export async function asignarMoto(env, stores, { code, moto_id, dia, ver }, user
 
 export async function quitarMoto(env, stores, { order_id, dia }, userId) {
   const ids = stores.map((s) => s.id);
-  const v = await env.DB.prepare(`SELECT * FROM moto_viajes WHERE order_id = ? AND dia = ? AND store_id IN (${ph(ids)})`).bind(Number(order_id), dia).first();
+  const v = await env.DB.prepare(`SELECT * FROM moto_viajes WHERE order_id = ? AND dia = ? AND store_id IN (${ph(ids)})`).bind(Number(order_id), dia, ...ids).first();
   if (!v) return { error: 'Ese pedido no tenía motorizado ese día.' };
   await env.DB.prepare('DELETE FROM moto_viajes WHERE id = ?').bind(v.id).run();
   await env.DB.prepare('UPDATE orders SET moto_id = NULL WHERE id = ? AND moto_id = ?').bind(v.order_id, v.moto_id).run();

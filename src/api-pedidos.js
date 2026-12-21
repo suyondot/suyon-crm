@@ -4,7 +4,7 @@ import { now, fail, clip, localDay, tzOffset, randomToken, windowOpen } from './
 import { provinciaSiguiente, iniciarCambio, esperarCambio } from './provincia.js';
 import { storeFor, chatFor, requireUser } from './auth.js';
 import {
-  MODOS, ESTADOS, FLUJO, VENDIDO, PERDIDO, cfgOf, DEFAULT_CFG, cleanOrder, insertOrder, getOrder, shape, draftFromChat, formText, varsFromForm, storeColors, defaultEntrega, addEvent, orderText, firstStatus, pedidoAbierto, stockAhora,
+  MODOS, ESTADOS, FLUJO, VENDIDO, PERDIDO, cfgOf, DEFAULT_CFG, cleanOrder, insertOrder, getOrder, shape, draftFromChat, formText, varsFromForm, storeColors, defaultEntrega, addEvent, orderText, firstStatus, pedidoAbierto, stockAhora, cfgForChat,
 } from './orders.js';
 import { convOf, CONV_DEFAULT } from './conversiones.js';
 import { loadAutos, saveAuto, submitTemplate, syncTemplates, setOrderStatus, onOrderCreated, AUTO_VARS, prevFrom, queueAuto, programarCobro } from './automations.js';
@@ -170,7 +170,35 @@ r.get('/chats/:id/formulario', async (c) => {
     if (!d.sede) falta.push('sede');
   } else if (!d.direccion) falta.push('dirección');
   if (!d.items.some((i) => i.color)) falta.push('colores');
-  return c.json({ texto: formText(d, cfgOf(store)), falta, modo: d.modo, pedido: o ? o.number : null });
+  const cfgC = cfgForChat(store, chat);
+  return c.json({ texto: formText(d, cfgOf(store)), falta, modo: d.modo, pedido: o ? o.number : null, total: d.total || 0, adelanto: d.adelanto || 0, adelanto_pct: Number(cfgC.adelanto_pct) || 0, adelanto_fijo: Number(cfgC.adelanto) || 0 });
+});
+
+// 💸 Botón rápido del adelanto (21 dic, Jordan): cambia el adelanto del pedido en curso (o, si todavía no hay pedido,
+// lo deja guardado para cuando se agende) y el formulario se arma con ese monto
+r.post('/chats/:id/adelanto', async (c) => {
+  const { chat, store } = await chatFor(c, c.req.param('id'));
+  const u = await requireUser(c);
+  const b = await body(c);
+  const monto = Math.round(Math.max(0, Number(b.monto) || 0) * 100) / 100;
+  if (!(monto >= 0) || monto > 100000) fail(400, 'Monto no válido.');
+  const o = await pedidoAbierto(c.env, chat.id, 7);
+  if (o) {
+    if (['recogido', 'entregado', 'no_recogido'].includes(o.status)) fail(409, 'Ese pedido ya terminó.');
+    const adel = Math.min(monto, Number(o.total) || monto);
+    await c.env.DB.prepare('UPDATE orders SET adelanto = ?, updated_at = ? WHERE id = ?').bind(adel, now(), o.id).run();
+    await addEvent(c.env, o.id, 'edicion', `💸 Adelanto cambiado a S/${adel} (antes S/${Number(o.adelanto) || 0})`, u.id);
+    await c.env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+    return c.json({ ok: true, adelanto: adel, pedido: o.number });
+  }
+  const ch = await c.env.DB.prepare('SELECT bot_vars FROM chats WHERE id = ?').bind(chat.id).first();
+  let v = {};
+  try {
+    v = JSON.parse(ch?.bot_vars || '{}') || {};
+  } catch {}
+  v.__fix = { ...(v.__fix || {}), adelanto: monto };
+  await c.env.DB.prepare('UPDATE chats SET bot_vars = ?, updated_at = ? WHERE id = ?').bind(JSON.stringify(v), now(), chat.id).run();
+  return c.json({ ok: true, adelanto: monto, pedido: null });
 });
 
 r.get('/chats/:id/pedidos', async (c) => {

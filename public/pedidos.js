@@ -425,6 +425,28 @@ export async function fichaPedidos(chatId, el, cached = false) {
     const b = ev.target.closest('[data-fpo]');
     if (b) return openPedido({ id: Number(b.dataset.fpo), onSaved: again });
     if (ev.target.closest('[data-fpnew]')) openPedido({ chatId, onSaved: again });
+    // 💸 Adelanto rápido (21 dic): 50 %, S/30, pagó todo u otro monto → cambia el pedido (o queda para cuando se agende)
+    const ad = ev.target.closest('[data-fpadel]');
+    if (ad) {
+      let monto = ad.dataset.fpadel;
+      if (monto === 'otro') {
+        const v = prompt('¿Cuánto adelantó? (en soles)');
+        if (v == null) return;
+        monto = Number(String(v).replace(',', '.'));
+        if (!(monto >= 0)) return H.toast('Escribe un monto válido.');
+      }
+      ad.disabled = true;
+      H.api('POST', `/chats/${chatId}/adelanto`, { monto: Number(monto) })
+        .then((r) => {
+          H.toast(`💸 Adelanto: S/${r.adelanto}${r.pedido ? ` · pedido #${r.pedido}` : ' · queda para cuando lo agendes'}`, 3500);
+          again();
+        })
+        .catch((er) => {
+          ad.disabled = false;
+          H.toast(er.message, 5000);
+        });
+      return;
+    }
     const sg = ev.target.closest('[data-fpseguir]');
     if (sg) {
       if (!confirm('¿El pedido ya está corregido (talla y colores)?\n\nSe le manda a la clienta la lista de agencias Shalom y luego el adelanto con tu Yape.')) return;
@@ -444,12 +466,27 @@ export async function fichaPedidos(chatId, el, cached = false) {
   try {
     const [r, f] = await Promise.all([H.api('GET', `/chats/${chatId}/pedidos`), H.api('GET', `/chats/${chatId}/formulario`).catch(() => null)]);
     const form = f?.texto ? `<pre class="formbox">${e(f.texto)}</pre>${f.falta?.length ? `<p class="note" style="margin:4px 0 0;color:var(--warn)">Falta: ${e(f.falta.join(', '))}</p>` : ''}` : '';
-    el.innerHTML = `${form}<button class="btn primary" data-cbot="form" data-chat="${chatId}" style="width:100%;margin:8px 0">📋 Copiar formulario</button>${r.pedidos.length ? `<ul class="fped">${r.pedidos.slice(0, 5).map((o) => `<li><button data-fpo="${o.id}"><b class="mono">#${o.number}</b> ${pill(o.status)} <span class="note">${e(resumen(o))} · ${money(o.total)}</span>${o.captura && o.status === 'por_pagar' ? '<span class="capb">📸 Mandó la captura · valídala en Pagos</span>' : ''}${o.dijo_si && o.status === 'nuevo' ? '<span class="capb" style="color:var(--ok)">👍 Dijo Sí · ponle ✅ LIMA para agendar</span>' : ''}${o.source === 'shopify' ? '<span class="capb" style="color:#5E8E3E">🛍️ Lead de Shopify</span>' : ''}</button></li>`).join('')}</ul>` : '<p class="note" style="margin:0 0 8px">Todavía no tiene pedidos.</p>'}
+    el.innerHTML = `${form}${adelantoBtns(f)}<button class="btn primary" data-cbot="form" data-chat="${chatId}" style="width:100%;margin:8px 0">📋 Copiar formulario</button>${r.pedidos.length ? `<ul class="fped">${r.pedidos.slice(0, 5).map((o) => `<li><button data-fpo="${o.id}"><b class="mono">#${o.number}</b> ${pill(o.status)} <span class="note">${e(resumen(o))} · ${money(o.total)}</span>${o.captura && o.status === 'por_pagar' ? '<span class="capb">📸 Mandó la captura · valídala en Pagos</span>' : ''}${o.dijo_si && o.status === 'nuevo' ? '<span class="capb" style="color:var(--ok)">👍 Dijo Sí · ponle ✅ LIMA para agendar</span>' : ''}${o.source === 'shopify' ? '<span class="capb" style="color:#5E8E3E">🛍️ Lead de Shopify</span>' : ''}</button></li>`).join('')}</ul>` : '<p class="note" style="margin:0 0 8px">Todavía no tiene pedidos.</p>'}
       ${r.pedidos.some((o) => o.modo === 'agencia' && ['nuevo', 'por_pagar'].includes(o.status) && !o.captura) ? '<button class="btn" data-fpseguir style="width:100%;margin:0 0 8px">📍 Seguir: pedir sede y adelanto</button>' : ''}
       <button class="iconbtn" data-fpnew>+ Crear pedido</button>`;
   } catch (er) {
     el.innerHTML = `<span class="note">${e(er.message)}</span>`;
   }
+}
+
+// Botones del adelanto debajo del formulario (solo provincia / agencia)
+function adelantoBtns(f) {
+  if (!f || f.modo !== 'agencia' || !(f.total > 0)) return '';
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const ops = [
+    ['50 %', r2(f.total / 2)],
+    ['', 30],
+    ['Pagó todo', f.total],
+  ].filter(([, v], i, a) => a.findIndex(([, w]) => w === v) === i);
+  const cur = Number(f.adelanto) || 0;
+  return `<div class="fpadel" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0"><span class="note">💸 Adelanto: <b>${money(cur)}</b></span>${ops
+    .map(([l, v]) => `<button class="iconbtn sm${Math.abs(v - cur) < 0.01 ? ' on' : ''}" data-fpadel="${v}"${Math.abs(v - cur) < 0.01 ? ' style="border-color:var(--wine);color:var(--wine);font-weight:600"' : ''}>${l ? `${l} · ` : ''}${money(v)}</button>`)
+    .join('')}<button class="iconbtn sm" data-fpadel="otro">Otro monto</button></div>`;
 }
 
 /* =================== Configuración → Pedidos (tienda por mensajes) o Shopify (tienda por web) =================== */

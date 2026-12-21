@@ -1383,6 +1383,9 @@ function msgRow(m, list) {
   } else if (media) {
     inner += mediaHTML(m) + (m.body ? `<span class="cap">${esc(m.body)}</span>` : '');
     if (m.type === 'audio' && m.transcript) inner += `<span class="trans" title="Lo que dijo (pasado a texto)">«${esc(m.transcript)}»</span>`;
+    // (21 dic) Lo que la IA leyó de la captura del Yape: monto, operación; en rojo si ya se usó en otro chat
+    const lp = m.direction === 'in' && m.extra?.pago?.tipo === 'pago' ? m.extra.pago : null;
+    if (lp && (lp.monto || lp.dup)) inner += `<span class="trans" style="${lp.dup ? 'color:#c0392b;font-weight:600' : ''}">${lp.dup ? `⛔ Yape repetido: ya lo mandó ${esc(lp.dup.nombre)}${lp.dup.pedido ? ` (#${esc(lp.dup.pedido)})` : ''} · ${esc(lp.dup.tienda)}` : `🧾 ${esc('S/' + lp.monto)}${lp.op ? ` · op. ${esc(lp.op)}` : ''}${lp.esperado && (lp.pagado || lp.monto) < lp.esperado - 0.5 ? ` · faltan S/${(Math.round((lp.esperado - (lp.pagado || lp.monto)) * 100) / 100)}` : ''}`}</span>`;
     else if (m.type === 'audio' && m.direction === 'in' && /^Nota de voz sin texto/.test(m.error || '')) inner += '<span class="trans off">No se pudo pasar a texto. Escúchala.</span>';
   } else {
     inner += esc(m.body || (m.type === 'unsupported' ? 'Mensaje que WhatsApp no deja ver aquí (ábrelo en el celular).' : ''));
@@ -1443,7 +1446,7 @@ function renderMsgs({ toBottom = false, older = false } = {}) {
       const r = m.extra.referral;
       rows.push({ key: 'ad' + m.id, sig: '1', html: `<div class="adcard">Llegó desde un anuncio<b>${esc(r.headline || 'Anuncio de Meta')}</b>${r.source_id ? `<span class="mono">ID ${esc(r.source_id)}</span>` : ''}</div>` });
     }
-    const sig = [m.status, m.media_status, m.extra?.reaction, m.error, m.transcript ? 'T' + m.transcript.length : '', m.user_name, m.local_url ? 'L' : '', ms.list.some((x) => x.wamid && x.wamid === m.context_wamid) ? 'q' : ''].join('|');
+    const sig = [m.status, m.media_status, m.extra?.reaction, m.extra?.pago ? JSON.stringify(m.extra.pago).length : '', m.error, m.transcript ? 'T' + m.transcript.length : '', m.user_name, m.local_url ? 'L' : '', ms.list.some((x) => x.wamid && x.wamid === m.context_wamid) ? 'q' : ''].join('|');
     rows.push({ key: 'm' + m.id, sig, html: msgRow(m, ms.list) });
   }
   if (!ms.list.length) rows.push({ key: 'none', sig: '', html: '<div class="sysm">Sin mensajes todavía</div>' });

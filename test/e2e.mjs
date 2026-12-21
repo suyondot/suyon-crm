@@ -78,8 +78,11 @@ const meta = http.createServer(async (req, res) => {
     // ¿Captura de pago o foto de prendas? (la foto falsa de prendas trae «PRENDA» al final)
     if (/CLASIFICA (LA IMAGEN|EL ARCHIVO)/.test(body.system || '')) {
       const d = body.messages[0].content.find((x) => x.type === 'image')?.source?.data || '';
-      const prenda = Buffer.from(d, 'base64').toString('latin1').includes('PRENDA');
-      return json(200, { content: [{ type: 'text', text: JSON.stringify({ tipo: prenda ? 'pedido' : 'pago', monto: prenda ? null : 59 }) }], usage: { input_tokens: 300, output_tokens: 10 } });
+      const raw = Buffer.from(d, 'base64').toString('latin1');
+      const prenda = raw.includes('PRENDA');
+      const monto = Number((raw.match(/MONTO:([\d.]+)/) || [])[1]) || null;
+      const op = (raw.match(/OP:(\w+)/) || [])[1] || null;
+      return json(200, { content: [{ type: 'text', text: JSON.stringify({ tipo: prenda ? 'pedido' : 'pago', monto: prenda ? null : monto, op }) }], usage: { input_tokens: 300, output_tokens: 10 } });
     }
     if (iaSinSaldo && req.headers['x-api-key'] === 'ia-test-key') return json(400, { error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.' } });
     iaCalls.push(body);
@@ -324,7 +327,11 @@ const meta = http.createServer(async (req, res) => {
   }
   if (req.method === 'DELETE' && p === `${WABA_ID}/message_templates`) return json(200, { success: true });
   if (req.method === 'GET' && p === `${WABA_ID}/message_templates`) return json(200, { data: [{ name: url.searchParams.get('name'), status: 'APPROVED', language: 'es' }] });
-  if (p.startsWith('file/')) { res.writeHead(200, { 'content-type': 'image/jpeg' }); return res.end(p.includes('PRENDA') ? Buffer.concat([IMG, Buffer.from('PRENDA')]) : IMG); }
+  if (p.startsWith('file/')) {
+    res.writeHead(200, { 'content-type': 'image/jpeg' });
+    const yp = p.match(/YAPE([\d.]+)_(\w+)/); // captura falsa de Yape con monto y número de operación
+    return res.end(p.includes('PRENDA') ? Buffer.concat([IMG, Buffer.from('PRENDA')]) : yp ? Buffer.concat([IMG, Buffer.from(` MONTO:${yp[1]} OP:${yp[2]} `)]) : IMG);
+  }
   if (req.method === 'GET' && p === PHONE_ID) return json(200, { display_phone_number: '+51 924 000 111', verified_name: 'Porte Perú', quality_rating: 'GREEN', name_status: 'APPROVED', new_name_status: 'APPROVED', new_display_name: 'Porte', id: PHONE_ID });
   if (req.method === 'POST' && p === `${WABA_ID}/subscribed_apps`) return json(200, { success: true });
   if (req.method === 'POST' && p.endsWith('/subscribed_apps')) return json(400, { error: { code: 100, message: 'Unsupported post request. Object does not exist' } });
@@ -2417,8 +2424,11 @@ try {
     const pg = await until(async () => (await call('GET', `/api/stores/${store.id}/pagos`)).pendientes.find((x) => x.chat_id === ch.id && x.captura));
     assert.equal(pg.order.id, o.id);
     assert.ok(!/Recibido/.test(lastText()), 'a la captura no se le responde nada');
-    ch = await chatOf('51915555555');
-    assert.ok(ch.listo_at > (ch.pin_visto || 0), 'nombre completo + DNI + captura → 📌');
+    ch = await until(async () => {
+      const x = await chatOf('51915555555');
+      return x.listo_at > (x.pin_visto || 0) && x;
+    });
+    assert.ok(ch, 'nombre completo + DNI + captura → 📌');
     // Si pregunta algo, el bot no contesta: queda ATENDER PENDIENTE (y sale en la franja de llamadas)
     await said('wamid.PV5', '¿A qué hora abre la agencia?');
     const atl = labs.find((l) => l.name === 'ATENDER PENDIENTE') || (await call('GET', `/api/stores/${store.id}/labels`)).labels.find((l) => l.name === 'ATENDER PENDIENTE');
@@ -4011,8 +4021,11 @@ try {
     const p = await until(async () => (await call('GET', `/api/stores/${st.id}/pagos`)).pendientes.find((x) => x.chat_id === ch.id));
     assert.ok(p.captura?.id, JSON.stringify(p));
     // 📌 Nombre completo + DNI + captura → arriba hasta que alguien abre el chat
-    let rowL = (await call('GET', `/api/stores/${st.id}/chats?q=911111132`)).chats[0];
-    assert.ok(rowL.listo_at > (rowL.pin_visto || 0), 'la captura con todos los datos lo sube');
+    let rowL = await until(async () => {
+      const x = (await call('GET', `/api/stores/${st.id}/chats?q=911111132`)).chats[0];
+      return x.listo_at > (x.pin_visto || 0) && x;
+    });
+    assert.ok(rowL, 'la captura con todos los datos lo sube');
     await call('POST', `/api/chats/${ch.id}/read`);
     rowL = (await call('GET', `/api/stores/${st.id}/chats?q=911111132`)).chats[0];
     assert.ok(rowL.pin_visto >= rowL.listo_at, 'abrirlo lo baja');
@@ -4073,6 +4086,55 @@ try {
     const { parsePago } = await import('../src/api-pagos.js');
     assert.deepEqual(parsePago('Te plinearon S/ 30.00, Ana Ruiz'), { monto: 30, nombre: 'Ana Ruiz' });
     assert.deepEqual(parsePago('Recibiste S/ 1,234.50 de Rosa Quispe'), { monto: 1234.5, nombre: 'Rosa Quispe' });
+  });
+  await step('yapes: pagó menos → se le dice cuánto falta · Yape repetido → 🆘 y Pagos no deja confirmar · botón del adelanto', async () => {
+    const me = await call('GET', '/api/me');
+    const st = me.stores[0];
+    const form = (n) => `Shalom: Piura Centro 🚚📦\n\n➡️ Nombre: ${n}\n➡️ DNI: 41085811\n➡️ CEL: 949617811\n\nPedido: Leggins Cargo ✨\n\n✅ Cantidad: 2\n✅ Talla: M\n✅ Color: Negro, Beige\n\nMonto total: S/149\nAdelanto: S/74.50\nMonto restante: S/74.50`;
+    const img = (wa, id, media) => hook(md({ contacts: [{ profile: { name: 'Yape ' + wa.slice(-3) }, wa_id: wa }], messages: [{ from: wa, id, timestamp: ts(), type: 'image', image: { id: media, mime_type: 'image/jpeg' } }] }));
+    const A = '51911111140', B = '51911111141';
+    const toA = () => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body.to === A);
+    await inbound(A, 'wamid.YA1', 'Soy de Piura');
+    const ca = await until(async () => (await call('GET', `/api/stores/${st.id}/chats?q=911111140`)).chats?.[0]);
+    await call('POST', `/api/chats/${ca.id}/messages`, { text: form('Rosa Paz Lima') });
+    // Manda S/10 → el bot le dice cuánto falta
+    await img(A, 'wamid.YA2', 'MEDIA_YAPE10_OPAA12345678');
+    const falta = await until(async () => toA().find((x) => /te faltan/.test(x.body.text?.body || '')));
+    assert.match(falta.body.text.body, /Recibimos tu pago de S\/10/);
+    assert.match(falta.body.text.body, /adelanto es \*S\/74\.50\*: te faltan \*S\/64\.50\*/);
+    const pa = await until(async () => (await call('GET', `/api/stores/${st.id}/pagos`)).pendientes.find((x) => x.chat_id === ca.id && x.captura?.pago?.monto));
+    assert.equal(pa.captura.pago.monto, 10);
+    assert.equal(pa.captura.pago.op, 'OPAA12345678');
+    // Completa con S/64.50 → ya no se le pide nada más
+    const n1 = toA().length;
+    await img(A, 'wamid.YA3', 'MEDIA_YAPE64.5_OPBB76543210');
+    await until(async () => (await call('GET', `/api/stores/${st.id}/pagos`)).pendientes.find((x) => x.chat_id === ca.id && x.captura?.pago?.op === 'OPBB76543210'));
+    await new Promise((r) => setTimeout(r, 400));
+    assert.ok(!toA().slice(n1).some((x) => /te faltan/.test(x.body.text?.body || '')), 'con todo pagado no se le pide más');
+    // Otra clienta manda el MISMO Yape (mismo número de operación) → 🆘 Yape repetido, sin decirle nada
+    await inbound(B, 'wamid.YB1', 'Soy de Piura');
+    const cb = await until(async () => (await call('GET', `/api/stores/${st.id}/chats?q=911111141`)).chats?.[0]);
+    await call('POST', `/api/chats/${cb.id}/messages`, { text: form('Juana Ríos Vera') });
+    const nB = calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body.to === B).length;
+    await img(B, 'wamid.YB2', 'MEDIA_YAPE74.5_OPAA12345678');
+    const rs = await until(async () => (await call('GET', `/api/stores/${st.id}/chats?filter=resolver`)).chats.find((x) => x.id === cb.id));
+    assert.equal(rs.resolver_motivo, 'yape_dup', JSON.stringify(rs));
+    assert.match(rs.resolver_txt || '', /Yape 140|Rosa/);
+    assert.equal(calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body.to === B).length, nB, 'a la clienta no se le dice nada');
+    const pb = await until(async () => (await call('GET', `/api/stores/${st.id}/pagos`)).pendientes.find((x) => x.chat_id === cb.id));
+    assert.ok(pb.captura.pago?.dup, JSON.stringify(pb));
+    const no = await call('POST', `/api/chats/${cb.id}/pago`, { accion: 'ok', msg_id: pb.captura.id, monto: 74.5 });
+    assert.equal(no.status, 409);
+    assert.ok(no.dup && /ya se usó/.test(no.error || no.message || ''), JSON.stringify(no));
+    // 💸 Botón del adelanto: sin pedido queda guardado y el formulario lo usa
+    const f0 = await call('GET', `/api/chats/${ca.id}/formulario`);
+    assert.equal(f0.modo, 'agencia', JSON.stringify(f0));
+    assert.ok(f0.total > 0);
+    const ad = await call('POST', `/api/chats/${ca.id}/adelanto`, { monto: 50 });
+    assert.ok(ad.ok && ad.adelanto === 50 && !ad.pedido, JSON.stringify(ad));
+    const f1 = await call('GET', `/api/chats/${ca.id}/formulario`);
+    assert.equal(f1.adelanto, 50, JSON.stringify(f1));
+    assert.match(f1.texto, /Adelanto: S\/50/);
   });
   await step('ortografía: lo que escribe el equipo sale con mayúscula y tildes, sin cambiar palabras', async () => {
     const me = await call('GET', '/api/me');

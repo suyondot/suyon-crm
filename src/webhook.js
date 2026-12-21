@@ -8,6 +8,7 @@ import { handleProvinciaStep } from './provincia.js';
 import { cobranzaInbound, claveEntregada } from './cobranza.js';
 import { revisarQueja } from './resolver.js';
 import { recuperarInbound } from './recuperar.js';
+import { revisarYape } from './yapes.js';
 import { guiaPendiente, respuestaVentana } from './guias.js';
 
 const MEDIA_TYPES = ['image', 'audio', 'video', 'document', 'sticker'];
@@ -203,7 +204,13 @@ async function handleInbound(env, ctx, store, msg, profileName) {
       // Pedido de Lima que no se entregó: si responde con un día se agenda solo; «ya no» lo cierra; otra cosa → asesora
       if (await recuperarInbound(env, store, chat, { type: msg.type, body: said }).catch((e) => (console.error('recup', e), false))) return;
       // Captura del pago con todos sus datos → 📌 arriba (aunque el bot esté en pausa)
-      if (msg.type === 'image' || msg.type === 'document') await marcarListo(env, chat.id).catch((e) => console.error('listo', e));
+      if (msg.type === 'image' || msg.type === 'document') {
+        // (21 dic) La IA lee el Yape: si es repetido (mismo número de operación en otro chat/tienda) o le falta pagar,
+        // aquí se atiende y no sigue al bot (no se agenda solo)
+        const yp = await revisarYape(env, store, chat, msgId).catch((e) => (console.error('yape', e), null));
+        if (yp?.cortar) return;
+        await marcarListo(env, chat.id).catch((e) => console.error('listo', e));
+      }
       // Pedido de Shopify por Shalom: DNI → agencia → adelanto
       if (await handleProvinciaStep(env, store, chat, { type: msg.type, body: said, payload })) return;
       // 🆘 Clienta que ya compró y escribe una queja o un problema (cambio de agencia, no le llegó, llegó mal…)

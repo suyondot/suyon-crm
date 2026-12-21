@@ -136,6 +136,7 @@ async function pedidoAlAgendar0(env, store, chatId, zona, userId) {
   if (draft.modo !== 'lima' && !draft.ciudad) draft.ciudad = vars.destino || '';
   const ad = String(f?.body || '').match(/adelanto\s*:\s*S\/\s*([\d.,]+)/i)?.[1];
   if (ad) draft.adelanto = Number(ad.replace(',', '.')) || draft.adelanto;
+  if (vars.__fix?.adelanto != null && draft.modo !== 'lima') draft.adelanto = Number(vars.__fix.adelanto) || 0;
   draft.status = draft.modo === 'agencia' ? 'validado' : 'confirmado';
   const o = await insertOrder(env, store, draft, { userId, source: 'etiqueta', nota: avisoCantidad(draft) });
   if (!o) return { error: 'no se pudo guardar' };

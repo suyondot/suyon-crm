@@ -29,26 +29,37 @@ const ANTES = ['enviado', 'en_camino']; // guía hecha, todavía no llega a la a
 // boleta o factura de compra, el ticket o la guía de Shalom/Olva)? Lo decide la IA mirando el archivo y el resultado queda
 // en messages.extra.img. Si no se puede saber (sin IA, sin archivo, error) → se trata como pago (mejor revisar de más).
 export async function tipoImagen(env, store, msgId) {
-  const guardar = async (tipo) => {
-    if (msgId) await env.DB.prepare("UPDATE messages SET extra = json_set(COALESCE(extra, '{}'), '$.img', ?) WHERE id = ?").bind(tipo, msgId).run().catch(() => {});
-    return tipo;
+  return (await leerPago(env, store, msgId)).tipo;
+}
+
+// (21 dic) Lee la captura: ¿es un pago? y si lo es, monto, número de operación, fecha y a quién se pagó.
+// Se guarda en messages.extra.pago (y extra.img = tipo) y se lee una sola vez por mensaje.
+export async function leerPago(env, store, msgId) {
+  const guardar = async (info) => {
+    if (msgId) await env.DB.prepare("UPDATE messages SET extra = json_set(json_set(COALESCE(extra, '{}'), '$.img', ?), '$.pago', json(?)), updated_at = ? WHERE id = ?").bind(info.tipo, JSON.stringify(info), now(), msgId).run().catch(() => {});
+    return info;
   };
   try {
-    if (!msgId) return 'pago';
-    const m = await env.DB.prepare('SELECT media_key, media_mime FROM messages WHERE id = ?').bind(msgId).first();
+    if (!msgId) return { tipo: 'pago' };
+    const m = await env.DB.prepare('SELECT media_key, media_mime, extra FROM messages WHERE id = ?').bind(msgId).first();
+    try {
+      const ya = JSON.parse(m?.extra || '{}');
+      if (ya.pago?.tipo) return ya.pago;
+      if (ya.img) return { tipo: ya.img };
+    } catch {}
     const mime = String(m?.media_mime || '').split(';')[0].trim();
     const esImg = /^image\/(jpeg|png|webp|gif)$/.test(mime);
     const esPdf = mime === 'application/pdf';
-    if (m?.media_key && !esImg && !esPdf) return await guardar('otro'); // Word, Excel, audio…: no es la captura de un pago
+    if (m?.media_key && !esImg && !esPdf) return await guardar({ tipo: 'otro' }); // Word, Excel, audio…: no es la captura de un pago
     // Sin forma de mirarla (sin archivo, sin IA): se toma como pago y se guarda así, para que el equipo la revise
-    if (!m?.media_key) return await guardar('pago');
-    if (!(await iaAllowed(env, store.id)).ok) return await guardar('pago');
+    if (!m?.media_key) return await guardar({ tipo: 'pago' });
+    if (!(await iaAllowed(env, store.id)).ok) return await guardar({ tipo: 'pago' });
     const key = await anthropicKeyFor(env, store.id);
-    if (!key) return await guardar('pago');
+    if (!key) return await guardar({ tipo: 'pago' });
     const obj = await env.MEDIA.get(m.media_key);
-    if (!obj) return await guardar('pago');
+    if (!obj) return await guardar({ tipo: 'pago' });
     const bytes = new Uint8Array(await obj.arrayBuffer());
-    if (bytes.length > 4.5 * 1048576) return await guardar('pago');
+    if (bytes.length > 4.5 * 1048576) return await guardar({ tipo: 'pago' });
     let b = '';
     for (let i = 0; i < bytes.length; i += 0x8000) b += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     const archivo = esPdf
@@ -58,21 +69,31 @@ export async function tipoImagen(env, store, msgId) {
       method: 'POST',
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({
-        model: 'claude-haiku-5-5', max_tokens: 60,
-        system: 'CLASIFICA EL ARCHIVO que mandó una clienta de una tienda de ropa en Perú para recoger su pedido. Responde SOLO un JSON: {"tipo":"pago"|"pedido"|"otro","monto":número o null}. "pago" = SOLO la constancia de que ELLA envió dinero: captura de Yape o Plin («¡Yapeaste!», «Pago exitoso»), transferencia o pago desde la app de un banco (Interbank, BCP, BBVA, Scotiabank…), voucher de depósito o de agente, con monto, fecha y número de operación. "pedido" = foto de prendas, ropa, su paquete o la caja. "otro" = todo lo demás, AUNQUE tenga montos: boleta o factura de compra, comprobante de la tienda, ticket, guía o constancia de envío de Shalom u Olva, rótulo, captura del rastreo, captura de un chat o de la web, sticker, selfie. Si dudas entre pago y otro, elige "otro".',
+        model: 'claude-haiku-5-5', max_tokens: 200,
+        system: 'CLASIFICA EL ARCHIVO que mandó una clienta de una tienda de ropa en Perú. Responde SOLO un JSON: {"tipo":"pago"|"pedido"|"otro","monto":número o null,"op":"texto o null","fecha":"AAAA-MM-DD HH:MM o null","destino":"texto o null"}. "pago" = SOLO la constancia de que ELLA envió dinero: captura de Yape o Plin («¡Yapeaste!», «Pago exitoso»), transferencia o pago desde la app de un banco (Interbank, BCP, BBVA, Scotiabank…), voucher de depósito o de agente, con monto, fecha y número de operación. "pedido" = foto de prendas, ropa, su paquete o la caja. "otro" = todo lo demás, AUNQUE tenga montos: boleta o factura de compra, comprobante de la tienda, ticket, guía o constancia de envío de Shalom u Olva, rótulo, captura del rastreo, captura de un chat o de la web, sticker, selfie. Si dudas entre pago y otro, elige "otro". Si es "pago": "monto" = el monto que pagó en soles (solo el número), "op" = el número o código de operación tal como aparece (Nro. de operación, Código de operación, N° de transacción), "fecha" = fecha y hora del pago, "destino" = el nombre de a quién le pagó. Lo que no se vea, null.',
         messages: [{ role: 'user', content: [archivo, { type: 'text', text: '¿Qué es este archivo?' }] }],
       }),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) return await guardar('pago');
+    if (!res.ok) return await guardar({ tipo: 'pago' });
     const cost = ((data.usage?.input_tokens || 0) * 0.1 + (data.usage?.output_tokens || 0) * 0.5) / 1e6;
     await addSpend(env, 'anthropic', cost, store.timezone, store.id).catch(() => {});
     const txt = (data.content || []).map((c) => c.text || '').join('');
     const j = JSON.parse(txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1));
-    return await guardar(['pago', 'pedido', 'otro'].includes(j.tipo) ? j.tipo : 'pago');
+    const tipo = ['pago', 'pedido', 'otro'].includes(j.tipo) ? j.tipo : 'pago';
+    const info = { tipo };
+    if (tipo === 'pago') {
+      const monto = Number(String(j.monto ?? '').replace(/[^\d.]/g, ''));
+      if (monto > 0 && monto < 100000) info.monto = Math.round(monto * 100) / 100;
+      const op = String(j.op || '').trim().slice(0, 40);
+      if (op) info.op = op;
+      if (j.fecha) info.fecha = String(j.fecha).slice(0, 20);
+      if (j.destino) info.destino = String(j.destino).slice(0, 80);
+    }
+    return await guardar(info);
   } catch (e) {
-    console.error('tipoImagen', e);
-    return 'pago';
+    console.error('leerPago', e);
+    return { tipo: 'pago' };
   }
 }
 
