@@ -135,8 +135,14 @@ const sinTilde = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f
 // La hoja eligió (o quitó) el motorizado de un pedido de Lima
 export async function asignarDesdeHoja(env, companyId, b) {
   const stores = await tiendasDe(env, companyId);
+  return asignarPedido(env, stores, b, null, ' · desde la hoja de Google');
+}
+
+// (21 dic) Elegir el motorizado de un pedido por su id (desde la hoja o desde «📋 Agendados» de Control Total),
+// sin pasar el QR. b = {id, moto (nombre) | moto_id, dia}; sin motorizado = se quita.
+export async function asignarPedido(env, stores, b, userId = null, origen = '') {
   const ids = stores.map((s) => s.id);
-  const id = Number(b.id) || 0;
+  const id = Number(b.id || b.order_id) || 0;
   if (!id || !ids.length) return { error: 'Pedido no válido.' };
   const o = await env.DB.prepare(`SELECT * FROM orders WHERE id = ? AND store_id IN (${ph(ids)})`).bind(id, ...ids).first();
   if (!o) return { error: 'Ese pedido no es de tus tiendas.' };
@@ -145,21 +151,22 @@ export async function asignarDesdeHoja(env, companyId, b) {
   const dia = okDia(b.dia) ? b.dia : localDay(now(), 'America/Lima');
   const v = await env.DB.prepare('SELECT v.*, m.nombre AS moto FROM moto_viajes v LEFT JOIN motorizados m ON m.id = v.moto_id WHERE v.order_id = ? AND v.dia = ?').bind(o.id, dia).first();
   const t = now();
-  if (!sinTilde(b.moto)) {
+  const motos = await listaMotos(env, stores);
+  const moto = Number(b.moto_id) ? motos.find((m) => m.id === Number(b.moto_id)) : sinTilde(b.moto) ? motos.find((m) => sinTilde(m.nombre) === sinTilde(b.moto)) : null;
+  if (!moto) {
+    if (Number(b.moto_id) || sinTilde(b.moto)) return { error: `No hay un motorizado llamado ${b.moto || b.moto_id}.` };
     if (!v) return { ok: true };
     await env.DB.prepare('DELETE FROM moto_viajes WHERE id = ?').bind(v.id).run();
     await env.DB.prepare('UPDATE orders SET moto_id = NULL, updated_at = ? WHERE id = ? AND moto_id = ?').bind(t, o.id, v.moto_id).run();
-    await addEvent(env, o.id, 'edicion', '🛵 Se quitó el motorizado (desde la hoja de Google)').catch(() => {});
+    await addEvent(env, o.id, 'edicion', `🛵 Se quitó el motorizado${origen}`, userId).catch(() => {});
     return { ok: true };
   }
-  const moto = (await listaMotos(env, stores)).find((m) => sinTilde(m.nombre) === sinTilde(b.moto));
-  if (!moto) return { error: `No hay un motorizado llamado ${b.moto}.` };
-  if (v?.moto_id === moto.id) return { ok: true, ya: true };
-  if (v) await env.DB.prepare('UPDATE moto_viajes SET moto_id = ?, created_at = ? WHERE id = ?').bind(moto.id, t, v.id).run();
-  else await env.DB.prepare('INSERT INTO moto_viajes (order_id, store_id, moto_id, dia, created_at) VALUES (?, ?, ?, ?, ?)').bind(o.id, o.store_id, moto.id, dia, t).run();
+  if (v?.moto_id === moto.id) return { ok: true, ya: true, moto: moto.nombre };
+  if (v) await env.DB.prepare('UPDATE moto_viajes SET moto_id = ?, created_at = ?, created_by = ? WHERE id = ?').bind(moto.id, t, userId, v.id).run();
+  else await env.DB.prepare('INSERT INTO moto_viajes (order_id, store_id, moto_id, dia, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?)').bind(o.id, o.store_id, moto.id, dia, t, userId).run();
   await env.DB.prepare('UPDATE orders SET moto_id = ?, updated_at = ? WHERE id = ?').bind(moto.id, t, o.id).run();
-  await addEvent(env, o.id, 'edicion', `🛵 Va con ${moto.nombre}${v ? ` (antes ${v.moto || 'otro'})` : ''} · desde la hoja de Google`).catch(() => {});
-  return { ok: true, moto: moto.nombre, aviso: o.desp === 'salio' ? null : 'Todavía no está empacado' };
+  await addEvent(env, o.id, 'edicion', `🛵 Va con ${moto.nombre}${v ? ` (antes ${v.moto || 'otro'})` : ''}${origen}`, userId).catch(() => {});
+  return { ok: true, moto: moto.nombre, antes: v?.moto || null, aviso: o.desp === 'salio' ? null : 'Todavía no está empacado' };
 }
 
 // Código del Apps Script que se pega en la hoja (Extensiones → Apps Script)

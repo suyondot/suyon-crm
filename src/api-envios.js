@@ -16,7 +16,7 @@ import { windowOpen, titulo } from './util.js';
 import { porCrear, crearGuias, cfgEfectivo, claveDelDia, filaCrear, nombreDeDni, cuantasCoinciden, corregirDatos, pedidoParaGuia, agenciaCorta, buscarAgenciasFlex, dniParecidos, numerosDelChat } from './crearguias.js';
 import { shpInstanceFor, shpKeyFor } from './shalompro.js';
 import { leerBoleta, cruzarOlva } from './olva-boleta.js';
-import { planillaKey, scriptSheet } from './planilla-sheet.js';
+import { planillaKey, scriptSheet, asignarPedido } from './planilla-sheet.js';
 import { guardarPend, resolverPend, marcarPend, listaPend } from './guias-pend.js';
 import { tableroProv, empacar, quitarEmpacados, paraRegistrar } from './empaque-prov.js';
 import { loteLima, tasaMotos, listaMotos, guardarMoto, asignarMoto, quitarMoto, marcarResultado, empaqueLima, buscarLima, impresasLima } from './motorizados.js';
@@ -668,6 +668,14 @@ r.post('/motos/asignar', async (c) => {
   const b = await body(c);
   const res = await asignarMoto(c.env, stores, { ...b, dia: diaQ(b.dia) }, u.id);
   if (res.error) fail(404, res.error);
+  return c.json(res);
+});
+// (21 dic) Elegir el motorizado de un pedido desde «📋 Agendados» (sin pasar el QR)
+r.post('/motos/asignar-pedido', async (c) => {
+  const { stores, u } = await tiendasMotos(c);
+  const b = await body(c);
+  const res = await asignarPedido(c.env, stores, { order_id: b.order_id, moto_id: b.moto_id, dia: diaQ(b.dia) }, u.id);
+  if (res.error) fail(400, res.error);
   return c.json(res);
 });
 r.post('/motos/quitar', async (c) => {

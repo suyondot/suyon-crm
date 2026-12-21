@@ -1992,6 +1992,13 @@ try {
       assert.ok((await post({ id: p3.id, moto: '', dia: dh })).ok);
       ph = await (await fetch(`${BASE}${camino}?dia=${dh}`)).json();
       assert.ok(ph.agendados.some((x) => x.id === p3.id), 'quitado vuelve a agendados');
+      // Desde Control Total («📋 Agendados»): elegir el motorizado por id, sin QR
+      const mhId = (await call('GET', `/api/motos/tablero?dia=${dh}`)).motos.find((m) => m.nombre === 'Hoja Prueba').id;
+      const ap = await call('POST', '/api/motos/asignar-pedido', { order_id: p3.id, moto_id: mhId, dia: dh });
+      assert.equal(ap.moto, 'Hoja Prueba', JSON.stringify(ap));
+      assert.equal((await call('GET', `/api/motos/tablero?dia=${dh}`)).filas.find((x) => x.order_id === p3.id)?.moto, 'Hoja Prueba');
+      assert.ok((await call('POST', '/api/motos/asignar-pedido', { order_id: p3.id, moto_id: null, dia: dh })).ok);
+      assert.ok(!(await call('GET', `/api/motos/tablero?dia=${dh}`)).filas.find((x) => x.order_id === p3.id)?.moto_id, 'se quitó');
       // 🚫 La asesora le quita el ✅ LIMA → deja de estar agendado, sale en rojo en «NO VAN» y la cámara no lo empaca
       const labsH = (await call('GET', `/api/stores/${store.id}/labels`)).labels;
       const lima = labsH.find((l) => l.name === '✅ LIMA');

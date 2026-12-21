@@ -391,7 +391,7 @@ function drawM() {
     const ok = ys.filter((x) => x.resultado === 'entregado').length;
     const fin = ys.filter((x) => x.resultado).length;
     return `<details class="limamoto" ${M.abiertos.has(m.id) ? 'open' : ''} data-mid="${m.id}"><summary><b>🛵 ${e(m.nombre)}</b> · ${ys.length} pedido${ys.length === 1 ? '' : 's'} · cobrar <b>${sol(cob)}</b> · ✔ ${ok} de ${ys.length}${fin < ys.length ? ` · ⏳ ${ys.length - fin} sin resultado` : ''}</summary>
-      <div class="limamotobtns"><button class="iconbtn sm" data-mcopy="${m.id}">📋 Copiar lista para ${e(m.nombre)}</button></div>
+      <div class="limamotobtns"><button class="iconbtn sm btn-solid" data-mruta="${m.id}">🛵 Ruta ${e(m.nombre)} · copiar uno por uno</button><button class="iconbtn sm" data-mcopy="${m.id}">📋 Copiar lista para ${e(m.nombre)}</button></div>
       ${tabla(ys, false)}</details>`;
   }).join('');
   const tasa = (d.tasa || []).map((t) => `<tr><td><b>${e(t.nombre)}</b>${t.activo ? '' : ' <small class="muted">(inactivo)</small>'}</td><td>${t.llevo}</td><td style="color:#2E9E5E">${t.entregados}</td><td style="color:#c0392b">${t.no_entregados}</td><td style="color:#c78a0a">${t.reprogramados}</td><td>${t.pendientes}</td>
@@ -441,6 +441,17 @@ function drawM() {
     }
   };
   box.onchange = async (ev) => {
+    if (ev.target.matches('[data-amoto]')) {
+      const t = ev.target;
+      t.disabled = true;
+      try {
+        const r = await H.api('POST', '/motos/asignar-pedido', { order_id: t.dataset.o, moto_id: t.value ? Number(t.value) : null, dia: M.dia });
+        H.toast(t.value ? `🛵 Va con ${r.moto}${r.antes ? ` (antes ${r.antes})` : ''}${r.aviso ? ` · ⚠️ ${r.aviso}` : ''}` : 'Se quitó el motorizado');
+      } catch (er) {
+        H.toast(er.message);
+      }
+      return cargarM(true);
+    }
     if (ev.target.matches('[data-mrdia]')) {
       const t = ev.target;
       if (!t.value) return;
@@ -492,6 +503,7 @@ function drawM() {
     if (t.hasAttribute('data-mmotos')) return editarMotos();
     if (t.hasAttribute('data-mscan')) return escanearMoto();
     if (t.dataset.mcopy) return copiarLista(Number(t.dataset.mcopy));
+    if (t.dataset.mruta) return rutaMoto(Number(t.dataset.mruta));
     if (t.dataset.mchat) {
       const [s, c] = t.dataset.mchat.split(':').map(Number);
       return H.openIn(s, c);
@@ -787,6 +799,7 @@ function planilla(d) {
     const cob = g.xs.reduce((s, x) => s + x.cobrar, 0);
     return `<div class="plmoto"><div class="plmotot" style="background:${g.color}">${e(g.m.nombre.toUpperCase())} · ${g.xs.length} · ${sol(cob)}</div>
       ${tablaPl(g.xs, [C_DIS, C_CLI, C_PED, C_PRE, ['Tarifa', () => ''], ['Nota', (x) => e(x.resultado ? (RES[x.resultado] || [''])[0] : '')]], g.color)}
+      <button class="iconbtn sm btn-solid" data-mruta="${g.m.id}" style="background:${g.color};border-color:${g.color}">🛵 Ruta ${e(g.m.nombre)} · copiar uno por uno</button>
       <button class="iconbtn sm" data-mcopy="${g.m.id}">📋 Copiar lista para ${e(g.m.nombre)}</button></div>`;
   };
   return `
@@ -798,6 +811,8 @@ function planilla(d) {
       <div class="${P.noSalen.length ? 'bad' : ''}"><b>${P.noSalen.length}</b><span>❌ Sin stock / no salen</span></div>
       <div class="${P.sinMoto.length ? 'warn' : 'ok'}"><b>${P.sinMoto.length}</b><span>🛵 Listos sin motorizado</span></div>
     </div>
+
+    ${agendadosHtml(d)}
 
     <div class="despsep" style="color:inherit">1️⃣ 🖨️ Impresos del día (${P.imp.length})</div>
     ${tablaPl(P.imp, [C_DIS, C_CLI, C_PED, C_PRE, ['Despacho', (x) => estDesp(x)], ['Impreso', (x) => horaTxt(x.etiqueta_at)], C_NUM], '#5b2333')}
@@ -987,6 +1002,111 @@ async function descargarExcel(btn) {
   }
   btn.disabled = false;
 }
+// 📋 AGENDADOS del día (lo mismo que arriba de la hoja de Google): estado de despacho y el motorizado se elige aquí
+const estAg = (x) => (x.desp === 'salio' ? ['✅ Empacado', '#2E9E5E'] : x.etiqueta_at ? ['⏳ Falta empacar', '#c78a0a'] : ['🏷️ Falta imprimir', '#c0392b']);
+function agendadosHtml(d) {
+  const xs = d.filas.filter((x) => x.tipo === 'hoy' && x.status !== 'cancelado' && !(x.desp && x.desp !== 'salio')).sort(porDistrito);
+  const motos = d.motos.filter((m) => m.activo);
+  const n = (f) => xs.filter(f).length;
+  const sinM = n((x) => !x.moto_id);
+  const filas = xs.map((x) => {
+    const [et, col] = estAg(x);
+    const ojo = x.quitado || (x.reprog ? `📅 Reprogramado · se agendó el ${nomDia(x.reprog)}` : '');
+    return `<tr class="${x.quitado ? 'pl-no' : x.reprog ? 'pl-reprog' : x.desp === 'salio' ? 'pl-ok' : 'pl-falta'}"${x.reprog && !x.quitado ? ' style="background:#ece0fb"' : ''}>
+      <td>${e(x.distrito || '—')}</td><td><b>${e(x.nombre)}</b> ${e(x.apellido || '')}<br><small class="muted">#${x.number} · ${e(x.tienda)}</small></td>
+      <td><span title="${e(x.pedido)}">${e(x.empaque || x.pedido)}</span></td><td><b>${sol(x.cobrar)}</b></td>
+      <td><span style="color:${col};font-weight:600">${et}</span></td>
+      <td><select data-amoto data-o="${x.order_id}"><option value="">— elegir —</option>${motos.map((m) => `<option value="${m.id}" ${m.id === x.moto_id ? 'selected' : ''}>🛵 ${e(m.nombre)}</option>`).join('')}</select></td>
+      <td>${ojo ? `<small style="color:${x.quitado ? '#c0392b' : '#5b2a86'};font-weight:600">${e(ojo)}</small>` : ''}</td></tr>`;
+  }).join('');
+  return `<div class="despsep" style="color:inherit">📋 AGENDADOS del ${e(nomDia(M.dia).toLowerCase() === 'hoy' ? 'día' : nomDia(M.dia))} · ${xs.length} · elige el motorizado ▼</div>
+    <div class="despcards">
+      <div><b>${xs.length}</b><span>📋 Agendados</span></div>
+      <div class="ok"><b>${n((x) => x.desp === 'salio')}</b><span>✅ Empacados</span></div>
+      <div class="warn"><b>${n((x) => x.desp !== 'salio' && x.etiqueta_at)}</b><span>⏳ Falta empacar</span></div>
+      <div class="${n((x) => !x.etiqueta_at) ? 'bad' : ''}"><b>${n((x) => !x.etiqueta_at)}</b><span>🏷️ Falta imprimir</span></div>
+      <div class="${sinM ? 'warn' : 'ok'}"><b>${sinM}</b><span>🛵 Sin motorizado</span></div>
+    </div>
+    ${xs.length ? `<div class="limatbl pltbl"><table><thead><tr style="background:#5b2333;color:#fff"><th>Distrito</th><th>Cliente</th><th>Pedido</th><th>Cobrar</th><th>Despacho</th><th>Motorizado</th><th>Ojo</th></tr></thead><tbody>${filas}</tbody></table></div>` : '<p class="muted">No hay pedidos agendados para este día.</p>'}
+    <small class="muted">Los agendados que caen en este día por la hora de corte. Al elegir el motorizado, el pedido pasa a su ruta (también en la hoja de Google). Los morados son de días antes que se pasaron a este día: confírmale a la clienta.</small>`;
+}
+
+// 🛵 Ruta de un motorizado: un casillero por pedido con todo lo que necesita, para copiar y pegar uno por uno en su grupo
+const telTxt = (c) => (String(c || '').replace(/\D/g, '').slice(-9).replace(/^(\d{3})(\d{3})(\d{3})$/, '$1 $2 $3'));
+function textoRuta(x, i) {
+  const dir = [x.direccion, x.distrito].filter(Boolean).join(', ');
+  const mapa = dir ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${dir}, Lima, Perú`)}` : '';
+  return [
+    `${i}) 📦 *Pedido #${x.number}*`,
+    `👤 ${[x.nombre, x.apellido].filter(Boolean).join(' ')}`,
+    x.celular ? `📱 ${telTxt(x.celular)}` : '',
+    `📍 ${x.distrito || '—'}`,
+    x.direccion ? `🏠 ${x.direccion}` : '',
+    x.referencia ? `🔎 Ref: ${x.referencia}` : '',
+    mapa ? `🗺️ ${mapa}` : '',
+    `🛍️ ${x.pedido}${x.empaque ? ` (${x.empaque})` : ''}`,
+    x.cobrar > 0 ? `💰 *Cobrar: ${sol(x.cobrar)}*` : '✅ Ya pagó todo · no cobrar',
+  ].filter(Boolean).join('\n');
+}
+const rutaKey = (motoId) => `scrm:ruta:${M.dia}:${motoId}`;
+function rutaMoto(motoId) {
+  const m = motoDe(motoId);
+  const ys = M.data.filas.filter((x) => x.moto_id === motoId && x.status !== 'cancelado').sort(porDistrito);
+  if (!ys.length) return H.toast(`${m?.nombre || 'Ese motorizado'} todavía no tiene pedidos este día.`);
+  let hechos = new Set();
+  try {
+    hechos = new Set(JSON.parse(localStorage.getItem(rutaKey(motoId)) || '[]'));
+  } catch {}
+  const total = ys.reduce((s, x) => s + x.cobrar, 0);
+  const cab = `🛵 *Ruta ${m?.nombre || ''}* · ${nomDia(M.dia)} · ${ys.length} pedidos · cobrar ${sol(total)}`;
+  const txts = ys.map((x, i) => textoRuta(x, i + 1));
+  H.modal(`<h3 style="margin:0 0 4px">🛵 Ruta ${e(m?.nombre || '')} · ${e(nomDia(M.dia))}</h3>
+    <p class="note" style="margin:0 0 8px">${ys.length} pedidos · cobrar <b>${sol(total)}</b>. Toca «📋 Copiar» en cada casillero y pégalo en el grupo de ${e(m?.nombre || 'tu motorizado')}. Los que ya copiaste quedan en verde.</p>
+    <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px"><button class="iconbtn sm" data-rcab>📋 Copiar el encabezado</button><button class="iconbtn sm" data-rall>📋 Copiar todo junto</button><button class="iconbtn sm" data-rreset>↺ Desmarcar copiados</button></div>
+    <div class="rutalist" style="display:flex;flex-direction:column;gap:8px;max-height:62vh;overflow:auto">
+      ${ys.map((x, i) => `<div class="rutacard" data-ri="${i}" style="border:1px solid var(--line,#ddd);border-radius:10px;padding:8px 10px;background:${hechos.has(x.order_id) ? 'rgba(46,158,94,.18)' : 'var(--surface)'}">
+        <pre style="white-space:pre-wrap;margin:0 0 6px;font:13px/1.35 inherit">${e(txts[i])}</pre>
+        <button class="send" data-rcopy="${i}" style="padding:6px 12px">${hechos.has(x.order_id) ? '✅ Copiado · copiar otra vez' : '📋 Copiar'}</button></div>`).join('')}
+    </div>`);
+  const box = document.querySelector('#layer .modal');
+  const copiar = async (txt) => {
+    try {
+      await navigator.clipboard.writeText(txt);
+      return true;
+    } catch {
+      prompt('Copia este texto:', txt);
+      return false;
+    }
+  };
+  const guardar = () => {
+    try {
+      localStorage.setItem(rutaKey(motoId), JSON.stringify([...hechos]));
+    } catch {}
+  };
+  box?.addEventListener('click', async (ev) => {
+    const t = ev.target.closest('button');
+    if (!t) return;
+    if (t.hasAttribute('data-rcab')) return (await copiar(cab)) && H.toast('📋 Encabezado copiado');
+    if (t.hasAttribute('data-rall')) return (await copiar([cab, ...txts].join('\n\n'))) && H.toast(`📋 Ruta completa de ${m?.nombre || ''} copiada`);
+    if (t.hasAttribute('data-rreset')) {
+      hechos = new Set();
+      guardar();
+      box.querySelectorAll('.rutacard').forEach((c) => (c.style.background = 'var(--surface)'));
+      box.querySelectorAll('[data-rcopy]').forEach((b) => (b.textContent = '📋 Copiar'));
+      return;
+    }
+    if (t.dataset.rcopy != null) {
+      const i = Number(t.dataset.rcopy);
+      await copiar(txts[i]);
+      hechos.add(ys[i].order_id);
+      guardar();
+      t.textContent = '✅ Copiado · copiar otra vez';
+      t.closest('.rutacard').style.background = 'rgba(46,158,94,.18)';
+      H.toast(`📋 Pedido #${ys[i].number} copiado (${[...hechos].filter((id) => ys.some((y) => y.order_id === id)).length} de ${ys.length})`);
+    }
+  });
+}
+
 function copiarLista(motoId) {
   const m = motoDe(motoId);
   const ys = M.data.filas.filter((x) => x.moto_id === motoId && x.status !== 'cancelado');
