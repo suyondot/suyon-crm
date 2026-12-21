@@ -1809,9 +1809,7 @@ try {
     // Recordatorios todos los días: día 1 una vez, día 2 dos veces, días 3 a 7 tres veces + aviso al equipo
     const oj = (await (await fetch(`${BASE}/__test/order-jobs/${p.id}`)).json()).jobs.filter((x) => !x.canceled_at);
     const cnt = (k) => oj.filter((x) => x.kind === k).length;
-    assert.equal(cnt('cobro:1'), 1, JSON.stringify(oj));
-    assert.equal(cnt('cobro:2'), 2);
-    for (const d of [3, 4, 5, 6, 7]) assert.equal(cnt(`cobro:${d}`), 3, `día ${d}`);
+    for (const d of [1, 2, 3, 4, 5, 6, 7]) assert.equal(cnt(`cobro:${d}`), 5, `día ${d} ${JSON.stringify(oj)}`);
     assert.equal(cnt('cobro7'), 1);
     assert.match(a.body.text.body, /buenos días|buenas tardes|buenas noches/);
     assert.match(a.body.text.body, /ya recibimos la captura de tu pago/, 'si ya pagó no se le vuelve a pedir');

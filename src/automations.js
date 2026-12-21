@@ -25,19 +25,19 @@ export const AUTOS = [
     text: 'Hola {nombre} 👋 ¡Tu pedido #{pedido} fue enviado con éxito por {courier}! 🚚✨\n\n📍 Destino: {sede}\n\nTe avisaremos apenas llegue a la agencia 📦, con el saldo que te falta abonar y el día en que ya puedes recogerlo.\n\n👉 Respóndeme *OK* para avisarte por aquí apenas llegue. ¡Gracias por tu compra! 💕' },
   { key: 'en_agencia', title: 'Llegó a la agencia', when: 'El rastreo de Shalom dice que llegó a la agencia de destino. Sale desde el número de la tienda, uno por minuto (de 8 a.m. a 10 p.m.).', cat: 'UTILITY',
     text: 'Hola {nombre}, {saludo} 👋\n\n{courier} nos notifica que tu pedido #{pedido} ya se encuentra en la agencia *{sede}*, listo para recoger 📦✅\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
-  { key: 'recordatorio_recojo', title: 'Recordatorio para recoger · día 1', when: 'Al día siguiente de llegar a la agencia (10 a. m.), si todavía no mandó su captura ni pidió la clave. Si ella escribió en las últimas 3 horas, ese recordatorio no sale.', cat: 'UTILITY',
+  { key: 'recordatorio_recojo', title: 'Recordatorio para recoger · día 1', when: 'Al día siguiente de llegar a la agencia, cada 3 horas (8, 11 a. m., 2, 5 y 8 p. m.), si todavía no mandó su captura ni pidió la clave. Si ella escribió en las últimas 3 horas, ese recordatorio no sale.', cat: 'UTILITY',
     text: 'Hola {nombre}, {saludo} 👋\n\nTe recordamos que tu pedido #{pedido} ya te espera en la agencia *{sede}* 📦\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
-  { key: 'recordatorio_dia2', title: 'Recordatorio para recoger · día 2', when: 'Día 2 en la agencia: 2 veces (10 a. m. y 7 p. m.).', cat: 'UTILITY',
+  { key: 'recordatorio_dia2', title: 'Recordatorio para recoger · día 2', when: 'Día 2 en la agencia: cada 3 horas (8, 11 a. m., 2, 5 y 8 p. m.) si no contesta.', cat: 'UTILITY',
     text: 'Hola {nombre}, {saludo} 😊\n\nTu pedido #{pedido} sigue esperándote en la agencia *{sede}* 📦✨ ¿Qué día podrás pasar a recogerlo? Cuéntanos y te lo anotamos 🙌\n\nRecuerda llevar tu DNI 🪪 y {pago}' },
-  { key: 'recordatorio_dia3', title: 'Recordatorio para recoger · día 3', when: 'Día 3 en la agencia: 3 veces (10 a. m., 3 p. m. y 8 p. m.).', cat: 'UTILITY',
+  { key: 'recordatorio_dia3', title: 'Recordatorio para recoger · día 3', when: 'Día 3 en la agencia: cada 3 horas (8, 11 a. m., 2, 5 y 8 p. m.) si no contesta.', cat: 'UTILITY',
     text: 'Hola {nombre}, {saludo} 👋\n\nYa van 3 días que tu pedido #{pedido} está en la agencia *{sede}* 📦 ¡No te quedes sin él! 💕\n\nPara recogerlo solo necesitas tu DNI 🪪 y {pago}' },
-  { key: 'recordatorio_dia4', title: 'Recordatorio para recoger · día 4', when: 'Día 4 en la agencia: 3 veces (10 a. m., 3 p. m. y 8 p. m.).', cat: 'UTILITY',
+  { key: 'recordatorio_dia4', title: 'Recordatorio para recoger · día 4', when: 'Día 4 en la agencia: cada 3 horas (8, 11 a. m., 2, 5 y 8 p. m.) si no contesta.', cat: 'UTILITY',
     text: '{nombre}, {saludo} 🙏\n\nTu pedido #{pedido} todavía no ha sido recogido de la agencia *{sede}* 📦 Pasa en cuanto puedas, las agencias no guardan los paquetes por mucho tiempo ⏳\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
-  { key: 'recordatorio_dia5', title: 'Recordatorio para recoger · día 5', when: 'Día 5 en la agencia: 3 veces (10 a. m., 3 p. m. y 8 p. m.).', cat: 'UTILITY',
+  { key: 'recordatorio_dia5', title: 'Recordatorio para recoger · día 5', when: 'Día 5 en la agencia: cada 3 horas (8, 11 a. m., 2, 5 y 8 p. m.) si no contesta.', cat: 'UTILITY',
     text: 'Hola {nombre}, {saludo} ⚠️\n\nTu pedido #{pedido} ya lleva 5 días en la agencia *{sede}* 📦 Si no se recoge pronto, la agencia lo puede devolver 😔\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
-  { key: 'recordatorio_dia6', title: 'Recordatorio para recoger · día 6', when: 'Día 6 en la agencia: 3 veces (10 a. m., 3 p. m. y 8 p. m.).', cat: 'UTILITY',
+  { key: 'recordatorio_dia6', title: 'Recordatorio para recoger · día 6', when: 'Día 6 en la agencia: cada 3 horas (8, 11 a. m., 2, 5 y 8 p. m.) si no contesta.', cat: 'UTILITY',
     text: '{nombre}, {saludo} 🚨\n\nTu pedido #{pedido} sigue en la agencia *{sede}* y está por cumplir una semana 📦 Por favor pasa a recogerlo lo antes posible para que no sea devuelto 🙏\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
-  { key: 'recordatorio_dia7', title: 'Recordatorio para recoger · día 7', when: 'Día 7 en la agencia: 3 veces (10 a. m., 3 p. m. y 8 p. m.). Ese día también te sale un Aviso para llamarla.', cat: 'UTILITY',
+  { key: 'recordatorio_dia7', title: 'Recordatorio para recoger · día 7', when: 'Día 7 en la agencia: cada 3 horas (8, 11 a. m., 2, 5 y 8 p. m.) si no contesta. Ese día también te sale un Aviso para llamarla.', cat: 'UTILITY',
     text: '{nombre}, {saludo} 🚨 *Último aviso*\n\nTu pedido #{pedido} lleva una semana en la agencia *{sede}* 📦 Si no lo recoges pronto, será devuelto. Si tienes algún problema para ir, escríbenos y te ayudamos 💕\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
   { key: 'recordatorio_fecha', title: 'Recordatorio el día que ella eligió', when: 'Si la clienta dijo qué día recoge («el sábado»), ese día a las 10 a. m. Antes de ese día no se le recuerda nada; después, si no recogió, siguen los recordatorios.', cat: 'UTILITY',
     text: 'Hola {nombre}, {saludo} 👋\n\nHoy es el día que nos dijiste para recoger tu pedido #{pedido} 📦 Te espera en la agencia *{sede}*.\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
@@ -314,10 +314,12 @@ export function aLaHora(t, tz, dias, h) {
   return guess - tzOffset(guess, tz);
 }
 // Recordatorios para recoger (pedido de Jordan, 15 dic 2026): todos los días hasta el día 7, subiendo de tono.
-// Día 1 → 1 vez (10 a. m.) · día 2 → 2 veces (10 a. m. y 7 p. m.) · días 3 a 7 → 3 veces (10 a. m., 3 p. m. y 8 p. m.).
+// Días 1 a 7 → cada 3 horas (8, 11 a. m., 2, 5 y 8 p. m.), solo si no contesta.
 // Si ella dijo qué día recoge: nada antes de ese día, ese día el recordatorio de «hoy es el día» y, si no recogió,
 // desde el día siguiente siguen (al menos 3 días más). El día 7 (o el último) sale un Aviso al equipo para llamarla.
-export const HORAS_COBRO = (d) => (d <= 1 ? [10] : d === 2 ? [10, 19] : [10, 15, 20]);
+// (20 dic 2026, pedido de Jordan) Cada 3 horas, de 8 a. m. a 8 p. m., los 7 días. Solo sale a quien NO contesta:
+// si escribió en las últimas 3 h, mandó su captura o ya tiene su clave, ese recordatorio no sale.
+export const HORAS_COBRO = () => [8, 11, 14, 17, 20];
 export const KEY_COBRO = (d) => (d <= 1 ? 'recordatorio_recojo' : `recordatorio_dia${Math.min(7, d)}`);
 export async function programarCobro(env, store, order) {
   const tz = store.timezone || 'America/Lima';
