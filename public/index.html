@@ -5,8 +5,8 @@
 <meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Control Total</title>
-<meta name="theme-color" content="#7A1F35" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#141113" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#0C0A0E" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0C0A0E" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Control Total">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -38,7 +38,7 @@
 <link rel="modulepreload" href="/pagos.js">
 <link rel="modulepreload" href="/panel.js">
 <link rel="modulepreload" href="/respuestas.js">
-<script>try{var t=JSON.parse(localStorage.getItem("scrm:theme")||'"light"');if(t!=="auto")document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme="light"}</script>
+<script>try{var t=JSON.parse(localStorage.getItem("scrm:theme")||'"dark"');document.documentElement.dataset.theme=t==="auto"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):t}catch(e){document.documentElement.dataset.theme="dark"}</script>
 </head>
 <body>
 <div id="app" class="boot"><div class="spin" aria-label="Cargando"></div></div>

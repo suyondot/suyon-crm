@@ -2956,7 +2956,7 @@ function cfgCuenta() {
       <div class="card"><h3>Versión de la app</h3><p class="sub">Si en este equipo no ves algo nuevo, actualízala aquí. No se pierde nada.</p>
         <p><b id="appver">…</b></p><button class="btn primary" id="appupd" type="button">🔄 Actualizar la app ahora</button></div>
       <div class="card"><h3>Apariencia</h3><p class="sub">Cómo se ve la app en este equipo.</p>
-        <div class="seg" role="radiogroup" aria-label="Apariencia" id="themeseg">${[['light', 'Claro'], ['dark', 'Oscuro'], ['auto', 'Como mi celular']].map(([k, l]) => `<button type="button" data-theme="${k}" aria-pressed="${pref.get('theme', 'light') === k}">${l}</button>`).join('')}</div></div>
+        <div class="seg" role="radiogroup" aria-label="Apariencia" id="themeseg">${[['light', 'Claro'], ['dark', 'Oscuro'], ['auto', 'Como mi celular']].map(([k, l]) => `<button type="button" data-theme="${k}" aria-pressed="${pref.get('theme', 'dark') === k}">${l}</button>`).join('')}</div></div>
       <div class="card"><h3>Cambiar contraseña</h3><form id="pf" class="grid" style="gap:12px;margin-top:8px">
         <div class="fields"><div class="field"><label for="p1">Actual</label><input id="p1" name="current" type="password" required autocomplete="current-password"></div>
         <div class="field"><label for="p2">Nueva (mínimo 8)</label><input id="p2" name="password" type="password" minlength="8" required autocomplete="new-password"></div></div>
@@ -3577,8 +3577,7 @@ initCarritos({ api, esc, toast, $, $$, S, store, owner, goChat, fmtPhone, goConf
 } });
 
 function applyTheme(t) {
-  if (t === 'auto') delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = t;
+  document.documentElement.dataset.theme = t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t;
 }
 
 function goCliente(id) {
