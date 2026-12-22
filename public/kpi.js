@@ -31,15 +31,15 @@ function draw(el, v, esc) {
   if (v.tasa != null && a.tasa != null) {
     const d = Math.round((v.tasa - a.tasa) * 100);
     const vs = v.p === 'hoy' ? 'ayer a esta hora' : v.p === 'ayer' ? 'anteayer' : 'los 7 días anteriores';
-    trend = `<span class="kp-tr ${d > 0 ? 'up' : d < 0 ? 'down' : ''}" title="Comparado con ${vs}: ${pct(a.tasa)}">${d > 0 ? '▲' : d < 0 ? '▼' : '='} ${Math.abs(d)} pts vs ${vs}</span>`;
+    trend = `<span class="kp-tr ${d > 0 ? 'up' : d < 0 ? 'down' : ''}" title="Comparado con ${vs}: ${pct(a.tasa)}">${d > 0 ? '▲' : d < 0 ? '▼' : '='} ${Math.abs(d)} pts<i class="kp-x"> vs ${vs}</i></span>`;
   }
   const low = v.tasa != null && v.leads >= 5 && v.tasa < 0.45;
   el.innerHTML = `<div class="kpibar">
     <div class="kp-seg" role="group" aria-label="Periodo">${Object.entries(LBL).map(([k, l]) => `<button data-kp="${k}" aria-pressed="${v.p === k}">${l}</button>`).join('')}</div>
     <div class="kp-nums">
-      <div class="kp"><b>${v.leads}</b><span>${shop ? 'Leads (pedidos web)' : 'Leads (chats nuevos)'}</span></div>
-      <div class="kp"><b>${v.confirmados}</b><span>Agendados (✅)</span></div>
-      <div class="kp kp-t ${low ? 'low' : v.tasa != null && v.tasa >= 0.55 ? 'ok' : ''}"><b>${pct(v.tasa)}</b><span>${shop ? 'Tasa de confirmación' : 'Tasa de cierre'}</span></div>
+      <div class="kp"><b>${v.leads}</b><span>${shop ? 'Leads<i class="kp-x"> (pedidos web)</i>' : 'Leads<i class="kp-x"> (chats nuevos)</i>'}</span></div>
+      <div class="kp"><b>${v.confirmados}</b><span>Agendados<i class="kp-x"> (✅)</i></span></div>
+      <div class="kp kp-t ${low ? 'low' : v.tasa != null && v.tasa >= 0.55 ? 'ok' : ''}"><b>${pct(v.tasa)}</b><span>${shop ? '<i class="kp-x">Tasa de </i>confirmación' : '<i class="kp-x">Tasa de </i>cierre'}</span></div>
       ${v.gasto ? `<div class="kp" title="Gasto en publicidad anotado: S/${v.gasto}"><b>${v.cpa != null ? `S/${Math.round(v.cpa * 100) / 100}` : '—'}</b><span>CPA agendado · gasto S/${Math.round(v.gasto)}</span></div>` : ''}
     </div>
     <div class="kp-sub">${[v.dijo_si ? `👍 ${v.dijo_si} dijeron Sí` : '', v.por_confirmar ? `⏳ ${v.por_confirmar} por agendar` : '', v.confirmados ? `Lima ${v.lima} · Provincia ${v.provincia}` : '', v.cancelados ? `${v.cancelados} cancelado${v.cancelados > 1 ? 's' : ''}` : ''].filter(Boolean).map(esc).join(' · ')}${trend ? ` ${trend}` : ''}</div>

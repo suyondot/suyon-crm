@@ -1938,7 +1938,7 @@ function renderWabar() {
   const tpl = v.plantillas.utility + v.plantillas.marketing + v.plantillas.authentication;
   const low = v.quedan < 100;
   el.innerHTML = `<button class="wabar ${low ? 'low' : ''} ${S.wabarOpen ? 'open' : ''}" data-wabar aria-expanded="${!!S.wabarOpen}">
-    <span class="wb-l">💬 WhatsApp · ${esc(v.mes)}: <b>quedan ${v.quedan.toLocaleString('es-PE')}</b> de ${v.gratis.toLocaleString('es-PE')} gratis</span>
+    <span class="wb-l">💬 <i class="kp-x">WhatsApp · ${esc(v.mes)}: </i><b>quedan ${v.quedan.toLocaleString('es-PE')}</b> de ${v.gratis.toLocaleString('es-PE')} gratis</span>
     <span class="wb-r">Gastado <b>${soles(v.pen)}</b></span>
     <span class="wb-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>
     ${S.wabarOpen ? `<span class="wb-d">Mensajes normales usados: ${usados.toLocaleString('es-PE')}${v.servicio_cobrado ? ` (${v.servicio_cobrado} cobrados)` : ''} · Gratis por anuncio (72 h): ${v.gratis_entrada.toLocaleString('es-PE')}<br>Plantillas: ${tpl} (utilidad ${v.plantillas.utility}, marketing ${v.plantillas.marketing}) · Cobrados: ${v.cobrados} · US$${v.usd.toFixed(2)}<br><span class="note">Precio aprox. de Meta Perú: utilidad US$${v.precios.utility}, marketing US$${v.precios.marketing}, normal después de los ${v.gratis} gratis US$${v.precios.service}. Se cuenta con lo que Meta avisa por cada mensaje.</span></span>` : ''}
