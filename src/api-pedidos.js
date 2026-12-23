@@ -161,7 +161,12 @@ async function chatConForm(env, chat) {
 // Si la clienta ya tiene un pedido (de Shopify, de la IA o a mano), el formulario sale de ese pedido: es lo que se acordó
 r.get('/chats/:id/formulario', async (c) => {
   const { chat, store } = await chatFor(c, c.req.param('id'));
-  const o = await pedidoAbierto(c.env, chat.id, 7);
+  // 23 dic 2026 (Jordan): el formulario sale SIEMPRE del pedido de la clienta (lo que se acordó: total y adelanto),
+  // aunque tenga más de 7 días o ya haya salido. Antes, un pedido viejo se volvía a calcular con los precios
+  // y el adelanto de hoy (ej. 50 % en vez de los S/30 que pagó).
+  const o = (await pedidoAbierto(c.env, chat.id, 7)) ||
+    (await c.env.DB.prepare(`SELECT * FROM orders WHERE chat_id = ? AND status NOT IN ('cancelado', 'rechazado') AND created_at > ? ORDER BY id DESC LIMIT 1`)
+      .bind(chat.id, Date.now() - 60 * 864e5).first());
   const d = o ? shape(o) : draftFromChat(await chatConForm(c.env, chat), store);
   const falta = [];
   if (!d.nombre || d.nombre === chat.profile_name) falta.push('nombre');
