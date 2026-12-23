@@ -2252,3 +2252,19 @@ input[type=checkbox],input[type=radio]{accent-color:var(--gold-line)}
 .list .kp span::first-letter{text-transform:uppercase}
 .list .kp span{display:block;min-width:0}
 @media (max-width:860px){ .side .navbtn>span:not(.cnt){white-space:nowrap} }
+
+/* 🟡 Filtros de Chats completos, sin deslizar (23 dic, pedido de Jordan): arriba Todos · Sin leer · Por responder;
+   abajo Terminar de agendar (el más ancho; se pinta si hay alguna) y Provincia.
+   🆘 Por resolver ya es la franja roja de arriba: su chip solo sale mientras está elegido. */
+.list-head .chips[aria-label="Estado"]{flex-wrap:wrap;overflow:visible;padding-bottom:0}
+.list-head .chips[aria-label="Estado"] .chip{flex:1 1 calc(33.33% - 4px);justify-content:center;min-width:0;min-height:30px;padding:3px 4px;gap:5px;font-size:12.5px}
+.list-head .chips[aria-label="Estado"] .pcchip{flex-basis:calc(63% - 3px)}
+.list-head .chips[aria-label="Estado"] .shchip{flex-basis:calc(37% - 3px)}
+.list-head .shchip:has(.n:not(:empty)) .bol{display:none}
+.list-head .chips[aria-label="Estado"] .reschip{flex-basis:100%}
+.list-head .chips[aria-label="Estado"] .reschip:not([aria-pressed="true"]){display:none}
+.list-head .chip .n:empty{display:none}
+.list-head .pcchip:has(.n:not(:empty)):not([aria-pressed="true"]){border-color:#E0A800;background:color-mix(in srgb,#E0A800 20%,var(--surface));color:var(--fg);font-weight:700}
+.list-head .pcchip .n{background:#E0A800;color:#1d1400;border-radius:999px;padding:1px 8px;font-size:12px;font-weight:700;opacity:1}
+.list-head .pcchip[aria-pressed="true"] .n{background:#1d1400;color:#FFD75A}
+@media (max-width:860px){ .list-head .chips[aria-label="Estado"] .chip{min-height:34px} }
