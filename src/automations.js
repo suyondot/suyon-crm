@@ -7,6 +7,7 @@ import { sendConversion, CONFIRMADOS } from './conversiones.js';
 import { provinciaSiguiente, preguntarColores, limaConfirmada, quiereCambiar, iniciarCambio } from './provincia.js';
 import { shape, itemsText, cfgOf, normPhone, addEvent, getOrder, ESTADOS, VENDIDO } from './orders.js';
 import { pagoAntes } from './cobranza.js';
+import { quitarAvisoVenta } from './resolver.js';
 
 export const AUTOS = [
   { key: 'confirmar', title: 'Confirmar pedido contra entrega (Lima)', when: 'Entra un pedido de Shopify para contraentrega. Al tocar «Sí» queda Confirmado y sube con 📌 para agendarlo; con «No» queda ATENDER PENDIENTE.', cat: 'UTILITY',
@@ -351,6 +352,8 @@ export async function setOrderStatus(env, store, order, status, userId, why) {
   if (order.status === status) return order;
   await env.DB.prepare('UPDATE orders SET status = ?, status_at = ?, updated_at = ? WHERE id = ?').bind(status, now(), now(), order.id).run();
   if (order.chat_id) await env.DB.prepare('UPDATE chats SET updated_at = ? WHERE id = ?').bind(now(), order.chat_id).run();
+  // Venta cerrada: el 🆘 de antes de agendar ya no va
+  if (order.chat_id && ['nuevo', 'por_pagar'].includes(order.status) && ['confirmado', 'validado'].includes(status)) await quitarAvisoVenta(env, order.chat_id, order.id).catch((e) => console.error('aviso venta', e));
   await addEvent(env, order.id, 'estado', `${ESTADOS[order.status]} → ${ESTADOS[status]}${why ? ` · ${why}` : ''}`, userId);
   const next = await getOrder(env, order.id);
   await onOrderStatus(env, store, next, order.status);

@@ -1,5 +1,5 @@
 // API de la app web
-import { marcarResolver, resolver } from './resolver.js';
+import { marcarResolver, resolver, quitarAvisoVenta } from './resolver.js';
 import { autoCapi, capiStep } from './capi.js';
 import { Hono } from 'hono';
 import {
@@ -1325,6 +1325,7 @@ api.put('/chats/:id/labels/:labelId', async (c) => {
   let pedido = null;
   if (ins.meta?.changes && /✅\s*(LIMA|PROVINCIA)/i.test(l.name) && !chat.sim) {
     const zona = /PROVINCIA/i.test(l.name) ? 'provincia' : 'lima';
+    await quitarAvisoVenta(c.env, chat.id).catch((e) => console.error('aviso venta', e));
     pedido = await pedidoAlAgendar(c.env, store, chat.id, zona, u.id).catch((e) => ({ error: e.message }));
     // Mensaje de «pedido listo / agendado» (Configuración → Pedidos), como si lo escribiera la asesora
     const m = await mensajeAlAgendar(c.env, store, chat.id, zona, u.id).catch((e) => ({ error: e.message }));

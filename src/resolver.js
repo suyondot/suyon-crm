@@ -78,6 +78,19 @@ export async function revisarQueja(env, store, chat, { type, body }) {
   return k;
 }
 
+// (23 dic, pedido de Jordan) Al cerrar la venta (✅ LIMA / ✅ PROVINCIA o pedido confirmado) se quita solo el aviso que quedó
+// de ANTES de agendar: ya la atendieron. Si después ella escribe por un cambio, cancelación o problema, revisarQueja lo pone otra vez.
+// No se quita: Yape repetido, ni un reclamo sobre otro pedido que ya estaba en curso cuando se puso el aviso.
+const EN_CURSO = AGENDADOS.filter((s) => !['entregado', 'rechazado', 'recogido', 'no_recogido'].includes(s));
+export async function quitarAvisoVenta(env, chatId, orderId = 0) {
+  const t = now();
+  const r = await env.DB.prepare(
+    `UPDATE chats SET resolver_at = NULL, resuelto_at = ?, updated_at = ? WHERE id = ? AND resolver_at IS NOT NULL AND COALESCE(resolver_motivo, '') != 'yape_dup'
+      AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.chat_id = chats.id AND o.id != ? AND o.created_at < chats.resolver_at AND o.status IN (${EN_CURSO.map(() => '?').join(',')}))`
+  ).bind(t, t, chatId, orderId || 0, ...EN_CURSO).run();
+  return !!r.meta?.changes;
+}
+
 export async function resolver(env, store, chatId, userId) {
   const t = now();
   const ch = await env.DB.prepare('SELECT resolver_at, resolver_motivo FROM chats WHERE id = ?').bind(chatId).first();

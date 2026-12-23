@@ -1,6 +1,6 @@
 // Bot Suyon AI: corre los flujos (bloques), los seguimientos y la IA Suyon.
 // Todo es por tienda. Se activa desde el webhook (mensaje entrante) y desde el cron de cada minuto.
-import { marcarResolver, motivoDe } from './resolver.js';
+import { marcarResolver, motivoDe, quitarAvisoVenta } from './resolver.js';
 import { now, clip, windowOpen, DEFAULT_TZ, localParts, tzOffset, localDay, HttpError, titulo, sedeCorta } from './util.js';
 import { sendText, uploadMedia, sendMediaById, kindForMime, sendButtons, sendList } from './whatsapp.js';
 import { PROMPT_PANTALON, KNOWLEDGE_PANTALON, PROMPT_GENERICO } from './bot-template.js';
@@ -239,7 +239,8 @@ async function labelId(env, storeId, name) {
 
 export async function addLabel(env, storeId, chatId, name) {
   const id = await labelId(env, storeId, name);
-  if (id) await env.DB.prepare('INSERT OR IGNORE INTO chat_labels (chat_id, label_id, created_at) VALUES (?, ?, ?)').bind(chatId, id, now()).run();
+  const r = id ? await env.DB.prepare('INSERT OR IGNORE INTO chat_labels (chat_id, label_id, created_at) VALUES (?, ?, ?)').bind(chatId, id, now()).run() : null;
+  if (r?.meta?.changes && /✅\s*(LIMA|PROVINCIA)/i.test(name)) await quitarAvisoVenta(env, chatId);
   await quitarPendientes(env, storeId, chatId, name);
 }
 

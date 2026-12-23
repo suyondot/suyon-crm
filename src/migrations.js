@@ -1238,6 +1238,22 @@ export const MIGRATIONS = [
       `CREATE INDEX yapes_op ON yapes (op)`,
     ],
   },
+  {
+    id: 81,
+    name: 'quitar los avisos de asesora de ventas ya cerradas',
+    // 23 dic 2026 (pedido de Jordan): 🆘 puesto ANTES del ✅ LIMA / ✅ PROVINCIA y la clienta no volvió a reclamar después.
+    // Se quedan: Yape repetido, avisos puestos después de agendar y los que tomaron texto de un mensaje posterior al ✅.
+    sql: [
+      `UPDATE chats SET resolver_at = NULL, resuelto_at = CAST(strftime('%s', 'now') AS INTEGER) * 1000, updated_at = CAST(strftime('%s', 'now') AS INTEGER) * 1000
+        WHERE resolver_at IS NOT NULL AND COALESCE(resolver_motivo, '') != 'yape_dup'
+          AND EXISTS (SELECT 1 FROM chat_labels cl JOIN labels l ON l.id = cl.label_id WHERE cl.chat_id = chats.id AND l.name IN ('✅ LIMA', '✅ PROVINCIA') AND cl.created_at >= chats.resolver_at)
+          AND NOT EXISTS (SELECT 1 FROM chat_labels cl JOIN labels l ON l.id = cl.label_id WHERE cl.chat_id = chats.id AND l.name IN ('✅ LIMA', '✅ PROVINCIA') AND cl.created_at < chats.resolver_at)
+          AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = chats.id AND m.direction = 'in' AND COALESCE(m.transcript, m.body, '') != ''
+            AND m.created_at > (SELECT MIN(cl.created_at) FROM chat_labels cl JOIN labels l ON l.id = cl.label_id WHERE cl.chat_id = chats.id AND l.name IN ('✅ LIMA', '✅ PROVINCIA'))
+            AND instr(COALESCE(chats.resolver_txt, ''), substr(trim(replace(replace(COALESCE(m.transcript, m.body), char(10) || char(10), ' '), char(10), ' ')), 1, 15)) > 0)`,
+      `UPDATE stores SET rev = rev + 1 WHERE id IN (SELECT store_id FROM chats WHERE resuelto_at >= (CAST(strftime('%s', 'now') AS INTEGER) - 60) * 1000)`,
+    ],
+  },
 ];
 
 let ready = null;

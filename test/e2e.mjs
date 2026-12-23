@@ -2265,7 +2265,12 @@ try {
     const nTxt = calls.filter((x) => x.body?.to === '51912345678' && x.body?.type === 'text').length;
     // WhatsApp caído al agendar: el mensaje falla (3 intentos) y queda programado para reintentarse solo
     globalThis.__fListo = 0;
+    // 🆘 de antes de agendar: al poner ✅ LIMA se quita solo
+    const enResolver = async () => (await call('GET', `/api/stores/${store.id}/chats?filter=resolver`)).chats.find((x) => x.id === lz.id);
+    await call('POST', `/api/chats/${lz.id}/resolver`, { marcar: true, txt: 'L · Azul noche · Celeste' });
+    assert.ok(await enResolver(), 'quedó por resolver');
     const put = await call('PUT', `/api/chats/${lz.id}/labels/${labsL.find((l) => l.name === '✅ LIMA').id}`);
+    assert.ok(!(await enResolver()), 'venta cerrada: sin aviso de asesora');
     assert.equal(put.pedido?.estado, 'confirmado', JSON.stringify(put));
     assert.match(String(put.pedido?.mensaje), /131000/, JSON.stringify(put));
     assert.equal(globalThis.__fListo, 3);
@@ -2295,6 +2300,14 @@ try {
     assert.match(await textoAlAgendar(fakeEnv, st0, 'provincia', lima(15, '2026-11-21')), /enviado el LUNES/);
     assert.match(await textoAlAgendar(fakeEnv, st0, 'lima', lima(11)), /Entrega HOY/);
     assert.match(await textoAlAgendar(fakeEnv, st0, 'lima', lima(15)), /Entrega MAÑANA/);
+    // Ya agendada: un «gracias» no avisa; pedir cancelar sí vuelve a avisar (el cambio de talla en Shopify lo atiende el bot)
+    const escribe = (id, body) => hook(md({ contacts: [{ profile: { name: 'Luz' }, wa_id: '51912345678' }], messages: [{ from: '51912345678', id, timestamp: ts(), type: 'text', text: { body } }] }));
+    await escribe('wamid.AVgracias', 'Gracias linda');
+    await new Promise((r) => setTimeout(r, 500));
+    assert.ok(!(await enResolver()), 'un gracias no avisa');
+    await escribe('wamid.AVcancela', 'Deseo cancelar mi pedido');
+    assert.equal((await until(enResolver)).resolver_motivo, 'cancelar');
+    await call('POST', `/api/chats/${lz.id}/resolver`, {});
     await call('PATCH', `/api/stores/${store.id}/pedidos-config`, { al_agendar: { on: false } });
     // Reportes → Dinero: el pedido agendado cuenta completo en el bruto, con su ticket y su promo
     const din = await call('GET', `/api/stores/${store.id}/dinero`);
