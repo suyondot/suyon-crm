@@ -181,8 +181,8 @@ export function gestionarGuia(H, chatId) {
           const r = await H.api('POST', `/chats/${chatId}/guia-gestion/confirmar`, { codigo: val('cod') });
           if (r.tipo === 'cambio_destino') {
             g.sede = r.sede;
-            ok = `✅ Listo: la guía ahora va a ${r.sede}. Avísale a la clienta.`;
-          } else ok = `✅ Listo: ${r.nombre || 'la otra persona'} (DNI ${r.dni}) ya puede recoger. Quedó anotado en el pedido.`;
+            ok = `✅ Listo: la guía ahora va a ${r.sede}. ${r.aviso_clienta ? 'El bot ya le avisó a la clienta.' : 'Avísale a la clienta.'}`;
+          } else ok = `✅ Listo: ${r.nombre || 'la otra persona'} (DNI ${r.dni}) ya puede recoger. Quedó anotado en el pedido.${r.aviso_clienta ? ' El bot ya le avisó a la clienta.' : ''}`;
           pend = null;
           modo = 'menu';
         }

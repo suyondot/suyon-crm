@@ -114,6 +114,9 @@ function ajustesCard() {
           <div><small>Mar · Jue · Sáb (y domingo)</small><input name="mjs" inputmode="numeric" maxlength="4" value="${e(c.mjs || '')}"></div>
         </div>
         <p class="note" style="margin:4px 0 0">Con clave por día, las guías del día se crean juntas (1 operación de tu plan por cada 10 guías). Sin ella, cada guía lleva su propia clave al azar (1 operación por guía). La clave sale arriba del chat de cada clienta con un 🔒. Si un día se usó otra clave (por ejemplo 2525 porque no se pudo registrar), cámbiala en ese chat con el lápiz ✎ junto al 🔒.</p></div>
+      <div class="field"><label for="sp-tc">📲 Celular del equipo para los códigos de Shalom</label>
+        <input id="sp-tc" name="tel_codigo" inputmode="numeric" maxlength="11" placeholder="9XXXXXXXX" value="${e(a.tel_codigo || '')}">
+        <p class="note" style="margin:4px 0 0">Cuando una clienta pide que recoja otra persona o cambiar su agencia, el bot le pide los datos y pide el cambio a Shalom. Shalom manda un código a este celular: lo escribes en el chat con 🛠️ y listo.</p></div>
       <div><button class="send" type="submit">Guardar</button></div>
     </form></div>`;
 }
@@ -146,7 +149,7 @@ function bindAjustes(body, companyId) {
   };
   f.onsubmit = async (ev) => {
     ev.preventDefault();
-    const b = { contenido: f.contenido.value, declaracion: f.declaracion.value, claves: cd.checked ? { lmv: f.lmv.value.trim(), mjs: f.mjs.value.trim() } : null };
+    const b = { contenido: f.contenido.value, declaracion: f.declaracion.value, claves: cd.checked ? { lmv: f.lmv.value.trim(), mjs: f.mjs.value.trim() } : null, tel_codigo: f.tel_codigo.value.trim() };
     try {
       AJ.ajustes = (await H.api('PUT', `/companies/${companyId}/shalom-pro/ajustes`, b)).ajustes;
       H.toast('Guardado ✅');

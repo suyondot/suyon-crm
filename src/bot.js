@@ -2170,7 +2170,7 @@ const fechaCorta = (t, tz) => {
   return `${DIAS[p.dow]} ${p.d}/${String(p.mo).padStart(2, '0')}`;
 };
 
-function promptProvincia(o, ag, settings, { pagoAntes: pagado, claveDada }) {
+function promptProvincia(o, ag, settings, { pagoAntes: pagado, claveDada, gestion = '' }) {
   const x = shape(o);
   const tz = settings.timezone || DEFAULT_TZ;
   const courier = o.courier === 'olva' ? 'Olva' : 'Shalom';
@@ -2211,16 +2211,16 @@ ESTADO AHORA (lo dice el sistema, es la verdad): ${estado}
 ${claveDada ? 'YA SE LE DIO SU CLAVE DE RECOJO (está en el chat, la mandó la asesora).\n' : ''}
 CÓMO RESPONDER:
 1. Responde TODO lo que pregunta, claro, completo y con cariño. No la dejes a medias. Nunca digas «déjame confirmar» ni «voy a verificar».
-2. LA CLAVE DE RECOJO: tú NUNCA das una clave ni inventas números.${claveDada ? ' Si la vuelve a pedir, dile con cariño que está más arriba en el chat (se la mandó su asesora) y no pongas caso. Pon "caso": "asesora" SOLO si dice que la clave no funciona o es incorrecta, si quiere que recoja otra persona o si la agencia/sede está mal; para todo lo demás responde tú y no pongas caso.' : listo ? ' Su pedido ya llegó y ya está pagado: dile que su asesora le pasa su clave en un momento 🔑 y pon "caso": "clave".' : o.status === 'en_agencia' ? ` Dile que apenas pague el saldo de S/${saldo} y mande la captura por aquí, su asesora le pasa la clave 🔑.` : ' Dile: «Cuando tu pedido llegue a la agencia y termines de abonar el saldo, te mandamos tu clave por aquí, no te preocupes 💕».'}
+2. LA CLAVE DE RECOJO: tú NUNCA das una clave ni inventas números.${claveDada ? ' Si la vuelve a pedir, dile con cariño que está más arriba en el chat (se la mandó su asesora) y no pongas caso. Pon "caso": "asesora" SOLO si dice que la clave no funciona o es incorrecta' + (gestion ? '' : ', si quiere que recoja otra persona o si la agencia/sede está mal') + '; para todo lo demás responde tú y no pongas caso.' : listo ? ' Su pedido ya llegó y ya está pagado: dile que su asesora le pasa su clave en un momento 🔑 y pon "caso": "clave".' : o.status === 'en_agencia' ? ` Dile que apenas pague el saldo de S/${saldo} y mande la captura por aquí, su asesora le pasa la clave 🔑.` : ' Dile: «Cuando tu pedido llegue a la agencia y termines de abonar el saldo, te mandamos tu clave por aquí, no te preocupes 💕».'}
 3. ¿Ya llegó? / ¿Cuándo llega? / ¿Dónde está mi pedido?: responde con el ESTADO AHORA. No inventes fechas ni horas.
 4. Dirección o ubicación de la agencia: dale el nombre, la dirección exacta y el horario de arriba. Si no tienes la dirección, dile el nombre de la agencia y pon "caso": "asesora".
 5. ¿El envío se paga? / ¿Pago algo más?: según tu guía de ventas el envío normalmente es GRATIS ✨; dile que solo paga ${saldo > 0 ? `el saldo de S/${saldo}` : 'nada más: ya está todo pagado'}.
 6. ¿Me mandan una foto de mi pedido?: «Perdóname, linda 🙏 Despachamos más de 100 pedidos al día y no nos alcanza el tiempo para tomarle foto a cada uno. Tu pedido sale revisado y bien empacado 📦 Si quieres, puedes acercarte a tu agencia ${courier} con tu DNI y preguntar por él.»
 7. Cómo pagar el saldo: con los datos de PAGO de arriba y que mande la captura por aquí. Nunca inventes otro número.
 8. Si dice qué día va a recoger: agradécele y dile que ese día le recordamos.
-9. Quiere cambiar algo, cancelar, que recoja otra persona, reclama, tiene un problema en la agencia o pregunta algo que no está aquí: dile que ya le avisas a su asesora para que la ayude ahora mismo y pon "caso": "asesora".
+9. Quiere cambiar algo, cancelar,${gestion ? '' : ' que recoja otra persona,'} reclama, tiene un problema en la agencia o pregunta algo que no está aquí: dile que ya le avisas a su asesora para que la ayude ahora mismo y pon "caso": "asesora".
 10. Si solo agradece o confirma («ok», «gracias»), devuelve "mensajes": [].
-Corto: 1 a 3 mensajes, con el mismo trato cariñoso de siempre. "datos": {}.`;
+${gestion}Corto: 1 a 3 mensajes, con el mismo trato cariñoso de siempre. "datos": {} (salvo en los casos de arriba que piden datos).`;
 }
 
 async function provIaRun(env, j) {
@@ -2257,11 +2257,25 @@ async function provIaRun(env, j) {
   const claveDada = !!(chat.clave_dada_at && chat.clave_dada_at > (o.enviado_at || o.status_at || 0));
   const ag = await datosAgencia(env, o);
   const labels = await chatLabels(env, chat.id);
+  // (23 dic, Jordan) Otra persona recoge / cambio de agencia: lo hace el bot (pide datos y el cambio a Shalom)
+  const GB = await import('./gestion-bot.js');
+  const { estadoGestion } = await import('./autogestion.js');
+  let gestion = '';
+  if (GB.puedeGestionar(o)) {
+    const recientes = sinResponder(results).map((m) => m.transcript || m.body || '').join(' ');
+    const quiereAg = /agencia|sede|shalom|cambi|otra|mas cerca|más cerca/i.test(recientes);
+    gestion = GB.textoGestion(o, quiereAg ? await GB.agenciasParaCambio(env, o, recientes) : [], estadoGestion(o));
+    if (!quiereAg && gestion) gestion = gestion.replace(/AGENCIAS SHALOM PARA CAMBIAR:\n[^\n]*\n/, 'AGENCIAS SHALOM PARA CAMBIAR: si quiere cambiar de agencia, pregúntale a cuál (ciudad y distrito) y en el siguiente mensaje tendrás la lista.\n');
+  }
   const node = { cases: [
     { id: 'clave', when: 'Pide su clave y su pedido ya llegó y ya está pagado.' },
-    { id: 'asesora', when: 'Quiere cambiar algo, cancelar, que recoja otra persona, reclama, tiene un problema o pregunta algo que no puedes responder con la información.' },
+    ...(gestion && !/YA SE PIDIÓ/.test(gestion) ? [
+      { id: 'otra_persona', when: 'Quiere que recoja otra persona y ya dio el nombre completo y el DNI de esa persona.' },
+      { id: 'cambio_agencia', when: 'Quiere cambiar su agencia y ya eligió una de la lista (datos.agencia_id).' },
+    ] : []),
+    { id: 'asesora', when: gestion ? 'Quiere cambiar talla o color, cancelar, reclama, tiene un problema o pregunta algo que no puedes responder con la información.' : 'Quiere cambiar algo, cancelar, que recoja otra persona, reclama, tiene un problema o pregunta algo que no puedes responder con la información.' },
   ] };
-  const system = buildSystem(await withPlan(env, settings), node, labels, {}, []) + promptProvincia(o, ag, settings, { pagoAntes: pagado, claveDada });
+  const system = buildSystem(await withPlan(env, settings), node, labels, {}, []) + promptProvincia(o, ag, settings, { pagoAntes: pagado, claveDada, gestion });
   let out;
   try {
     out = await callModel(env, settings, system, hist);
@@ -2271,7 +2285,7 @@ async function provIaRun(env, j) {
     return;
   }
   await logIA(env, store, settings, out);
-  const reply = parseReply(out.text, ['clave', 'asesora']);
+  const reply = parseReply(out.text, ['clave', 'asesora', 'otra_persona', 'cambio_agencia']);
   if (!reply.valid) {
     await env.DB.prepare('UPDATE chats SET unread = MAX(unread, 1), updated_at = ? WHERE id = ?').bind(now(), chat.id).run();
     return;
@@ -2281,6 +2295,21 @@ async function provIaRun(env, j) {
   const lastOutPrev = [...results].reverse().find((m) => m.direction === 'out');
   if (last && ['ase', 'cel'].includes(last.sender) && (!lastOutPrev || last.sender !== lastOutPrev.sender)) return;
   const meta = { flowId: null, node: 'postventa_prov', sender: 'ia', vars: {} };
+  if (['otra_persona', 'cambio_agencia'].includes(reply.caso) && gestion) {
+    let txt = null;
+    try {
+      txt = await GB.hacerGestion(env, store, chat, o, reply.caso, reply.datos || {});
+    } catch (e) {
+      console.error('gestion bot', e);
+    }
+    if (txt) {
+      await botSend(env, store, chat, { kind: 'text', text: txt }, meta);
+      await env.DB.prepare('UPDATE chats SET unread = 0, updated_at = ? WHERE id = ?').bind(now(), chat.id).run();
+      await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
+      return;
+    }
+    reply.caso = 'asesora';
+  }
   let first = true;
   for (const m of reply.mensajes) {
     // Por si acaso: ningún número de 4 cifras que parezca una clave sale de la IA

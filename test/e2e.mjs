@@ -96,6 +96,7 @@ const meta = http.createServer(async (req, res) => {
       // IA de provincia: responde con los datos del sistema y nunca da la clave
       globalThis.__provSystem = body.system;
       const sede = (body.system.match(/AGENCIA DE DESTINO: \S+ \*([^*]+)\*/) || [])[1] || '';
+      if (/recoja mi hermana/i.test(txt) && /"otra_persona"/.test(body.system)) return json(200, { content: [{ type: 'text', text: JSON.stringify({ mensajes: [], caso: 'otra_persona', datos: { nombre_recoge: 'Ana Torres Ruiz', dni_recoge: '43330009' } }) }], usage: { input_tokens: 900, output_tokens: 30 } });
       const esClave = /clave/i.test(txt);
       const listo = /pon "caso": "clave"/.test(body.system);
       let texto;
@@ -1129,6 +1130,14 @@ try {
     assert.match((await msgsOf(c.id)).filter((m) => m.sender === 'ia').pop().body, /separado/);
     assert.match(globalThis.__provSystem, /TODAVÍA NO SALE/);
     assert.equal((await chatOf('51911111111')).bot_paused, 1, 'el bot queda en pausa');
+    // Otra persona recoge: el bot toma los datos y los anota (sin guía todavía)
+    antes = await outBot();
+    await inbound('51911111111', 'wamid.POSV1b', 'Quiero que recoja mi hermana Ana Torres Ruiz, DNI 43330009');
+    await wait(800);
+    await call('POST', '/__test/jobs?shift=' + 3 * 60e3);
+    assert.equal(await outBot(), antes + 1);
+    assert.match((await msgsOf(c.id)).filter((m) => m.sender === 'ia').pop().body, /Anotado.*43330009/s);
+    assert.match((await call('GET', `/api/pedidos/${ped.id}`)).pedido.notas || '', /Que recoja.*43330009/);
     // Lima agendada: tampoco responde (antes respondía la postventa)
     await call('PATCH', `/api/pedidos/${ped.id}`, { modo: 'lima', distrito: 'Comas', direccion: 'Av. Lima 123' });
     await call('PATCH', `/api/pedidos/${ped.id}`, { status: 'confirmado' });

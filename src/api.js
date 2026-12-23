@@ -1238,7 +1238,17 @@ api.post('/chats/:id/guia-gestion/confirmar', async (c) => {
   const o = await guiaDeChat(c.env, chat.id);
   if (!o) fail(404, 'Esta clienta no tiene una guía de Shalom en camino.');
   const u = await requireUser(c);
+  const pend0 = (() => {
+    try {
+      return JSON.parse(o.autog || 'null');
+    } catch {
+      return null;
+    }
+  })();
   const r = await confirmarGestion(c.env, store, o, (await body(c)).codigo, u.id);
+  // Si lo había pedido el bot, el bot le confirma a la clienta (23 dic)
+  await (await import('./gestion-bot.js')).trasConfirmar(c.env, store, o, pend0, r, u.id).catch((e) => console.error('tras confirmar', e));
+  r.aviso_clienta = !!pend0?.bot;
   await bump(c.env, store.id);
   return c.json(r);
 });

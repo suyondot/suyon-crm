@@ -54,6 +54,12 @@ export async function guardarCfg(env, companyId, b) {
       next.claves = c;
     }
   }
+  if ('tel_codigo' in b) {
+    // (23 dic, Jordan) Celular del equipo donde Shalom manda el código cuando el bot pide «que recoja otra persona» o «otra agencia»
+    const t = String(b.tel_codigo || '').replace(/\D/g, '').replace(/^51(?=9\d{8}$)/, '');
+    if (t && !/^9\d{8}$/.test(t)) fail(400, 'El celular son 9 números y empieza con 9.');
+    next.tel_codigo = t || null;
+  }
   if ('origen' in b) {
     const a = b.origen ? await env.DB.prepare('SELECT ext_id, name, dist, dep FROM shalom_agencies WHERE ext_id = ?').bind(String(b.origen)).first() : null;
     if (b.origen && !a) fail(400, 'No encontré esa agencia de origen.');
@@ -66,12 +72,18 @@ export async function guardarCfg(env, companyId, b) {
 // La configuración que manda para una empresa: la suya o, si no tiene origen/claves, la de otra empresa del grupo de guías
 export async function cfgEfectivo(env, companyId) {
   const own = await cfgDe(env, companyId);
-  if (own.origen && own.claves) return { ...own, de: companyId };
+  if (own.origen && own.claves && own.tel_codigo) return { ...own, de: companyId };
+  let tel = own.tel_codigo || null;
+  let base = null;
   for (const g of await grupoDe(env, companyId)) {
     if (g === Number(companyId)) continue;
     const c = await cfgDe(env, g);
-    if (c.origen || c.claves) return { ...c, origen: own.origen || c.origen, claves: own.claves || c.claves, de: g };
+    tel = tel || c.tel_codigo || null;
+    if (!base && (c.origen || c.claves)) base = { c, g };
   }
+  if (own.origen && own.claves) return { ...own, tel_codigo: tel, de: companyId };
+  if (base) return { ...base.c, origen: own.origen || base.c.origen, claves: own.claves || base.c.claves, tel_codigo: tel, de: base.g };
+  if (tel) return { ...own, tel_codigo: tel, de: companyId };
   return { ...own, de: companyId };
 }
 
