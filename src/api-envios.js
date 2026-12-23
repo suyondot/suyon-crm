@@ -388,7 +388,14 @@ r.post('/stores/:id/envios/olva/asignar', async (c) => {
   const ord = `${m[1]}-${m[2]}`;
   const dup = await c.env.DB.prepare("SELECT number FROM orders WHERE guia = ? AND modo = 'agencia' LIMIT 1").bind(ord).first();
   if (dup) fail(409, `Ese número de Olva ya está en el pedido #${dup.number}.`);
+  // (23 dic, Jordan) La clave de recojo que se puso en la tienda Olva para esta boleta
+  const clave = String(form.get('clave') || '').trim();
+  if (clave && !/^\d{4}$/.test(clave)) fail(400, 'La clave de recojo son 4 números.');
   const res = await linkGuide(c.env, st, o, { ord, code: '', fecha: String(form.get('fecha') || '') || null, isOlva: true, nombre: '', d: '', via: '' }, u.id);
+  if (clave) {
+    await c.env.DB.prepare('UPDATE orders SET clave = ? WHERE id = ?').bind(clave, o.id).run();
+    await addEvent(c.env, o.id, 'edicion', `🔒 Clave de recojo en Olva: ${clave}`, u.id).catch(() => {});
+  }
   // Solo SU parte de la boleta (las demás clientas no se ven): se guarda como recorte para mandárselo
   const f = form.get('foto');
   if (f && typeof f !== 'string' && f.size && /^image\/(jpeg|png)$/.test(f.type) && f.size < 3 * 1048576) {

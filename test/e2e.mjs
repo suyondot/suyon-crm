@@ -3786,12 +3786,14 @@ try {
       afd.append('store_id', String(sid));
       afd.append('tracking', bl.envios[0].tracking);
       afd.append('fecha', bl.fecha);
+      afd.append('clave', '5050');
       afd.append('foto', new Blob([IMG], { type: 'image/jpeg' }), 'olva.jpg');
       const as2 = await call('POST', `/api/stores/${sid}/envios/olva/asignar`, undefined, { form: afd });
       assert.equal(as2.ok, true, JSON.stringify(as2));
       const pob = (await call('GET', `/api/pedidos/${ob}`)).pedido;
       assert.equal(pob.guia, '03346961-26');
       assert.equal(pob.courier, 'olva');
+      assert.equal(pob.clave, '5050', 'guarda la clave de la boleta de Olva');
       assert.match(pob.guia_foto || '', /olva-recorte/);
       assert.equal((await call('POST', `/api/stores/${sid}/envios/olva/asignar`, undefined, { form: afd })).error ? 1 : 0, 1, 'no se registra dos veces');
       // Clave a mano (2525) en una guía con chat

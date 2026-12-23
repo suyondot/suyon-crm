@@ -285,6 +285,7 @@ function panelOlva() {
   const n = o.envios.filter((x) => x.sel && x.pick && !x.hecho).length;
   return `<div class="cobup"><div class="cobuph"><b>🧾 Boleta de Olva · ${o.envios.length} envíos</b>${cerrar}</div>
     <p>Revisa la foto de cada una: a cada clienta le llega <b>solo su parte</b>. Si el recorte muestra a otra clienta, toca <b>Tarjeta</b>.</p>
+    <label class="cpf" style="max-width:320px"><span>🔒 Clave de recojo de esta boleta <small>(la que pusiste en Olva, 4 números)</small></span><input data-obclave inputmode="numeric" maxlength="4" placeholder="Ej. 5050" value="${e(o.clave || '')}"></label>
     ${o.envios.map((x, i) => `<div class="obrow${x.hecho ? ' ok' : ''}">
       <label class="obchk"><input type="checkbox" data-obsel="${i}" ${x.sel ? 'checked' : ''} ${!x.pick || x.ya || x.hecho ? 'disabled' : ''}></label>
       <div class="obimg"><img src="${x.modo === 'recorte' ? x.recorte : x.tarjeta}" alt="Parte de ${e(x.nombre)}">
@@ -308,9 +309,10 @@ async function enviarOlva(content) {
       fd.append('store_id', x.pick.store_id);
       fd.append('tracking', x.tracking);
       if (o.fecha) fd.append('fecha', o.fecha);
+      if (o.clave) fd.append('clave', o.clave);
       fd.append('foto', await (await fetch(x.modo === 'recorte' ? x.recorte : x.tarjeta)).blob(), 'olva.jpg');
       const r = await H.api('POST', `/stores/${o.storeId}/envios/olva/asignar`, fd);
-      x.hecho = `${x.pick.nombre} · #${x.pick.number}${r.aviso ? ' · le llega su aviso con su parte de la boleta' : ' · ⚠️ aviso «Guía enviada» apagado en esa tienda'}`;
+      x.hecho = `${x.pick.nombre} · #${x.pick.number}${o.clave ? ` · 🔒 ${o.clave}` : ''}${r.aviso ? ' · le llega su aviso con su parte de la boleta' : ' · ⚠️ aviso «Guía enviada» apagado en esa tienda'}`;
       x.err = '';
     } catch (er) {
       x.err = er.message;
@@ -1144,6 +1146,7 @@ function draw(content) {
   };
   // Lo escrito en las cajas ✏️ se guarda (no se pierde si la pantalla se refresca); Enter = revisar o registrar
   content.oninput = (ev) => {
+    if (ev.target.matches?.('[data-obclave]') && CB.ob) CB.ob.clave = ev.target.value.replace(/\D/g, '').slice(0, 4);
     const t = ev.target.closest?.('[data-cgfx]');
     if (!t || !CB.cg) return;
     const [id, k] = t.dataset.cgfx.split(':');
@@ -1172,7 +1175,12 @@ function draw(content) {
   };
   content.onclick = (ev) => {
     if (ev.target.closest('[data-obx]')) return ((CB.ob = null), draw(content));
-    if (ev.target.closest('[data-obenviar]')) return enviarOlva(content);
+    if (ev.target.closest('[data-obenviar]')) {
+      const cl = CB.ob?.clave || '';
+      if (cl && !/^\d{4}$/.test(cl)) return H.toast('La clave de recojo son 4 números.');
+      if (!cl && !confirm('No pusiste la clave de recojo de Olva. ¿Registrar igual sin clave?')) return;
+      return enviarOlva(content);
+    }
     const om = ev.target.closest('[data-obmodo]');
     if (om) {
       const [i, m] = om.dataset.obmodo.split(':');
