@@ -1272,6 +1272,20 @@ export const MIGRATIONS = [
     // 23 dic 2026 (pedido de Jordan)
     sql: AVISO_ANTES_DE_IR,
   },
+  {
+    id: 83,
+    name: 'llego a la agencia: texto que Meta acepta',
+    // 23 dic 2026: Meta rechazaba la plantilla (INCORRECT_CATEGORY). Texto nuevo para las tiendas de Jordan y su grupo
+    // (la nota ⏰ ya no va en la plantilla) y se pide la plantilla de nuevo; mientras tanto sale la aprobada de antes.
+    sql: [
+      `UPDATE automations SET text = 'Hola {nombre}, {saludo} 👋' || char(10) || char(10) || 'Tu pedido #{pedido} ya te espera en la agencia *{sede}* 📦' || char(10) || char(10) || 'No te olvides de llevar tu DNI 🪪 y {pago} 😊' || char(10) || char(10) || '⏰ *Escríbenos con tiempo antes de ir a la agencia*, así te pasamos tu clave sin apuros y recoges tu pedido sin inconvenientes 💕'
+        WHERE key = 'en_agencia' AND text LIKE '%antes de ir%'
+          AND store_id IN (SELECT s.id FROM stores s JOIN companies c ON c.id = s.company_id WHERE c.plan_status = 'free' AND s.ia_ajena = 0)`,
+      `UPDATE automations SET tpl_prev = CASE WHEN tpl_status = 'APPROVED' THEN json_object('name', tpl_name, 'vars', json(COALESCE(tpl_vars, '[]'))) ELSE tpl_prev END,
+          tpl_name = NULL, tpl_vars = NULL, tpl_reason = NULL, tpl_status = 'RENOVAR'
+        WHERE key = 'en_agencia' AND on_ = 1 AND text LIKE '%ya te espera en la agencia%' AND COALESCE(tpl_status, '') != 'APPROVED'`,
+    ],
+  },
 ];
 
 let ready = null;

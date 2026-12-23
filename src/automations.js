@@ -9,6 +9,9 @@ import { shape, itemsText, cfgOf, normPhone, addEvent, getOrder, ESTADOS, VENDID
 import { pagoAntes } from './cobranza.js';
 import { quitarAvisoVenta } from './resolver.js';
 
+// (23 dic) Meta rechaza como «categoría incorrecta» un aviso de agencia que pida escribir o hable de la clave: esa nota va
+// en un párrafo que empieza con ⏰ y SOLO sale en los mensajes normales (con la ventana abierta); la plantilla no la lleva.
+export const TEXTO_EN_AGENCIA = 'Hola {nombre}, {saludo} 👋\n\nTu pedido #{pedido} ya te espera en la agencia *{sede}* 📦\n\nNo te olvides de llevar tu DNI 🪪 y {pago} 😊\n\n⏰ *Escríbenos con tiempo antes de ir a la agencia*, así te pasamos tu clave sin apuros y recoges tu pedido sin inconvenientes 💕';
 export const AUTOS = [
   { key: 'confirmar', title: 'Confirmar pedido contra entrega (Lima)', when: 'Entra un pedido de Shopify para contraentrega. Al tocar «Sí» queda Confirmado y sube con 📌 para agendarlo; con «No» queda ATENDER PENDIENTE.', cat: 'UTILITY',
     text: 'Hola 👋 Confirma tu pedido #{pedido}:\n👤 {cliente}\n📱 {celular}\n🏠 {direccion}\n🛍️ {promo}: {colores}\n💰 Total: {total} (pagas al recibir)\n\n*¿Confirmas que te llegue {entrega} de 2 a 8 p.m.?*',
@@ -25,7 +28,7 @@ export const AUTOS = [
   { key: 'enviado', title: 'Guía enviada (agencia)', when: 'Se registra la guía en Envíos (el pedido pasa a Enviado). Sale desde el número de la tienda, uno por minuto (de 8 a.m. a 10 p.m.).', cat: 'UTILITY',
     text: 'Hola {nombre} 👋 ¡Tu pedido #{pedido} fue enviado con éxito por {courier}! 🚚✨\n\n📍 Destino: {sede}\n\nTe avisaremos apenas llegue a la agencia 📦, con el saldo que te falta abonar y el día en que ya puedes recogerlo.\n\n👉 Respóndeme *OK* para avisarte por aquí apenas llegue. ¡Gracias por tu compra! 💕' },
   { key: 'en_agencia', title: 'Llegó a la agencia', when: 'El rastreo de Shalom dice que llegó a la agencia de destino. Sale desde el número de la tienda, uno por minuto (de 8 a.m. a 10 p.m.).', cat: 'UTILITY',
-    text: 'Hola {nombre}, {saludo} 👋\n\n{courier} nos notifica que tu pedido #{pedido} ya se encuentra en la agencia *{sede}*, listo para recoger 📦✅\n\nNo te olvides de llevar tu DNI 🪪 y {pago}\n\n⏰ *Escríbenos con tiempo antes de ir a la agencia*, así te pasamos tu clave sin apuros y recoges tu pedido sin inconvenientes 💕' },
+    text: TEXTO_EN_AGENCIA },
   { key: 'recordatorio_recojo', title: 'Recordatorio para recoger · día 1', when: 'Al día siguiente de llegar a la agencia, cada 3 horas (8, 11 a. m., 2, 5 y 8 p. m.), si todavía no mandó su captura ni pidió la clave. Si ella escribió en las últimas 3 horas, ese recordatorio no sale.', cat: 'UTILITY',
     text: 'Hola {nombre}, {saludo} 👋\n\nTe recordamos que tu pedido #{pedido} ya te espera en la agencia *{sede}* 📦\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
   { key: 'recordatorio_dia2', title: 'Recordatorio para recoger · día 2', when: 'Día 2 en la agencia: cada 3 horas (8, 11 a. m., 2, 5 y 8 p. m.) si no contesta.', cat: 'UTILITY',
@@ -448,7 +451,9 @@ export async function handleOrderReply(env, store, chat, msg) {
 // Plantilla de Meta para cuando la ventana de 24 h está cerrada
 export function templateFrom(a, example) {
   const vars = [];
-  let body = a.text.replace(/\{(\w+)\}/g, (m, k) => {
+  // Los párrafos que empiezan con ⏰ solo van en los mensajes normales (Meta los rechaza en plantillas de utilidad)
+  const base = String(a.text || '').split(/\n{2,}/).filter((p) => !/^\s*⏰/.test(p)).join('\n\n').trim() || a.text;
+  let body = base.replace(/\{(\w+)\}/g, (m, k) => {
     if (!AUTO_VARS.includes(k)) return m;
     let i = vars.indexOf(k);
     if (i < 0) i = vars.push(k) - 1;

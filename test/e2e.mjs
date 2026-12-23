@@ -1829,7 +1829,7 @@ try {
     assert.equal((await call('GET', '/api/cobranzas')).lista.find((x) => x.chat_id === ch.id)?.pago_antes, true);
     await call('PATCH', `/api/pedidos/${p.id}`, { status: 'en_agencia' });
     await call('POST', '/__test/jobs?shift=' + 2 * 60e3);
-    const a = await until(async () => toWa().find((x) => /listo para recoger/.test(x.body.text?.body || '')));
+    const a = await until(async () => toWa().find((x) => /ya te espera en la agencia/.test(x.body.text?.body || '')));
     // Recordatorios todos los días: día 1 una vez, día 2 dos veces, días 3 a 7 tres veces + aviso al equipo
     const oj = (await (await fetch(`${BASE}/__test/order-jobs/${p.id}`)).json()).jobs.filter((x) => !x.canceled_at);
     const cnt = (k) => oj.filter((x) => x.kind === k).length;
@@ -1839,6 +1839,9 @@ try {
     assert.match(a.body.text.body, /ya recibimos la captura de tu pago/, 'si ya pagó no se le vuelve a pedir');
     assert.match(a.body.text.body, /te pasamos tu clave/);
     assert.match(a.body.text.body, /Escríbenos con tiempo antes de ir a la agencia/);
+    const { templateFrom, TEXTO_EN_AGENCIA } = await import('../src/automations.js');
+    const tf = templateFrom({ text: TEXTO_EN_AGENCIA }, {});
+    assert.ok(!/antes de ir|⏰/.test(tf.body) && /\{\{1\}\}/.test(tf.body), 'la plantilla no lleva la nota ⏰: ' + tf.body);
     // Manda la captura del saldo: el bot no da la clave, dice que la asesora se la manda y queda 🔑 arriba
     await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH2', timestamp: ts(), type: 'image', image: { id: 'MEDIA_IMG1', mime_type: 'image/jpeg' } }] }));
     const rep = await until(async () => toWa().find((x) => /te mandará la clave enseguida/.test(x.body.text?.body || '')));
@@ -2255,7 +2258,8 @@ try {
     const rn = await call('POST', '/__test/jobs?renovar=1');
     assert.equal(rn.renovadas, 1, JSON.stringify(rn));
     const ultima = calls.filter((x) => x.path === `${WABA_ID}/message_templates` && x.method === 'POST').pop();
-    assert.match(ultima.body.components[0].text, /antes de ir a la agencia\*, así te pasamos tu clave/);
+    assert.match(ultima.body.components[0].text, /ya te espera en la agencia/);
+    assert.doesNotMatch(ultima.body.components[0].text, /antes de ir/, 'la nota ⏰ no va en la plantilla');
     assert.equal(ultima.body.category, 'UTILITY');
     const eb = (await call('PATCH', `/api/stores/${store.id}/autos/en_agencia`, { on: false })).auto || {};
     if (eb.key) assert.equal(eb.tpl_prev?.name, ea.tpl_name, 'la anterior sigue disponible');
