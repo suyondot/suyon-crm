@@ -1,6 +1,6 @@
 // Control Total — punto de entrada del Worker
 import { Hono } from 'hono';
-import { ensureSchema } from './migrations.js';
+import { ensureSchema, AVISO_ANTES_DE_IR } from './migrations.js';
 import { HttpError, safeEqual, now } from './util.js';
 import api from './api.js';
 import { verifySignature, processWebhook, logWebhook } from './webhook.js';
@@ -10,7 +10,7 @@ import { loadLanding, serveLandingMedia } from './landing-data.js';
 import { loadPlan, optionsOf } from './billing.js';
 import { currentUser, olvidarSesiones } from './auth.js';
 import { runJobs, cleanJobs, rescatarTrabados, olvidarPruebasIA } from './bot.js';
-import { runOrderJobs, syncPendientes } from './automations.js';
+import { runOrderJobs, syncPendientes, renovarPlantillas } from './automations.js';
 import { trackDue, recibidasPorShalom } from './rastreo.js';
 import { mostradorAuto, noDejadas, tocaRevisar, tocaMostrador, tocaNoDejadas } from './mostrador.js';
 import { pedirVentanas } from './guias.js';
@@ -112,7 +112,12 @@ app.post('/__test/jobs', async (c) => {
   const chatGuias = await guiasPorChat(c.env);
   if (c.req.query('reprobar')) olvidarPruebasIA();
   const rescate = c.req.query('rescate') ? await rescatarTrabados(c.env) : undefined;
-  return c.json({ ok: true, ventanas, fila, chatGuias, rescate });
+  let renovadas;
+  if (c.req.query('renovar')) {
+    for (const q of AVISO_ANTES_DE_IR) await c.env.DB.prepare(q).run();
+    renovadas = await renovarPlantillas(c.env);
+  }
+  return c.json({ ok: true, renovadas, ventanas, fila, chatGuias, rescate });
 });
 
 app.get('/__test/order-jobs/:id', async (c) => {
@@ -246,6 +251,7 @@ export default {
       // Chats que quedaron en «Estamos validando» porque la IA se cayó: vuelven solos al bot cuando la IA responde
       if (min % 5 === 2) await rescatarTrabados(env).catch((e) => console.error('rescate', e));
       // Plantillas que Meta ya aprobó y el sistema no se enteró
+      if (min % 5 === 3) await renovarPlantillas(env).catch((e) => console.error('renovar plantillas', e));
       if (min % 15 === 8) await syncPendientes(env).catch((e) => console.error('plantillas', e));
       // Gasto de Meta Ads de cada tienda (7:40 p. m. y 12:20 a. m. de Lima)
       await metaAdsCron(env).catch((e) => console.error('meta ads', e));

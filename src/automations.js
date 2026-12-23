@@ -25,7 +25,7 @@ export const AUTOS = [
   { key: 'enviado', title: 'Guía enviada (agencia)', when: 'Se registra la guía en Envíos (el pedido pasa a Enviado). Sale desde el número de la tienda, uno por minuto (de 8 a.m. a 10 p.m.).', cat: 'UTILITY',
     text: 'Hola {nombre} 👋 ¡Tu pedido #{pedido} fue enviado con éxito por {courier}! 🚚✨\n\n📍 Destino: {sede}\n\nTe avisaremos apenas llegue a la agencia 📦, con el saldo que te falta abonar y el día en que ya puedes recogerlo.\n\n👉 Respóndeme *OK* para avisarte por aquí apenas llegue. ¡Gracias por tu compra! 💕' },
   { key: 'en_agencia', title: 'Llegó a la agencia', when: 'El rastreo de Shalom dice que llegó a la agencia de destino. Sale desde el número de la tienda, uno por minuto (de 8 a.m. a 10 p.m.).', cat: 'UTILITY',
-    text: 'Hola {nombre}, {saludo} 👋\n\n{courier} nos notifica que tu pedido #{pedido} ya se encuentra en la agencia *{sede}*, listo para recoger 📦✅\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
+    text: 'Hola {nombre}, {saludo} 👋\n\n{courier} nos notifica que tu pedido #{pedido} ya se encuentra en la agencia *{sede}*, listo para recoger 📦✅\n\nNo te olvides de llevar tu DNI 🪪 y {pago}\n\n⏰ *Escríbenos con tiempo antes de ir a la agencia*, así te pasamos tu clave sin apuros y recoges tu pedido sin inconvenientes 💕' },
   { key: 'recordatorio_recojo', title: 'Recordatorio para recoger · día 1', when: 'Al día siguiente de llegar a la agencia, cada 3 horas (8, 11 a. m., 2, 5 y 8 p. m.), si todavía no mandó su captura ni pidió la clave. Si ella escribió en las últimas 3 horas, ese recordatorio no sale.', cat: 'UTILITY',
     text: 'Hola {nombre}, {saludo} 👋\n\nTe recordamos que tu pedido #{pedido} ya te espera en la agencia *{sede}* 📦\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
   { key: 'recordatorio_dia2', title: 'Recordatorio para recoger · día 2', when: 'Día 2 en la agencia: cada 3 horas (8, 11 a. m., 2, 5 y 8 p. m.) si no contesta.', cat: 'UTILITY',
@@ -479,6 +479,25 @@ export async function syncPendientes(env) {
   for (const r of results) {
     const st = await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(r.store_id).first();
     if (st) await syncTemplates(env, st).catch(() => {});
+  }
+  return results.length;
+}
+
+// Cambió el texto de un aviso para todas las tiendas (una migración deja tpl_status 'RENOVAR'): se pide sola la plantilla nueva a Meta.
+// Mientras la revisan sigue saliendo la anterior (tpl_prev). Un solo intento: si Meta no la recibe, queda el motivo en Configuración.
+export async function renovarPlantillas(env, max = 4) {
+  const { results } = await env.DB.prepare(
+    "SELECT a.store_id, a.key FROM automations a JOIN stores s ON s.id = a.store_id WHERE a.tpl_status = 'RENOVAR' AND a.tpl_name IS NULL AND a.on_ = 1 AND s.status = 'activo' AND s.waba_id IS NOT NULL LIMIT ?"
+  ).bind(max).all();
+  for (const r of results) {
+    const st = await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(r.store_id).first();
+    try {
+      await submitTemplate(env, st, r.key);
+    } catch (e) {
+      console.error('renovar plantilla', r.store_id, r.key, e);
+      await saveAuto(env, r.store_id, r.key, { tpl_status: null, tpl_reason: clip(e.message, 300) });
+      await notify(env, r.store_id, { kind: 'aviso', title: 'No se pudo pedir la plantilla nueva de un aviso', body: `«${BY[r.key]?.title || r.key}»: ${clip(e.message, 200)}. Sigue saliendo la anterior; pídela en Configuración → Pedidos.` }).catch(() => {});
+    }
   }
   return results.length;
 }

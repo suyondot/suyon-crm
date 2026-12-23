@@ -7,6 +7,18 @@ const M34 = `o.status = 'confirmado'
   AND (SELECT e.detail FROM order_events e WHERE e.order_id = o.id AND e.kind = 'estado' ORDER BY e.id DESC LIMIT 1) LIKE '%La clienta confirmó por WhatsApp%'
   AND NOT EXISTS (SELECT 1 FROM chat_labels cl JOIN labels l ON l.id = cl.label_id WHERE cl.chat_id = o.chat_id AND l.name IN ('✅ LIMA', '✅ PROVINCIA'))`;
 
+// 23 dic: el aviso «Llegó a la agencia» pide escribir antes de ir. El texto por defecto está en automations.js; los textos propios de las
+// tiendas de Jordan y su grupo reciben la misma nota (los escritos por alumnos no se tocan). Las plantillas ya aprobadas quedan como
+// «anterior» y renovarPlantillas pide la nueva.
+export const AVISO_ANTES_DE_IR = [
+  `UPDATE automations SET text = text || char(10) || char(10) || '⏰ *Escríbenos con tiempo antes de ir a la agencia*, así te pasamos tu clave sin apuros y recoges tu pedido sin inconvenientes 💕'
+    WHERE key = 'en_agencia' AND text IS NOT NULL AND text NOT LIKE '%antes de ir%'
+      AND store_id IN (SELECT s.id FROM stores s JOIN companies c ON c.id = s.company_id WHERE c.plan_status = 'free' AND s.ia_ajena = 0)`,
+  `UPDATE automations SET tpl_prev = CASE WHEN tpl_status = 'APPROVED' THEN json_object('name', tpl_name, 'vars', json(COALESCE(tpl_vars, '[]'))) ELSE tpl_prev END,
+      tpl_name = NULL, tpl_vars = NULL, tpl_reason = NULL, tpl_status = 'RENOVAR'
+    WHERE key = 'en_agencia' AND on_ = 1 AND tpl_name IS NOT NULL AND (text IS NULL OR text LIKE '%antes de ir%')`,
+];
+
 export const MIGRATIONS = [
   {
     id: 1,
@@ -1253,6 +1265,12 @@ export const MIGRATIONS = [
             AND instr(COALESCE(chats.resolver_txt, ''), substr(trim(replace(replace(COALESCE(m.transcript, m.body), char(10) || char(10), ' '), char(10), ' ')), 1, 15)) > 0)`,
       `UPDATE stores SET rev = rev + 1 WHERE id IN (SELECT store_id FROM chats WHERE resuelto_at >= (CAST(strftime('%s', 'now') AS INTEGER) - 60) * 1000)`,
     ],
+  },
+  {
+    id: 82,
+    name: 'llego a la agencia: escribenos antes de ir',
+    // 23 dic 2026 (pedido de Jordan)
+    sql: AVISO_ANTES_DE_IR,
   },
 ];
 

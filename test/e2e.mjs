@@ -1829,6 +1829,7 @@ try {
     assert.match(a.body.text.body, /buenos días|buenas tardes|buenas noches/);
     assert.match(a.body.text.body, /ya recibimos la captura de tu pago/, 'si ya pagó no se le vuelve a pedir');
     assert.match(a.body.text.body, /te pasamos tu clave/);
+    assert.match(a.body.text.body, /Escríbenos con tiempo antes de ir a la agencia/);
     // Manda la captura del saldo: el bot no da la clave, dice que la asesora se la manda y queda 🔑 arriba
     await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH2', timestamp: ts(), type: 'image', image: { id: 'MEDIA_IMG1', mime_type: 'image/jpeg' } }] }));
     const rep = await until(async () => toWa().find((x) => /te mandará la clave enseguida/.test(x.body.text?.body || '')));
@@ -2237,6 +2238,18 @@ try {
     const rr2 = await call('POST', `/api/messages/${tmsg.id}/retry`);
     assert.equal(rr2.message.status, 'sent', JSON.stringify(rr2));
     assert.equal(calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body?.type === 'template').pop().body.template.name, oldTpl, 'usa la aprobada mientras la nueva está en revisión');
+    // Cambió el texto de «Llegó a la agencia» para todas: se pide sola la plantilla nueva y la aprobada sigue saliendo
+    await call('PATCH', `/api/stores/${store.id}/autos/en_agencia`, { on: true });
+    await call('POST', `/api/stores/${store.id}/autos/en_agencia/plantilla`);
+    const ea = (await call('POST', `/api/stores/${store.id}/autos/sync`)).autos.find((a) => a.key === 'en_agencia');
+    assert.equal(ea.tpl_status, 'APPROVED');
+    const rn = await call('POST', '/__test/jobs?renovar=1');
+    assert.equal(rn.renovadas, 1, JSON.stringify(rn));
+    const ultima = calls.filter((x) => x.path === `${WABA_ID}/message_templates` && x.method === 'POST').pop();
+    assert.match(ultima.body.components[0].text, /antes de ir a la agencia\*, así te pasamos tu clave/);
+    assert.equal(ultima.body.category, 'UTILITY');
+    const eb = (await call('PATCH', `/api/stores/${store.id}/autos/en_agencia`, { on: false })).auto || {};
+    if (eb.key) assert.equal(eb.tpl_prev?.name, ea.tpl_name, 'la anterior sigue disponible');
     await call('POST', `/api/stores/${store.id}/autos/sync`);
   });
   await step('la clienta toca «Sí, confirmo»: queda «Dijo Sí» (Nuevo) y se agenda recién con ✅ LIMA', async () => {
