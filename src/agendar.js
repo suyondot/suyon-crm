@@ -1,6 +1,7 @@
 // Agendar un chat: crea el pedido con su último formulario (o pasa a Confirmado/Validado el que dejó la IA)
 import { now, windowOpen, localParts, localDay, clip } from './util.js';
 import { draftFromChat, insertOrder, varsFromForm, cfgOf, priceFor, cfgForChat, avisoCantidad, pedidoAbierto, shape, itemsFromVars, storeColors, cantidadNoCuadra, units, itemsText, addEvent, mandaFormLima, distritoDeForm } from './orders.js';
+import { completarCintura } from './cintura.js';
 import { zonaDeTexto, SIN_SALIR } from './revisar-agendar.js';
 import { sendText } from './whatsapp.js';
 import { entregaDia, loadSettings, sedeValida } from './bot.js';
@@ -45,6 +46,8 @@ async function formLimaDe(env, chatId, o, cfg) {
 // forzar = la asesora tocó «Es de Lima: agendar en Lima» en la ventanita
 export async function pedidoAlAgendar(env, store, chatId, zona, userId, { forzar = false } = {}) {
   const r = await pedidoAlAgendar0(env, store, chatId, zona, userId, forzar);
+  // Pedido que ya existía (de la IA o de Shopify): su talla queda con el número de jean que dijo en el chat
+  if (r?.id && store.rubro !== 'simple') await completarCintura(env, await env.DB.prepare('SELECT id, store_id, chat_id, items FROM orders WHERE id = ?').bind(r.id).first());
   if (zona !== 'lima' || !r?.id) return r;
   try {
     const o = await env.DB.prepare('SELECT id, modo, entrega, status FROM orders WHERE id = ?').bind(r.id).first();
@@ -289,8 +292,9 @@ export async function pedidoDesdeFormulario(env, store, chatId, text, userId = n
     const items = itemsFromVars({ ...v, producto: prod }, cfg, storeColors(store));
     const precio = cur.items?.find((i) => i.precio != null)?.precio;
     if (items.length && !cantidadNoCuadra(v, items) && items.every((i) => i.color)) {
-      const nuevos = items.map((i) => ({ ...i, ...(precio != null ? { precio } : {}) }));
-      if (JSON.stringify(nuevos.map(({ talla, color, cantidad }) => [talla, color, cantidad])) !== JSON.stringify((cur.items || []).map(({ talla, color, cantidad }) => [talla || '', color, cantidad]))) {
+      const antes = (i) => (cur.items || []).find((x) => x.talla === i.talla && x.cintura != null)?.cintura;
+      const nuevos = items.map((i) => ({ ...i, ...(i.cintura == null && antes(i) != null ? { cintura: antes(i) } : {}), ...(precio != null ? { precio } : {}) }));
+      if (JSON.stringify(nuevos.map(({ talla, color, cantidad, cintura }) => [talla, color, cantidad, cintura || ''])) !== JSON.stringify((cur.items || []).map(({ talla, color, cantidad, cintura }) => [talla || '', color, cantidad, cintura || '']))) {
         set.items = JSON.stringify(nuevos);
         set.unidades = units(nuevos);
         cambios.push(itemsText(nuevos).replace(/\n/g, ' + '));

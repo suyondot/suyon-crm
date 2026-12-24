@@ -3,6 +3,7 @@ import { entregaAdd, horarioDia } from './dias-esp.js';
 import { now, clip, fail, localDay, titulo, sedeCorta } from './util.js';
 import { codigoEmpaque, lineaEmpaque } from './empaque.js';
 import { colorsOf, tallaOf } from './catalogo.js';
+import { tallaTxt, separarCintura, limpiaCintura, cinturasDelChat } from './cintura.js';
 import { entregaDia, loadSettings } from './bot.js';
 import { diaTexto } from './fecha.js';
 
@@ -200,9 +201,16 @@ export const mandaFormLima = (o, f, cfg) =>
   !!(o && f?.body && o.modo !== 'lima' && !o.guia && o.source !== 'shopify' && !(o.sede && o.dni) && f.created_at > o.created_at - 2 * 864e5 && esFormLima(f.body, cfg));
 
 export function cleanItems(items, cfg) {
-  return (Array.isArray(items) ? items : []).slice(0, 30).map((it) => ({
+  return (Array.isArray(items) ? items : []).slice(0, 30).map((it) => {
+    // «S (28)» escrito a mano en la talla = talla S, cintura 28
+    const { limpio, mapa } = separarCintura(it?.talla);
+    const c = Object.values(mapa)[0];
+    return c ? { ...it, talla: limpio, cintura: c } : it;
+  }).map((it) => ({
     producto: clip(String(it?.producto || cfg.producto || 'Producto').trim(), 80),
     talla: clip(String(it?.talla || '').trim(), 20),
+    // Número de jean / cintura; '' = lo borraron a mano (no se vuelve a buscar en el chat)
+    ...(it?.cintura != null ? { cintura: limpiaCintura(it.cintura) } : {}),
     color: clip(String(it?.color || '').trim(), 30),
     cantidad: Math.min(Math.max(Math.round(Number(it?.cantidad) || 1), 1), 999),
     ...(it?.precio != null && it.precio !== '' && Number.isFinite(Number(it.precio)) ? { precio: Math.max(0, Math.round(Number(it.precio) * 100) / 100) } : {}),
@@ -287,7 +295,7 @@ function fuera(txt) {
 
 export function parseColores(text, own = []) {
   const out = [];
-  const grupos = String(text || '').split(/\n|;|·|\|/).map((g) => g.replace(/^[\s\-•*]+/, '').trim()).filter(Boolean);
+  const grupos = separarCintura(text).limpio.split(/\n|;|·|\|/).map((g) => g.replace(/^[\s\-•*]+/, '').trim()).filter(Boolean);
   for (const g of grupos) {
     let rest = g;
     let talla = null;
@@ -341,6 +349,14 @@ export function parseColores(text, own = []) {
 }
 
 export function itemsFromVars(v, cfg, own = []) {
+  // «Talla: S (28)» o «S (28): Negro»: el número va aparte, en cada prenda de esa talla
+  const a = separarCintura(v.talla);
+  const b = separarCintura(v.colores);
+  const mapa = { ...b.mapa, ...a.mapa };
+  const items = itemsFromVars0({ ...v, talla: a.limpio, colores: b.limpio }, cfg, own);
+  return items.map((i) => (mapa[i.talla] ? { ...i, cintura: mapa[i.talla] } : i));
+}
+function itemsFromVars0(v, cfg, own) {
   const talla = tallaOf(v.talla) || clip(v.talla || '', 20);
   // Si la talla dice varias («2 S y 1 M», «M, S») no se pone una sola talla a todo
   const varias = new Set((String(v.talla || '').toUpperCase().match(/\b(XXL|XL|XS|S|M|L)\b/g) || [])).size > 1;
@@ -408,7 +424,7 @@ export function shape(o) {
 }
 
 const money = (n) => `S/${Number(n || 0).toLocaleString('es-PE', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
-export const itemsText = (items) => items.map((it) => `${it.cantidad} × ${[it.producto, it.talla && `talla ${it.talla}`, it.color].filter(Boolean).join(' · ')}`).join('\n');
+export const itemsText = (items) => items.map((it) => `${it.cantidad} × ${[it.producto, it.talla && `talla ${tallaTxt(it)}`, it.color].filter(Boolean).join(' · ')}`).join('\n');
 
 // Texto de «Copiar orden» para pegar en el grupo de reporte
 export function orderText(o, { horario = 'entre 2 y 8 p.m.' } = {}) {
@@ -483,6 +499,8 @@ export async function insertOrder(env, store, data, { userId = null, source = 'm
     clean.unidades = 1;
     if (!('total' in clean)) clean.total = priceFor(1, cfg);
   }
+  // Número de jean que dijo en el chat, junto a su talla: «S (28)»
+  if (data.chat_id && store.rubro !== 'simple') clean.items = JSON.stringify(await cinturasDelChat(env, store.id, data.chat_id, JSON.parse(clean.items)).catch(() => JSON.parse(clean.items)));
   if (!('adelanto' in clean)) clean.adelanto = modo === 'agencia' ? adelantoPara(cfg, clean.total) : 0;
   if (!clean.entrega && modo !== 'agencia') clean.entrega = (await defaultEntrega(env, store)).dia;
   const t = now();
@@ -583,9 +601,9 @@ export function formText(d, cfg) {
   }
   if (!grupos.size) grupos.set('', { prod: def, items: [] });
   const bloque = ({ prod, items }) => {
-    const ts = [...new Set(items.map((i) => i.talla).filter(Boolean))];
+    const ts = [...new Set(items.map(tallaTxt).filter(Boolean))];
     // Varias tallas: «Talla: 4 M y 2 S» y los colores agrupados por talla («M: Blanco, Lila · S: Negro»)
-    const porTalla = (t) => items.filter((i) => i.talla === t);
+    const porTalla = (t) => items.filter((i) => tallaTxt(i) === t);
     const tallas = ts.length > 1 ? ts.map((t) => `${units(porTalla(t))} ${t}`).join(' y ') : ts.join(', ');
     const colsDe = (arr) => arr.map((i) => (i.cantidad > 1 ? `${i.cantidad} ${i.color}` : i.color)).filter((x) => String(x).trim()).join(', ');
     const cols = ts.length > 1 ? [...ts.map((t) => `${t}: ${colsDe(porTalla(t))}`), colsDe(items.filter((i) => !i.talla))].filter((x) => x && !/:\s*$/.test(x)).join(' · ') : colsDe(items);

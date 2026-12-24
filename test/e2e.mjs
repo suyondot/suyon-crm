@@ -4080,6 +4080,45 @@ try {
     // Lo completado a mano ya no queda en el chat (no se usa en otra compra)
     await call('DELETE', `/api/pedidos/${o3.id}`);
   });
+  await step('talla con su número de jean «S (28)»: del chat al pedido, formulario, código de empaque y etiqueta', async () => {
+    const { numerosDeJean, ponerCintura } = await import('../src/cintura.js');
+    const { itemsFromVars, varsFromForm, formText } = await import('../src/orders.js');
+    for (const [txt, ns] of [['28', [28]], ['S 28', [28]], ['Soy talla 30 de jean', [30]], ['uso 28 o 30', [28, 30]], ['30/32', [30, 32]], ['Quiero una S, soy 28', [28]],
+      ['tengo 28 años', []], ['Mz 28 lt 30', []], ['jean a 34 soles', []], ['Para el 28', []], ['Av. Uso 30', [30]], ['soy de la av Perú 30', []], ['987654328', []], ['Talla S', []], ['peso 30 kilos', []]]) assert.deepEqual(numerosDeJean(txt), ns, txt);
+    const de = (n) => (n <= 30 ? 'S' : n <= 33 ? 'M' : 'L');
+    const c = (its, tx) => ponerCintura(its.map((talla) => ({ talla })), tx, de).map((i) => i.cintura || '');
+    assert.deepEqual(c(['S'], ['quiero talla S', '28']), ['28']);
+    assert.deepEqual(c(['S'], ['mejor 30', '28']), ['30'], 'manda lo último que dijo');
+    assert.deepEqual(c(['M'], ['30']), ['30'], 'en el límite vale la que eligió');
+    assert.deepEqual(c(['L'], ['28']), [''], 'no cuadra: no se adivina');
+    assert.deepEqual(c(['S', 'L'], ['34', '28']), ['28', '34']);
+    const f = 'Envío para: Lima - Surco\n\nPedido: Short Jean ✨\n\n✅ Cantidad: 2\n✅ Talla: 1 S (28) y 1 L (34)\n✅ Color: S (28): Negro · L (34): Celeste\n\nMonto total: S/119';
+    const its = itemsFromVars(varsFromForm(f), { producto: 'X' }, ['Negro', 'Celeste']);
+    assert.deepEqual(its.map((i) => [i.talla, i.cintura, i.color, i.cantidad]), [['S', '28', 'Negro', 1], ['L', '34', 'Celeste', 1]]);
+    const otra = itemsFromVars(varsFromForm(formText({ items: its, modo: 'lima', total: 119 }, { producto: 'X' })), { producto: 'X' }, ['Negro', 'Celeste']);
+    assert.deepEqual(otra, its, 'el formulario copiado se vuelve a leer igual');
+    // De punta a punta: dijo 28 arriba, el formulario dice S
+    const st = (await call('GET', '/api/me')).stores[0];
+    const lima = (await call('GET', `/api/stores/${st.id}/labels`)).labels.find((l) => /✅\s*LIMA/i.test(l.name));
+    await inbound('51911111146', 'wamid.CI1', 'Soy talla 28');
+    const ch = await until(async () => (await call('GET', `/api/stores/${st.id}/chats?q=911111146`)).chats?.[0]);
+    await call('POST', `/api/chats/${ch.id}/messages`, { text: 'Envío para: Lima - Surco 📦\n\n➡️ Nombre: Eva\n➡️ CEL: 911111146\n➡️ Dirección: Jr. Uno 1, Surco\n\nPedido: Pantalón formal ✨\n\n✅ Cantidad: 1\n✅ Talla: S\n✅ Color: Negro\n\nMonto total: S/89' });
+    const ok = await call('PUT', `/api/chats/${ch.id}/labels/${lima.id}`);
+    assert.ok(ok.pedido?.id, JSON.stringify(ok));
+    const o = (await call('GET', `/api/pedidos/${ok.pedido.id}`)).pedido;
+    assert.deepEqual([o.items[0].talla, o.items[0].cintura], ['S', '28']);
+    const tx = (await call('GET', `/api/chats/${ch.id}/formulario`)).texto;
+    assert.match(tx, /Talla: S \(28\)/);
+    assert.match(tx, /empaque: .*S \(28\) Neg/);
+    const et = await call('POST', '/api/despacho/etiquetas', { pedidos: [{ order_id: o.id, store_id: st.id }] });
+    assert.match(JSON.stringify(et), /"talla":"S \(28\)"/);
+    // Corregido a mano en el editor: manda ese; borrado = no se vuelve a buscar
+    await call('PATCH', `/api/pedidos/${o.id}`, { items: [{ ...o.items[0], cintura: '30' }] });
+    assert.equal((await call('GET', `/api/pedidos/${o.id}`)).pedido.items[0].cintura, '30');
+    await call('PATCH', `/api/pedidos/${o.id}`, { items: [{ ...o.items[0], cintura: '' }] });
+    assert.match(JSON.stringify(await call('POST', '/api/despacho/etiquetas', { pedidos: [{ order_id: o.id, store_id: st.id }] })), /"talla":"S"/);
+    await call('DELETE', `/api/pedidos/${o.id}`);
+  });
   await step('validación de pagos: captura + pago de la app del celular → confirmar crea el pedido agendado', async () => {
     const me = await call('GET', '/api/me');
     const st = me.stores[0];

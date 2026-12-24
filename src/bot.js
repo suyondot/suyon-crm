@@ -9,6 +9,7 @@ import { iaAllowed, anthropicKeyFor } from './billetera.js';
 import { fechaValida, proximosDias, diaTexto, programarFecha, fechaRecordar } from './fecha.js';
 import { zonasSin, draftFromChat, insertOrder, cfgOf, cfgForChat, varsFromForm, modoFor, pedidoAbierto, preciosDeChat, adelantoPara, lugarLima, parseColores, priceFor, storeColors, avisoCantidad, shape, itemsText, MODOS, addEvent, stockAhora, itemsFromVars, esFormLima, distritoDeForm } from './orders.js';
 import { conCodigoEmpaque } from './empaque.js';
+import { separarCintura, cinturasDelChat, formConCintura } from './cintura.js';
 import { agenciesNear, agenciesIn, agencyOptions, matchAgency, agenciesByPoint } from './shalom.js';
 const COURIER = { shalom: 'Shalom', olva: 'Olva' };
 import { onOrderCreated } from './automations.js';
@@ -1603,7 +1604,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
     if (still.length) reply.datos.colores = String(reply.datos.colores).split(/\s*,\s*|\s+y\s+/).filter((c) => !still.includes(c.trim())).join(', ');
   }
   const prevFecha = vars.fecha_entrega || null;
-  for (const [k, v] of Object.entries(reply.datos)) if (v != null && String(v).trim()) vars[k] = clip(String(v), 200);
+  for (const [k, v] of Object.entries(reply.datos)) if (v != null && String(v).trim()) vars[k] = clip(k === 'talla' ? separarCintura(v).limpio : String(v), 200);
   fixIds(vars, lastIn);
   // Nombres, ciudades y sedes con mayúscula inicial (no TODO EN MAYÚSCULAS): se copian y pegan tal cual
   for (const k of ['nombre', 'distrito', 'destino', 'sede_shalom', 'direccion']) if (typeof vars[k] === 'string' && vars[k]) vars[k] = titulo(vars[k]);
@@ -1667,6 +1668,12 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   if (sendIt && Array.isArray(reply.mensajes)) {
     const ecfg = cfgForChat(store, chat);
     const own = storeColors(store);
+    // Talla con su número de jean: «✅ Talla: S (28)» (24 dic, pedido de Jordan)
+    if (store.rubro !== 'simple') for (const m of reply.mensajes) {
+      if (!/pedido\s*:/i.test(m.texto || '') || !/talla\s*:/i.test(m.texto || '')) continue;
+      const its = await cinturasDelChat(env, store.id, chat.id, itemsFromVars(varsFromForm(m.texto), ecfg, own)).catch(() => []);
+      m.texto = formConCintura(m.texto, its);
+    }
     reply.mensajes = reply.mensajes.map((m) => {
       const t = String(m.texto || '');
       const nuevo = conCodigoEmpaque(t, (x) => itemsFromVars(varsFromForm(x), ecfg, own), { ...ecfg, colores: [...(ecfg.colores || []), ...own] });

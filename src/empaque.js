@@ -5,6 +5,8 @@
 //   Pantalón formal M Azul noche y Perla         →  For M Azu/Per
 // Varias tallas: «Ves Mao L Neg | M Vin». Varios productos: «… + For M Per».
 
+import { tallaTxt } from './cintura.js';
+
 const sinTilde = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 // Palabras que no aportan al código del producto
@@ -44,7 +46,7 @@ export function codigoEmpaque(items, cfg = {}) {
     if (!p) continue;
     const k = sinTilde(p).toLowerCase();
     if (!prods.has(k)) prods.set(k, { p, tallas: new Map() });
-    const t = String(it.talla || '').trim().toUpperCase();
+    const t = tallaTxt(it).toUpperCase(); // «S (28)»
     const g = prods.get(k);
     if (!g.tallas.has(t)) g.tallas.set(t, []);
     g.tallas.get(t).push(it);

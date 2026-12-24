@@ -2,6 +2,7 @@
 // impresas de una vez en la etiquetera (PDF de 76 × 100 mm), y control de qué salió cada día.
 // El QR solo lleva un código suelto (p. ej. «M9EPXB»): sin enlace ni nombre de la marca. Solo Control Total
 // (con sesión del equipo) lo convierte en el pedido.
+import { tallaTxt, completarCintura } from './cintura.js';
 import { now, sedeCorta, titulo, localDay } from './util.js';
 import { addEvent, cfgOf, formText, shape } from './orders.js';
 import { codigoEmpaque } from './empaque.js';
@@ -50,7 +51,7 @@ function fila(o, store, agendadoAt) {
     distrito: titulo(o.distrito || ''),
     direccion: o.direccion || '',
     referencia: o.referencia || '',
-    items: items.map((it) => ({ producto: it.producto || (store ? cfgOf(store).producto : '') || '', talla: it.talla || '', color: it.color || '', cantidad: Number(it.cantidad) || 1 })),
+    items: items.map((it) => ({ producto: it.producto || (store ? cfgOf(store).producto : '') || '', talla: tallaTxt(it), color: it.color || '', cantidad: Number(it.cantidad) || 1 })),
     prendas: items.reduce((s, it) => s + (Number(it.cantidad) || 1), 0),
     empaque: codigoEmpaque(items, store ? cfgOf(store) : {}),
     total: o.total,
@@ -160,6 +161,7 @@ export async function prepararEtiquetas(env, stores, pedidos) {
       }
       o = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(o.id).first();
     }
+    if (byId[o.store_id].rubro !== 'simple') o = await completarCintura(env, o); // la etiqueta sale con «S (28)»
     out.push({ ...fila(o, byId[o.store_id]), reimpresa: !!o.etiqueta_at });
   }
   if (out.length) {

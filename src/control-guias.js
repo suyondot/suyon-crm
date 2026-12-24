@@ -3,6 +3,7 @@ import { meToca } from './reparto.js';
 // por fecha: destino, DNI, nombre, pedido, producto, estado (Registrado = solo tiene el ✅ · Enviado = ya tiene su guía)
 // y en qué paso está («se le mandó la plantilla, aún no contesta para mandarle la guía», «en fila», «no se pudo»…).
 // Solo lectura: junta lo que ya guardan el pedido, sus eventos, la fila de avisos y los mensajes del chat.
+import { tallaTxt } from './cintura.js';
 import { now, windowEnd, titulo, sedeCorta, localDay } from './util.js';
 import { loadAutos } from './automations.js';
 
@@ -40,7 +41,7 @@ function producto(o) {
   if (!it.length) return '';
   const n = it.reduce((s, i) => s + (Number(i.cantidad) || 1), 0);
   const prod = it[0].producto || '';
-  const det = it.map((i) => [i.talla, i.color].filter(Boolean).join(' ')).filter(Boolean);
+  const det = it.map((i) => [tallaTxt(i), i.color].filter(Boolean).join(' ')).filter(Boolean);
   return `${n} ${prod}`.trim() + (det.length ? ` · ${[...new Set(det)].join(', ')}` : '');
 }
 

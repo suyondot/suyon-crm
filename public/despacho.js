@@ -589,7 +589,7 @@ export function lineasPedido(items) {
       cs.set(c, (cs.get(c) || 0) + (Number(it.cantidad) || 1));
     }
     const tallas = [...porTalla.keys()].filter(Boolean).sort((a, b) => {
-      const ia = ORDEN_TALLA.indexOf(a), ib = ORDEN_TALLA.indexOf(b);
+      const ia = ORDEN_TALLA.indexOf(a.split(' ')[0]), ib = ORDEN_TALLA.indexOf(b.split(' ')[0]); // «S (28)»
       return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
     });
     const colores = (cs) => [...cs].map(([c, n]) => (n > 1 ? `${n} ${c}` : c)).join(', ');

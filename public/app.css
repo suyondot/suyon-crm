@@ -1000,7 +1000,7 @@ a.iconbtn{text-decoration:none;color:inherit}
 .pgrid .pwide{grid-column:1/-1}
 .pgrid input,.pit input,.pit select,.pmoney input{border:1px solid var(--line);border-radius:8px;padding:7px 9px;background:var(--bg);color:var(--fg);font:inherit;font-size:13px;width:100%;min-width:0}
 .pitems{display:grid;gap:6px}
-.pit{display:grid;grid-template-columns:minmax(0,1.4fr) 86px minmax(0,1fr) 64px auto;gap:6px}
+.pit{display:grid;grid-template-columns:minmax(0,1.4fr) 86px 74px minmax(0,1fr) 64px auto;gap:6px}
 .pmoney{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap}
 .pmoney .field{width:150px}
 .pmsaldo{padding:8px 0;font-weight:700}
@@ -1036,7 +1036,7 @@ a.iconbtn{text-decoration:none;color:inherit}
   .ptable td:nth-child(7){grid-column:3;grid-row:3}
   .pmodos{grid-template-columns:1fr}
   .pgrid{grid-template-columns:1fr}
-  .pit{grid-template-columns:76px minmax(0,1fr) 54px auto}
+  .pit{grid-template-columns:70px 62px minmax(0,1fr) 48px auto}
   .pit [data-it="producto"]{grid-column:1/-1}
   .pmodal{padding:0;place-items:end stretch}
   .pmbox{max-height:94vh;border-radius:14px 14px 0 0}

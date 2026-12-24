@@ -1,4 +1,5 @@
 // API de Pedidos y de Configuración → Pedidos y Shopify
+import { cinturasDelChat } from './cintura.js';
 import { Hono } from 'hono';
 import { now, fail, clip, localDay, tzOffset, randomToken, windowOpen } from './util.js';
 import { provinciaSiguiente, iniciarCambio, esperarCambio } from './provincia.js';
@@ -169,6 +170,7 @@ r.get('/chats/:id/formulario', async (c) => {
     (await c.env.DB.prepare(`SELECT * FROM orders WHERE chat_id = ? AND status NOT IN ('cancelado', 'rechazado') AND created_at > ? ORDER BY id DESC LIMIT 1`)
       .bind(chat.id, Date.now() - 60 * 864e5).first());
   const d = o ? shape(o) : draftFromChat(await chatConForm(c.env, chat), store);
+  if (store.rubro !== 'simple') d.items = await cinturasDelChat(c.env, store.id, chat.id, d.items).catch(() => d.items);
   const falta = [];
   if (!d.nombre || d.nombre === chat.profile_name) falta.push('nombre');
   if (d.modo === 'agencia') {

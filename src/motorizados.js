@@ -3,6 +3,7 @@
 // cobrar y, al marcar Entregado / No entregado / Reprogramado, la tasa de entrega de cada motorizado.
 // «Pedidos de hoy» = los de Lima que se agendaron desde el corte del día hábil anterior hasta el corte de hoy (por
 // defecto 1 p. m.; sábado tarde → lunes), los que la clienta pidió para hoy y los que quedaron pendientes de días antes.
+import { tallaTxt } from './cintura.js';
 import { entregaAdd } from './dias-esp.js';
 import { now, titulo, localDay, localParts } from './util.js';
 import { addEvent, getOrder, cfgOf } from './orders.js';
@@ -106,7 +107,7 @@ function pedidoTexto(items) {
     const e = por.get(p);
     const n = Number(it.cantidad) || 1;
     e.n += n;
-    const d = [it.talla, it.color].filter(Boolean).join(' ');
+    const d = [tallaTxt(it), it.color].filter(Boolean).join(' ');
     if (d) e.xs.push(n > 1 ? `${n} ${d}` : d);
   }
   return [...por.entries()].map(([p, e]) => `${e.n} ${p}${e.xs.length ? `: ${e.xs.join(', ')}` : ''}`).join(' + ');

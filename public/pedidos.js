@@ -29,7 +29,7 @@ const dayLabel = (d, today) => {
   const dt = new Date(d + 'T12:00');
   return dt.toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric' });
 };
-const resumen = (o) => o.items.map((i) => `${i.cantidad}× ${[i.talla, i.color].filter(Boolean).join(' ') || i.producto}`).join(' · ');
+const resumen = (o) => o.items.map((i) => `${i.cantidad}× ${[i.talla && i.cintura ? `${i.talla} (${i.cintura})` : i.talla, i.color].filter(Boolean).join(' ') || i.producto}`).join(' · ');
 const destino = (o) => (o.modo === 'agencia' ? [o.sede, o.ciudad, o.guia_estado && `🚚 ${o.guia_estado}`].filter(Boolean).join(' · ') : o.modo === 'ce_prov' ? o.ciudad || o.distrito : o.distrito) || '—';
 
 export async function renderPedidos(content) {
@@ -241,6 +241,7 @@ function drawEditor() {
         <div class="pitems">${items.map((it, i) => `<div class="pit" data-i="${i}">
           <input data-it="producto" value="${e(it.producto || '')}" placeholder="Producto" aria-label="Producto">
           <select data-it="talla" aria-label="Talla" class="only-ropa"><option value="">Talla</option>${TALLAS.map((t) => `<option ${it.talla === t ? 'selected' : ''}>${t}</option>`).join('')}${it.talla && !TALLAS.includes(it.talla) ? `<option selected>${e(it.talla)}</option>` : ''}</select>
+          <input data-it="cintura" data-tenia="${it.cintura ? 1 : ''}" value="${e(it.cintura || '')}" placeholder="N.º jean" title="Número de jean / cintura (28, 30…)" aria-label="Número de jean" maxlength="5" class="only-ropa">
           <input data-it="color" value="${e(it.color || '')}" list="pcolores" placeholder="Color" aria-label="Color" class="only-ropa">
           <input data-it="cantidad" type="number" min="1" value="${it.cantidad || 1}" aria-label="Cantidad">
           <button type="button" class="iconbtn sm" data-mdel="${i}" aria-label="Quitar">×</button></div>`).join('')}</div>
@@ -284,6 +285,7 @@ function collect() {
   o.items = [...box.querySelectorAll('.pit')].map((row) => ({
     producto: row.querySelector('[data-it="producto"]').value,
     talla: row.querySelector('[data-it="talla"]').value,
+    ...(row.querySelector('[data-it="cintura"]').value.trim() || row.querySelector('[data-it="cintura"]').dataset.tenia ? { cintura: row.querySelector('[data-it="cintura"]').value.trim() } : {}),
     color: row.querySelector('[data-it="color"]').value,
     cantidad: Number(row.querySelector('[data-it="cantidad"]').value) || 1,
   }));
