@@ -3,6 +3,7 @@ import { now, windowOpen, localParts, localDay, clip } from './util.js';
 import { draftFromChat, insertOrder, varsFromForm, cfgOf, priceFor, cfgForChat, avisoCantidad, pedidoAbierto, shape, itemsFromVars, storeColors, cantidadNoCuadra, units, itemsText, addEvent } from './orders.js';
 import { sendText } from './whatsapp.js';
 import { entregaDia, loadSettings, sedeValida } from './bot.js';
+import { entregaAdd, provinciaAdd, textoDia, espDe } from './dias-esp.js';
 import { onOrderCreated, setOrderStatus, aLaHora } from './automations.js';
 import { diaTexto } from './fecha.js';
 import { ajustes, diaEntrega } from './motorizados.js';
@@ -153,12 +154,20 @@ export async function textoAlAgendar(env, store, zona, t = now()) {
   if (zona === 'lima') {
     const st = await loadSettings(env, store.id).catch(() => ({}));
     const dia = entregaDia(t, tz, st || {});
-    return dia === 'HOY' ? a.lima_hoy : a.lima_manana.replace(/\{entrega\}/g, dia.toUpperCase());
+    let txt = dia === 'HOY' ? a.lima_hoy : a.lima_manana.replace(/\{entrega\}/g, dia.toUpperCase());
+    // Día especial con otro horario (ej. 24 dic de 11 a. m. a 6 p. m.): se cambia el horario de siempre del texto
+    const dEnt = localDay(t + entregaAdd(t, tz, st || {}) * 864e5, tz);
+    const esp = espDe(st || {}, dEnt);
+    if (esp?.horario) {
+      const h = String(esp.horario).replace(/^(de|entre)\s+/i, '').replace(/\.+$/, '');
+      txt = txt.replace(/(?:de\s+|entre\s+)?2(?::00)?\s*(?:p\.?\s*m\.?\s*)?(?:a|y|-)\s*8(?::00)?\s*p\.?\s*m\.?/gi, h);
+    }
+    return txt;
   }
-  const p = localParts(t, tz);
-  const hoy = p.dow !== 0 && p.h < Number(a.prov_corte_h ?? 14);
-  if (hoy) return a.prov_hoy;
-  const dia = p.dow === 6 || p.dow === 0 ? 'el LUNES' : 'MAÑANA';
+  const st = await loadSettings(env, store.id).catch(() => ({}));
+  const add = provinciaAdd(t, tz, st || {}, Number(a.prov_corte_h ?? 14));
+  if (add === 0) return a.prov_hoy;
+  const dia = textoDia(add, t, tz).replace(/^MAÑANA lunes$/, 'el LUNES');
   return a.prov_manana.replace(/\{entrega\}/g, dia);
 }
 

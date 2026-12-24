@@ -1286,6 +1286,17 @@ export const MIGRATIONS = [
         WHERE key = 'en_agencia' AND on_ = 1 AND text LIKE '%ya te espera en la agencia%' AND COALESCE(tpl_status, '') != 'APPROVED'`,
     ],
   },
+  {
+    id: 84,
+    name: 'dias especiales: 24 y 25 dic',
+    // 23 dic 2026 (Jordan): el 24 Lima se entrega de 11 a. m. a 6 p. m. (se agenda hasta la 1 p. m.), provincia sale ese día
+    // si se agenda antes de las 12; el 25 no se trabaja (lo de después pasa al sábado 26). Solo tiendas de Jordan y su grupo.
+    sql: [
+      `ALTER TABLE bot_settings ADD COLUMN dias_esp TEXT`,
+      `UPDATE bot_settings SET dias_esp = '[{"dia":"2026-12-24","horario":"de 11 a. m. a 6 p. m.","corte_h":13,"prov_corte_h":12,"nota":"Nochebuena"},{"dia":"2026-12-25","cerrado":1,"nota":"Navidad"}]'
+        WHERE store_id IN (SELECT s.id FROM stores s JOIN companies c ON c.id = s.company_id WHERE c.plan_status = 'free' AND s.ia_ajena = 0)`,
+    ],
+  },
 ];
 
 let ready = null;

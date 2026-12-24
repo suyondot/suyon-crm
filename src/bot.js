@@ -1,5 +1,6 @@
 // Bot Suyon AI: corre los flujos (bloques), los seguimientos y la IA Suyon.
 // Todo es por tienda. Se activa desde el webhook (mensaje entrante) y desde el cron de cada minuto.
+import { entregaAdd, textoDia, horarioDia, seccionDiasEsp } from './dias-esp.js';
 import { marcarResolver, motivoDe, quitarAvisoVenta } from './resolver.js';
 import { now, clip, windowOpen, DEFAULT_TZ, localParts, tzOffset, localDay, HttpError, titulo, sedeCorta } from './util.js';
 import { sendText, uploadMedia, sendMediaById, kindForMime, sendButtons, sendList } from './whatsapp.js';
@@ -172,7 +173,7 @@ export async function loadSettings(env, storeId) {
   const saved = Object.fromEntries(Object.entries(row || {}).filter(([k, v]) => v != null || DEFAULT_SETTINGS[k] == null));
   // Las tiendas de Jordan (empresas sin cobro) usan su prompt «Ventas pantalón» por defecto; las de alumnos, uno genérico
   const own = !st?.plan_status || st.plan_status === 'free';
-  return { ...DEFAULT_SETTINGS, ...saved, timezone: st?.timezone || DEFAULT_TZ, language: st?.language || 'es', hour12: st?.hour12 ?? 1, store_id: storeId, __own: own, __ajena: !!st?.ia_ajena, __sin: cfgOf({ order_cfg: st?.order_cfg }).sin_cobertura };
+  return { ...DEFAULT_SETTINGS, ...saved, timezone: st?.timezone || DEFAULT_TZ, language: st?.language || 'es', hour12: st?.hour12 ?? 1, store_id: storeId, __own: own, __ajena: !!st?.ia_ajena, __sin: cfgOf({ order_cfg: st?.order_cfg }).sin_cobertura, __prov_corte: Number(cfgOf({ order_cfg: st?.order_cfg }).al_agendar?.prov_corte_h ?? 14) };
 }
 
 export async function loadFlow(env, flowId) {
@@ -811,16 +812,11 @@ const LANGS = { es: 'español', pt: 'portugués', en: 'inglés' };
 const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 
 // Qué día llega un pedido de Lima si se confirma en este momento (lo calcula el sistema, no la IA)
-export function entregaDia(t, tz, { corte_h = 13, entrega_sab = 1, entrega_dom = 0 } = {}) {
-  const p = localParts(t, tz);
-  const ok = (dow) => (dow === 6 ? !!entrega_sab : dow === 0 ? !!entrega_dom : true);
-  let add = ok(p.dow) && p.h < Number(corte_h ?? 13) ? 0 : 1;
-  while (add < 8 && !ok((p.dow + add) % 7)) add++;
-  const dow = (p.dow + add) % 7;
-  if (add === 0) return 'HOY';
-  if (add === 1) return dow === 1 ? 'MAÑANA lunes' : 'MAÑANA';
-  return `el ${DIAS[dow].toUpperCase()}`;
+export function entregaDia(t, tz, s = {}) {
+  return textoDia(entregaAdd(t, tz, s || {}), t, tz);
 }
+// Horario de entrega en Lima para lo que se confirma ahora (el del día especial si toca uno)
+export const horarioDe = (settings, t = now()) => horarioDia(settings || {}, t, settings?.timezone);
 
 // Variables que se pueden usar en el prompt con {llave}
 export const PROMPT_VARS = [
@@ -845,7 +841,7 @@ function fillPrompt(text, settings, labels, vars) {
     hora: hh,
     dia: DIAS[p.dow],
     entrega: entregaDia(now(), tz, settings),
-    horario_entrega: settings.entrega_horario || DEFAULT_SETTINGS.entrega_horario,
+    horario_entrega: horarioDe(settings),
     sin_cobertura: settings.__sin || 'ninguno',
     etiquetas: labels.length ? labels.join(', ') : 'ninguna',
     yape: settings.pay_yape || '[FALTA YAPE]',
@@ -890,7 +886,7 @@ export function buildSystem(settings, node, labels, vars, assets) {
   return `${filled}
 
 ${knowledge ? `## CONOCIMIENTO\n${fillPrompt(knowledge, settings, labels, vars)}\n\n` : ''}## AHORA MISMO (calculado por el sistema, úsalo tal cual)
-Si una clienta de Lima confirma ahora, su pedido llega ${entregaDia(now(), settings.timezone, settings)}, ${String(settings.entrega_horario || DEFAULT_SETTINGS.entrega_horario).replace(/\.+$/, '')}. Donde tu guía diga [HOY/MAÑANA], escribe: ${entregaDia(now(), settings.timezone, settings)}.
+Si una clienta de Lima confirma ahora, su pedido llega ${entregaDia(now(), settings.timezone, settings)}, ${String(horarioDe(settings)).replace(/\.+$/, '')}. Donde tu guía diga [HOY/MAÑANA], escribe: ${entregaDia(now(), settings.timezone, settings)}.${seccionDiasEsp(settings, now(), settings.timezone, settings.__prov_corte)}
 
 ## SI QUIERE SU PEDIDO OTRO DÍA (sábado, «el 24», la otra semana…)
 Sí se puede: NO la pases a una asesora por esto. Próximos días: ${proximosDias(settings.timezone)}.${settings.entrega_dom ? '' : ' Los domingos no hay entregas: ofrécele el sábado o el lunes.'}
@@ -1377,7 +1373,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
     const dLima = distritoLimaDe(txtLima);
     if (dLima) {
       const z = zonasSin(settings.__sin).find((x) => ` ${normL(dLima.texto)} `.includes(` ${normL(x.name)} `) || normL(x.name) === normL(dLima.texto));
-      const horario = String(settings.entrega_horario || DEFAULT_SETTINGS.entrega_horario).replace(/\.+$/, '');
+      const horario = String(horarioDe(settings)).replace(/\.+$/, '');
       const dicho = results.some((m) => m.direction === 'out' && /(2|dos) (y|a) (8|ocho)|p\.? ?m\b/i.test(m.body || '') && /(hoy|mañana|lunes|martes|miércoles|jueves|viernes|sábado)/i.test(m.body || ''));
       if (z?.parcial) {
         system += `\n\n## DISTRITO CON COBERTURA A MEDIAS\nDijo ${dLima.texto}: ahí el motorizado llega solo a una parte (${z.nota}). Pregúntale TÚ, en 1 mensaje corto y amable, si su casa está dentro de esa parte (ej. «¿Tu casa queda antes o después del km 22? 😊»). Con su respuesta decides tú: dentro → contra entrega con motorizado (dile que llega ${entregaDia(now(), settings.timezone, settings)}, ${horario}); fuera → envío GRATIS por agencia Shalom como provincia. Si no sabe, pídele una referencia o su ubicación y decide con eso. NO la pases a la asesora ni digas «mi compañera confirma» por esto.`;
@@ -2003,7 +1999,7 @@ function diaRelativo(dia, tz) {
 export function entregaDePedido(o, store, settings) {
   const tz = settings.timezone || DEFAULT_TZ;
   const x = shape(o);
-  const horario = String(settings.entrega_horario || DEFAULT_SETTINGS.entrega_horario).replace(/\.+$/, '');
+  const horario = String(horarioDe(settings)).replace(/\.+$/, '');
   const saldo = x.saldo > 0 ? `S/${x.saldo}` : null;
   if (x.modo === 'agencia') {
     const sede = x.sede ? ` (${String(x.sede).split(' — ')[0]})` : '';

@@ -73,6 +73,17 @@ const SETTING_RULES = {
   entrega_sab: (v) => (v ? 1 : 0),
   entrega_dom: (v) => (v ? 1 : 0),
   entrega_horario: (v) => clip(String(v || '').trim(), 60) || 'entre 2 y 8 p.m.',
+  dias_esp: (v) => {
+    let a = v;
+    try { if (typeof a === 'string') a = JSON.parse(a || '[]'); } catch { a = []; }
+    if (!Array.isArray(a)) a = [];
+    const n = (x, d) => (x == null || x === '' ? undefined : Math.min(Math.max(Math.round(Number(x)), 0), 24));
+    const out = a.filter((x) => x && /^\d{4}-\d{2}-\d{2}$/.test(x.dia || '')).slice(0, 30).map((x) => JSON.parse(JSON.stringify({
+      dia: x.dia, cerrado: x.cerrado ? 1 : undefined, horario: x.horario ? clip(String(x.horario).trim(), 60) : undefined,
+      corte_h: n(x.corte_h), prov_corte_h: n(x.prov_corte_h), nota: x.nota ? clip(String(x.nota).trim(), 40) : undefined,
+    })));
+    return out.length ? JSON.stringify(out) : null;
+  },
   voz_on: (v) => (v ? 1 : 0),
 };
 

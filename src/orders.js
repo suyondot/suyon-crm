@@ -1,4 +1,5 @@
 // Pedidos: 3 caminos (contraentrega Lima, contraentrega provincia, agencia) con sus estados
+import { entregaAdd, horarioDia } from './dias-esp.js';
 import { now, clip, fail, localDay, titulo, sedeCorta } from './util.js';
 import { codigoEmpaque, lineaEmpaque } from './empaque.js';
 import { colorsOf, tallaOf } from './catalogo.js';
@@ -446,9 +447,8 @@ export function cleanOrder(b, cfg, cur = null) {
 // Día de entrega por defecto (Lima): HOY o el siguiente día hábil según la hora de corte
 export async function defaultEntrega(env, store) {
   const s = await loadSettings(env, store.id);
-  const t = entregaDia(now(), s.timezone, s);
-  const add = t === 'HOY' ? 0 : t.startsWith('MAÑANA') ? 1 : 2;
-  return { dia: localDay(now() + add * 864e5, s.timezone), horario: s.entrega_horario };
+  const add = entregaAdd(now(), s.timezone, s);
+  return { dia: localDay(now() + add * 864e5, s.timezone), horario: horarioDia(s, now(), s.timezone) };
 }
 
 export async function addEvent(env, orderId, kind, detail, userId = null) {

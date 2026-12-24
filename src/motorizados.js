@@ -3,6 +3,7 @@
 // cobrar y, al marcar Entregado / No entregado / Reprogramado, la tasa de entrega de cada motorizado.
 // «Pedidos de hoy» = los de Lima que se agendaron desde el corte del día hábil anterior hasta el corte de hoy (por
 // defecto 1 p. m.; sábado tarde → lunes), los que la clienta pidió para hoy y los que quedaron pendientes de días antes.
+import { entregaAdd } from './dias-esp.js';
 import { now, titulo, localDay, localParts } from './util.js';
 import { addEvent, getOrder, cfgOf } from './orders.js';
 import { setOrderStatus } from './automations.js';
@@ -30,12 +31,7 @@ const fechaHora = (t) => (t ? new Date(t).toLocaleString('es-PE', { timeZone: TZ
 
 // Día en que se entrega un pedido agendado a esa hora (corte de la tienda; sábado/domingo según la tienda)
 export function diaEntrega(t, s = {}) {
-  const corte = Number(s.corte_h ?? 13);
-  const ok = (dow) => (dow === 6 ? s.entrega_sab !== 0 : dow === 0 ? !!s.entrega_dom : true);
-  const p = localParts(t, TZ);
-  let add = ok(p.dow) && p.h < corte ? 0 : 1;
-  while (add < 8 && !ok((p.dow + add) % 7)) add++;
-  return localDay(t + add * DAY, TZ);
+  return localDay(t + entregaAdd(t, TZ, s || {}) * DAY, TZ);
 }
 // Siguiente día hábil después de «dia» (para Reprogramado)
 function diaSiguiente(dia, s = {}) {
@@ -70,7 +66,7 @@ export async function ojoPedido(env, o, hoy = null) {
 
 export async function ajustes(env, ids) {
   if (!ids.length) return {};
-  const { results } = await env.DB.prepare(`SELECT store_id, corte_h, entrega_sab, entrega_dom FROM bot_settings WHERE store_id IN (${ph(ids)})`).bind(...ids).all();
+  const { results } = await env.DB.prepare(`SELECT store_id, corte_h, entrega_sab, entrega_dom, dias_esp FROM bot_settings WHERE store_id IN (${ph(ids)})`).bind(...ids).all();
   return Object.fromEntries(results.map((r) => [r.store_id, r]));
 }
 
