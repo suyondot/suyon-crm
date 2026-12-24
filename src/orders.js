@@ -186,6 +186,19 @@ export function modoFor({ ciudad, provincia, distrito, sede }, cfg) {
   return 'lima';
 }
 
+// (24 dic, caso Geraldinne) ¿El formulario dice claro «Envío para: Lima - distrito», con motorizado (sin agencia ni DNI y en zona con cobertura)?
+export const distritoDeForm = (body) => String(body || '').match(/env[ií]o\s+para\s*:\s*lima\s*[-–,]\s*([^\n📦]+)/iu)?.[1]?.replace(/\*/g, '').trim() || '';
+export function esFormLima(body, cfg) {
+  const t = String(body || '');
+  if (!/env[ií]o\s+para\s*:\s*lima/i.test(t)) return false;
+  if (/^\s*(?:➡️\s*)?(?:shalom|olva|sede)\s*:/imu.test(t) || /\bDNI\s*:/i.test(t)) return false;
+  return modoFor({ distrito: distritoDeForm(t) }, cfg || {}) === 'lima';
+}
+// Pedido guardado como agencia aunque su formulario es de Lima (p. ej. la IA anotó «San Miguel» como ciudad): manda el
+// formulario, también si es de antes del pedido. No cuenta si ya tiene agencia Y DNI, si vino de Shopify o si es de otra compra.
+export const mandaFormLima = (o, f, cfg) =>
+  !!(o && f?.body && o.modo !== 'lima' && !o.guia && o.source !== 'shopify' && !(o.sede && o.dni) && f.created_at > o.created_at - 2 * 864e5 && esFormLima(f.body, cfg));
+
 export function cleanItems(items, cfg) {
   return (Array.isArray(items) ? items : []).slice(0, 30).map((it) => ({
     producto: clip(String(it?.producto || cfg.producto || 'Producto').trim(), 80),

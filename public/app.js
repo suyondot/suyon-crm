@@ -1864,7 +1864,8 @@ async function toggleTag(labelId, extra = '') {
     // ✅ LIMA / ✅ PROVINCIA: etiqueta equivocada o prendas sin talla/color → ventanita
     if (e.status === 409 && e.data?.agendar) {
       const res = await completarAgendar({ api, esc }, c.id, e.data.agendar, { ponerTexto });
-      if (res === 'ok') return toggleTag(labelId);
+      if (res === 'ok') return toggleTag(labelId, extra);
+      if (res === 'es-lima') return toggleTag(labelId, '?es=lima');
       if (res === 'lima' || res === 'provincia') {
         const otra = S.labels.find((l) => (res === 'lima' ? /✅\s*LIMA/i : /✅\s*PROVINCIA/i).test(l.name));
         if (otra) return toggleTag(otra.id);

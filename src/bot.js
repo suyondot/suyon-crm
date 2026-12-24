@@ -7,7 +7,7 @@ import { sendText, uploadMedia, sendMediaById, kindForMime, sendButtons, sendLis
 import { PROMPT_PANTALON, KNOWLEDGE_PANTALON, PROMPT_GENERICO } from './bot-template.js';
 import { iaAllowed, anthropicKeyFor } from './billetera.js';
 import { fechaValida, proximosDias, diaTexto, programarFecha, fechaRecordar } from './fecha.js';
-import { zonasSin, draftFromChat, insertOrder, cfgOf, cfgForChat, varsFromForm, modoFor, pedidoAbierto, preciosDeChat, adelantoPara, lugarLima, parseColores, priceFor, storeColors, avisoCantidad, shape, itemsText, MODOS, addEvent, stockAhora, itemsFromVars } from './orders.js';
+import { zonasSin, draftFromChat, insertOrder, cfgOf, cfgForChat, varsFromForm, modoFor, pedidoAbierto, preciosDeChat, adelantoPara, lugarLima, parseColores, priceFor, storeColors, avisoCantidad, shape, itemsText, MODOS, addEvent, stockAhora, itemsFromVars, esFormLima, distritoDeForm } from './orders.js';
 import { conCodigoEmpaque } from './empaque.js';
 import { agenciesNear, agenciesIn, agencyOptions, matchAgency, agenciesByPoint } from './shalom.js';
 const COURIER = { shalom: 'Shalom', olva: 'Olva' };
@@ -648,9 +648,13 @@ export async function runFrom(env, ctx, store, chatId, flow, nodeId, vars, trigg
 async function orderFromBot(env, store, chatId, vars) {
   const chat = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(chatId).first();
   // Si al bot le faltan colores/talla/datos, se toman del último formulario que mandó la IA
-  if (!vars.colores || !vars.talla || !vars.nombre || !vars.dni || !vars.direccion) {
+  {
     const f = await env.DB.prepare("SELECT body FROM messages WHERE chat_id = ? AND direction = 'out' AND body LIKE '%Pedido:%' AND (body LIKE '%Cantidad%' OR body LIKE '%Monto total%') ORDER BY id DESC LIMIT 1").bind(chatId).first();
     if (f?.body) for (const [k, v] of Object.entries(varsFromForm(f.body))) if (!vars[k]) vars[k] = v;
+    // Su formulario dice «Envío para: Lima - San Miguel»: el pedido es de Lima aunque la IA anotara otro destino
+    if (!(vars.sede_shalom && vars.dni) && esFormLima(f?.body, cfgForChat(store, chat))) {
+      vars = { ...vars, destino: 'Lima', distrito: distritoDeForm(f.body) || vars.distrito, sede_shalom: '' };
+    }
   }
   const draft = draftFromChat({ ...chat, bot_vars: JSON.stringify(vars) }, store);
   if (chat.sim) {

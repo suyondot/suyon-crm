@@ -1,6 +1,7 @@
 // Agendar un chat: crea el pedido con su último formulario (o pasa a Confirmado/Validado el que dejó la IA)
 import { now, windowOpen, localParts, localDay, clip } from './util.js';
-import { draftFromChat, insertOrder, varsFromForm, cfgOf, priceFor, cfgForChat, avisoCantidad, pedidoAbierto, shape, itemsFromVars, storeColors, cantidadNoCuadra, units, itemsText, addEvent } from './orders.js';
+import { draftFromChat, insertOrder, varsFromForm, cfgOf, priceFor, cfgForChat, avisoCantidad, pedidoAbierto, shape, itemsFromVars, storeColors, cantidadNoCuadra, units, itemsText, addEvent, mandaFormLima, distritoDeForm } from './orders.js';
+import { zonaDeTexto, SIN_SALIR } from './revisar-agendar.js';
 import { sendText } from './whatsapp.js';
 import { entregaDia, loadSettings, sedeValida } from './bot.js';
 import { entregaAdd, provinciaAdd, textoDia, espDe } from './dias-esp.js';
@@ -28,19 +29,22 @@ async function limpiarFix(env, chatId) {
   await env.DB.prepare('UPDATE chats SET bot_vars = ? WHERE id = ?').bind(JSON.stringify(v), chatId).run();
 }
 
-// Último formulario mandado DESPUÉS de crear el pedido, si es de Lima (dirección / «Envío para: Lima» y sin agencia, DNI ni adelanto)
-async function formLimaNuevo(env, chatId, o) {
+// Último formulario, si es de Lima: mandado DESPUÉS de crear el pedido (la clienta cambió de destino) o el mismo del pedido,
+// que quedó mal guardado como agencia (mandaFormLima)
+async function formLimaDe(env, chatId, o, cfg) {
   const f = await env.DB.prepare("SELECT body, created_at FROM messages WHERE chat_id = ? AND direction = 'out' AND body LIKE '%Pedido:%' AND (body LIKE '%Cantidad%' OR body LIKE '%Monto total%') ORDER BY id DESC LIMIT 1").bind(chatId).first();
-  if (!f?.body || !(f.created_at > o.created_at)) return null;
-  const lima = /env[ií]o\s+para\s*:\s*lima|direcci[oó]n\s*:/i.test(f.body) && !/^\s*(?:shalom|olva|sede)\s*:|\bDNI\s*:|monto\s+restante|adelanto\s*:/im.test(f.body);
-  return lima ? f : null;
+  if (!f?.body) return null;
+  const nuevo = f.created_at > o.created_at;
+  if (nuevo && zonaDeTexto(f.body, cfg) === 'lima') return { body: f.body, nuevo };
+  return mandaFormLima(o, f, cfg) ? { body: f.body, nuevo } : null;
 }
 
 // (21 dic, pedido de Jordan) Si la clienta pidió su pedido para otro día (el bot lo guardó en fecha_entrega), el pedido
 // queda para ESE día aunque la asesora lo agende sin leer: sale en las etiquetas, el empaque y la hoja de ese día.
 // Devuelve también «para» (el día) para avisarle a la asesora.
-export async function pedidoAlAgendar(env, store, chatId, zona, userId) {
-  const r = await pedidoAlAgendar0(env, store, chatId, zona, userId);
+// forzar = la asesora tocó «Es de Lima: agendar en Lima» en la ventanita
+export async function pedidoAlAgendar(env, store, chatId, zona, userId, { forzar = false } = {}) {
+  const r = await pedidoAlAgendar0(env, store, chatId, zona, userId, forzar);
   if (zona !== 'lima' || !r?.id) return r;
   try {
     const o = await env.DB.prepare('SELECT id, modo, entrega, status FROM orders WHERE id = ?').bind(r.id).first();
@@ -73,7 +77,7 @@ export async function pedidoAlAgendar(env, store, chatId, zona, userId) {
   return r;
 }
 
-async function pedidoAlAgendar0(env, store, chatId, zona, userId) {
+async function pedidoAlAgendar0(env, store, chatId, zona, userId, forzar) {
   const open = await env.DB.prepare("SELECT * FROM orders WHERE chat_id = ? AND status NOT IN ('cancelado') AND created_at > ? ORDER BY id DESC LIMIT 1").bind(chatId, now() - 7 * 864e5).first();
   if (open) {
     // El pedido que creó la IA (🟡 Terminar de agendar) pasa a agendado: Lima → Confirmado, Shalom → Validado
@@ -87,27 +91,31 @@ async function pedidoAlAgendar0(env, store, chatId, zona, userId) {
     }
     // (16 dic, caso Sofía) ✅ LIMA sobre un pedido de agencia que todavía no salió y cuyo último formulario (posterior al
     // pedido) es de Lima: la clienta cambió de destino → pasa a Lima · Confirmado con los datos del formulario nuevo
-    const fl = zona === 'lima' && open.modo !== 'lima' && ['nuevo', 'por_pagar', 'validado'].includes(open.status) && !open.guia ? await formLimaNuevo(env, chatId, open) : null;
+    const aLima = zona === 'lima' && open.modo !== 'lima' && SIN_SALIR.includes(open.status) && !open.guia;
+    const ch = aLima ? await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(chatId).first() : null;
+    const fl = aLima ? (await formLimaDe(env, chatId, open, cfgForChat(store, ch))) || (forzar ? { body: '', nuevo: false } : null) : null;
     if (fl) {
-      const ch = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(chatId).first();
       let v = {};
       try {
         v = JSON.parse(ch?.bot_vars || '{}') || {};
       } catch {}
       Object.assign(v, varsFromForm(fl.body));
-      const dist = fl.body.match(/env[ií]o\s+para\s*:\s*lima\s*-\s*([^\n📦]+)/i)?.[1]?.trim();
+      const dist = distritoDeForm(fl.body);
       if (dist) v.distrito = dist;
       v.destino = 'Lima';
       delete v.sede_shalom;
       const d = draftFromChat({ ...ch, bot_vars: JSON.stringify(v) }, store);
-      const items = d.items?.length ? d.items : JSON.parse(open.items || '[]');
-      const total = d.items?.length && d.total ? d.total : open.total;
+      // Formulario de antes del pedido: las prendas del pedido ya pueden estar corregidas a mano, no se tocan
+      const usar = fl.nuevo && d.items?.length;
+      const items = usar ? d.items : JSON.parse(open.items || '[]');
+      const total = usar && d.total ? d.total : open.total;
+      const adf = Number(String(fl.body.match(/adelanto\s*:\s*S\/\s*([\d.,]+)/i)?.[1] || '').replace(',', '.')) || 0;
       await env.DB.prepare("UPDATE orders SET modo = 'lima', sede = NULL, courier = NULL, ciudad = NULL, distrito = ?, direccion = ?, items = ?, total = ?, adelanto = ?, updated_at = ? WHERE id = ?")
-        .bind(d.distrito || open.distrito || null, d.direccion || open.direccion || null, JSON.stringify(items), total, open.status === 'por_pagar' ? 0 : open.adelanto || 0, now(), open.id).run();
-      await addEvent(env, open.id, 'edicion', `Era de agencia (${open.sede || 'Shalom'}) → pasó a Lima${d.distrito ? ` · ${d.distrito}` : ''}: le pusieron ✅ LIMA y su último formulario es de Lima`, userId);
+        .bind(d.distrito || open.distrito || null, d.direccion || open.direccion || null, JSON.stringify(items), total, adf || (open.status === 'por_pagar' ? 0 : open.adelanto || 0), now(), open.id).run();
+      await addEvent(env, open.id, 'edicion', `Era de agencia (${open.sede || 'Shalom'}) → pasó a Lima${d.distrito ? ` · ${d.distrito}` : ''}: ${fl.body ? 'le pusieron ✅ LIMA y su último formulario es de Lima' : 'el equipo confirmó que es de Lima'}`, userId);
       await limpiarFix(env, chatId);
       const cur = await env.DB.prepare('SELECT * FROM orders WHERE id = ?').bind(open.id).first();
-      await setOrderStatus(env, store, cur, 'confirmado', userId, 'Etiqueta ✅ LIMA');
+      if (cur.status !== 'confirmado') await setOrderStatus(env, store, cur, 'confirmado', userId, 'Etiqueta ✅ LIMA');
       return { id: open.id, num: open.number, ya: true, estado: 'confirmado' };
     }
     const to = open.status === 'nuevo' ? 'confirmado' : open.status === 'por_pagar' ? 'validado' : null;
@@ -132,7 +140,10 @@ async function pedidoAlAgendar0(env, store, chatId, zona, userId) {
     draft.total = priceFor(units(fixItems), cfgForChat(store, chat)) || draft.total;
     draft.aviso = null;
   }
-  if (zona === 'lima') draft.modo = 'lima';
+  if (zona === 'lima') {
+    Object.assign(draft, { modo: 'lima', sede: '', ciudad: '', adelanto: 0 });
+    delete draft.courier;
+  }
   else if (draft.modo === 'lima') draft.modo = 'agencia';
   if (draft.modo !== 'lima' && !draft.ciudad) draft.ciudad = vars.destino || '';
   const ad = String(f?.body || '').match(/adelanto\s*:\s*S\/\s*([\d.,]+)/i)?.[1];

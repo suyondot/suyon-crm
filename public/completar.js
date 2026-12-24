@@ -157,7 +157,7 @@ export function completarProvincia(H, chatId, rv, opts = {}) {
 }
 
 // ✅ LIMA / ✅ PROVINCIA (15 dic 2026): la etiqueta tiene que ser la del formulario y cada prenda con su talla y color.
-// Devuelve 'ok' (volver a agendar), 'lima' / 'provincia' (poner la otra etiqueta), 'datos-prov' (es de provincia: completar
+// Devuelve 'ok' (volver a agendar), 'lima' / 'provincia' (poner la otra etiqueta), 'es-lima' (agendar en Lima igual), 'datos-prov' (es de provincia: completar
 // agencia y DNI) o null (cerró).
 const TALLAS_OPC = ['XS', 'S', 'M', 'L', 'XL', 'XXL', 'Única'];
 export function completarAgendar(H, chatId, ra, opts = {}) {
@@ -189,11 +189,12 @@ export function completarAgendar(H, chatId, ra, opts = {}) {
           <div class="cphead"><b>${prov ? '🚚 Este pedido es de PROVINCIA' : '🛵 Este pedido es de LIMA'}</b><button class="iconbtn sm" data-cx>Cerrar</button></div>
           <div class="cperr">${e(r.motivo)}</div>
           <p class="cpnote">${prov
-            ? 'Si le pones ✅ LIMA, en Despacho saldría una etiqueta de Lima con agencia Shalom. Si la clienta cambió a Lima, primero mándale el formulario de Lima (o corrige el pedido) y vuelve a ponerle ✅ LIMA.'
+            ? 'Si le pones ✅ LIMA, en Despacho saldría una etiqueta de Lima con agencia Shalom. Si en verdad es de Lima (va con motorizado), toca «Es de Lima» y el pedido pasa a Lima.'
             : 'No tiene agencia ni DNI: así no se puede crear su guía. Si en verdad es de provincia, completa su agencia y su DNI.'}</p>
           ${formBox()}
           <div class="cpbtns">
             <button class="iconbtn btn-solid" data-otra="${prov ? 'provincia' : 'lima'}">Ponerle ✅ ${prov ? 'PROVINCIA' : 'LIMA'}</button>
+            ${prov && r.puede_lima ? '<button class="iconbtn" data-eslima>🛵 Es de Lima: agendar en Lima</button>' : ''}
             ${prov ? '' : '<button class="iconbtn" data-dprov>Es de provincia: completar agencia y DNI</button>'}
           </div>
         </div>`;
@@ -229,6 +230,7 @@ export function completarAgendar(H, chatId, ra, opts = {}) {
       ev.preventDefault();
       if (t.hasAttribute('data-cx')) return cerrar(null);
       if (t.dataset.otra) return cerrar(t.dataset.otra);
+      if (t.hasAttribute('data-eslima')) return cerrar('es-lima');
       if (t.hasAttribute('data-dprov')) return cerrar('datos-prov');
       if (t.hasAttribute('data-add')) {
         leer();

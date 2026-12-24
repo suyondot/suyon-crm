@@ -5,7 +5,7 @@
 // 2) Cada prenda tiene que tener su talla y su color, y las prendas tienen que sumar lo que dice el formulario. Si falta,
 //    sale una ventanita para completarlo a mano (o pedírselo a la clienta) y recién se agenda.
 import { now, fail, clip } from './util.js';
-import { draftFromChat, varsFromForm, storeColors, units, priceFor, cfgForChat, cantidadNoCuadra, addEvent, shape } from './orders.js';
+import { draftFromChat, varsFromForm, storeColors, units, priceFor, cfgForChat, cantidadNoCuadra, addEvent, shape, esFormLima, mandaFormLima } from './orders.js';
 import { aplicarFix } from './agendar.js';
 
 const parse = (s) => {
@@ -20,9 +20,9 @@ export const ultimoForm = (env, chatId) =>
 // (16 dic) La clienta cambió de destino DESPUÉS de que se creó el pedido (pedido de Shalom y luego formulario de Lima):
 // manda el formulario nuevo, si el pedido todavía no salió.
 export const SIN_SALIR = ['nuevo', 'por_pagar', 'confirmado', 'validado', 'reprogramado'];
-export function zonaNueva(o, f) {
+export function zonaNueva(o, f, cfg) {
   if (!o || o.guia || !SIN_SALIR.includes(o.status) || !f?.body || !(f.created_at > o.created_at)) return null;
-  const z = zonaDeTexto(f.body);
+  const z = zonaDeTexto(f.body, cfg);
   const actual = o.modo === 'lima' ? 'lima' : 'provincia';
   return z && z !== actual ? z : null;
 }
@@ -31,23 +31,25 @@ const abierto = (env, chatId) =>
 export const AVISO_CANT = '⚠️ Revisar: el formulario decía';
 
 // ¿El formulario es de provincia o de Lima? null = no se sabe (no se revisa)
-export function zonaDeTexto(body) {
+export function zonaDeTexto(body, cfg) {
   const t = String(body || '');
   if (!t.trim()) return null;
+  if (esFormLima(t, cfg)) return 'lima'; // aunque haya dejado un adelanto
   if (/^\s*(?:shalom|olva|sede)\s*:/im.test(t) || /\bDNI\s*:/i.test(t) || /monto\s+restante|adelanto\s*:/i.test(t)) return 'provincia';
   if (/env[ií]o\s+para\s*:\s*lima/i.test(t) || /direcci[oó]n\s*:/i.test(t)) return 'lima';
   return null;
 }
 
 async function armar(env, store, chat) {
+  const cfg = cfgForChat(store, chat);
   const vars = parse(chat.bot_vars);
   const fix = vars.__fix || {};
   const o = await abierto(env, chat.id);
   const f = await ultimoForm(env, chat.id);
   const fv = f?.body ? varsFromForm(f.body) : {};
   let zona = null;
-  if (o && !o.guia) zona = zonaNueva(o, f) || (o.modo === 'lima' ? 'lima' : 'provincia');
-  else if (!o) zona = zonaDeTexto(f?.body) || (vars.sede_shalom || vars.dni ? 'provincia' : vars.direccion ? 'lima' : null);
+  if (o && !o.guia) zona = zonaNueva(o, f, cfg) || (mandaFormLima(o, f, cfg) ? 'lima' : null) || (o.modo === 'lima' ? 'lima' : 'provincia');
+  else if (!o) zona = zonaDeTexto(f?.body, cfg) || (vars.sede_shalom || vars.dni ? 'provincia' : vars.direccion ? 'lima' : null);
   // Lo que completó la asesora en la ventanita de provincia (agencia + DNI) manda: ya es de provincia
   if (fix.sede_shalom && fix.dni) zona = 'provincia';
   let items;
@@ -65,7 +67,7 @@ async function armar(env, store, chat) {
       if (nc) aviso = `El formulario dice ${nc.dice} prendas y los colores anotados suman ${nc.colores}.`;
     }
   }
-  return { o, f, zona, items, aviso, cfg: cfgForChat(store, chat) };
+  return { o, f, zona, items, aviso, cfg };
 }
 
 // Qué le falta a cada prenda
@@ -95,6 +97,8 @@ export async function revisarAgendar(env, store, chat, zona, { sinZona = false }
         ? 'Este pedido es de PROVINCIA: tiene agencia Shalom/Olva, DNI o adelanto. Ponle ✅ PROVINCIA.'
         : 'Este pedido es de LIMA: tiene dirección y no tiene agencia ni DNI. Ponle ✅ LIMA.',
       form: a.f?.body ? clip(a.f.body, 1500) : null,
+      // «Es de Lima: agendar en Lima»: siempre, salvo que el pedido ya haya salido
+      puede_lima: a.zona === 'provincia' && (!a.o || SIN_SALIR.includes(a.o.status)),
     };
   }
   const falta = faltas(store, a.items, a.aviso);

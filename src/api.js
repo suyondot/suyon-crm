@@ -1312,10 +1312,12 @@ api.put('/chats/:id/labels/:labelId', async (c) => {
   if (!l) fail(404, 'Esa etiqueta no es de esta tienda.');
   // ✅ LIMA / ✅ PROVINCIA: la etiqueta tiene que ser la del formulario y cada prenda con su talla y color (15 dic)
   const agenda = /✅\s*(LIMA|PROVINCIA)/i.exec(l.name);
+  // «Es de Lima: agendar en Lima» (la asesora lo confirmó en la ventanita)
+  const esLima = !!agenda && /LIMA/i.test(agenda[1]) && c.req.query('es') === 'lima';
   if (agenda && !chat.sim) {
     const ya = await c.env.DB.prepare('SELECT 1 FROM chat_labels WHERE chat_id = ? AND label_id = ?').bind(chat.id, l.id).first();
     if (!ya) {
-      const ra = await revisarAgendar(c.env, store, chat, /PROVINCIA/i.test(agenda[1]) ? 'provincia' : 'lima');
+      const ra = await revisarAgendar(c.env, store, chat, /PROVINCIA/i.test(agenda[1]) ? 'provincia' : 'lima', { sinZona: esLima });
       if (!ra.ok) fail(409, ra.tipo === 'zona' ? ra.motivo : 'Falta confirmar tallas o colores.', { agendar: ra });
       // ✅ PROVINCIA solo con los datos completos para la guía (agencia real, DNI, celular, nombre con 2 apellidos)
       if (/PROVINCIA/i.test(agenda[1]) && c.req.query('pedir') !== '1') {
@@ -1336,7 +1338,7 @@ api.put('/chats/:id/labels/:labelId', async (c) => {
   if (ins.meta?.changes && /✅\s*(LIMA|PROVINCIA)/i.test(l.name) && !chat.sim) {
     const zona = /PROVINCIA/i.test(l.name) ? 'provincia' : 'lima';
     await quitarAvisoVenta(c.env, chat.id).catch((e) => console.error('aviso venta', e));
-    pedido = await pedidoAlAgendar(c.env, store, chat.id, zona, u.id).catch((e) => ({ error: e.message }));
+    pedido = await pedidoAlAgendar(c.env, store, chat.id, zona, u.id, { forzar: esLima }).catch((e) => ({ error: e.message }));
     // Mensaje de «pedido listo / agendado» (Configuración → Pedidos), como si lo escribiera la asesora
     const m = await mensajeAlAgendar(c.env, store, chat.id, zona, u.id).catch((e) => ({ error: e.message }));
     if (pedido && !pedido.error) pedido.mensaje = m?.ok ? 'enviado' : m?.error || null;

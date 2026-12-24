@@ -4030,6 +4030,37 @@ try {
     assert.ok(!o4.sede);
     assert.equal(o4.adelanto, 0);
     await call('DELETE', `/api/pedidos/${o4.id}`);
+    // (24 dic, caso Geraldinne) Formulario de Lima y DESPUÉS el pedido quedó guardado como agencia: ✅ LIMA vale de frente
+    const casoLima = async (cel, extra) => {
+      await inbound(`51${cel}`, `wamid.GE${cel}`, 'Sí');
+      const cc = await until(async () => (await call('GET', `/api/stores/${st.id}/chats?q=${cel}`)).chats?.[0]);
+      await call('POST', `/api/chats/${cc.id}/messages`, { text: `Envío para: Lima - San Miguel 📦\n\n➡️ Nombre: Geraldinne\n➡️ CEL: ${cel}\n➡️ Dirección: Jr. Prolongación Cusco 660, San Miguel\n\nPedido: Short Jean Stretch ✨\n\n✅ Cantidad: 1\n✅ Talla: M\n✅ Color: Negro\n\nMonto total: S/89` });
+      await new Promise((r) => setTimeout(r, 30));
+      const np = await call('POST', `/api/stores/${st.id}/pedidos`, { chat_id: cc.id, modo: 'agencia', nombre: 'Geraldinne', celular: cel, ciudad: 'San Miguel', items: [{ talla: 'M', color: 'Negro', cantidad: 1 }], ...extra });
+      return { cc, id: np.pedido.id };
+    };
+    const g1 = await casoLima('911111144', {});
+    assert.equal((await call('PUT', `/api/chats/${g1.cc.id}/labels/${prov.id}`)).agendar?.es, 'lima');
+    const gk = await call('PUT', `/api/chats/${g1.cc.id}/labels/${lima.id}`);
+    assert.equal(gk.pedido?.estado, 'confirmado', JSON.stringify(gk));
+    const go = (await call('GET', `/api/pedidos/${g1.id}`)).pedido;
+    assert.deepEqual([go.modo, go.status, go.distrito, go.adelanto, go.sede || ''], ['lima', 'confirmado', 'San Miguel', 0, '']);
+    assert.match(go.direccion, /Cusco 660/);
+    await call('DELETE', `/api/pedidos/${g1.id}`);
+    // Con agencia y DNI en el pedido hay duda: pregunta, y «Es de Lima» lo agenda en Lima
+    const g2 = await casoLima('911111145', { sede: 'Piura Centro', dni: '41085812' });
+    const gz = await call('PUT', `/api/chats/${g2.cc.id}/labels/${lima.id}`);
+    assert.deepEqual([gz.agendar?.es, gz.agendar?.puede_lima], ['provincia', true], JSON.stringify(gz));
+    const gf = await call('PUT', `/api/chats/${g2.cc.id}/labels/${lima.id}?es=lima`);
+    assert.equal(gf.pedido?.estado, 'confirmado', JSON.stringify(gf));
+    const go2 = (await call('GET', `/api/pedidos/${g2.id}`)).pedido;
+    assert.deepEqual([go2.modo, go2.sede || ''], ['lima', '']);
+    await call('DELETE', `/api/pedidos/${g2.id}`);
+    // «Lima - Huacho» no es del motorizado: sigue siendo de provincia
+    const { esFormLima } = await import('../src/orders.js');
+    assert.equal(esFormLima('Envío para: Lima - Huacho 📦', {}), false);
+    assert.equal(esFormLima('Envío para: Lima - San Miguel 📦\nAdelanto: S/30', {}), true);
+    assert.equal(esFormLima('Envío para: Lima - San Miguel\n➡️ DNI: 41085812', {}), false);
     // Formulario con tallas que no cuadran → ventanita de prendas; se completa a mano y recién se agenda
     await inbound('51911111142', 'wamid.ZN3', 'Soy de Surco');
     const ch3 = await until(async () => (await call('GET', `/api/stores/${st.id}/chats?q=911111142`)).chats?.[0]);
