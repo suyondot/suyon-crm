@@ -11,6 +11,7 @@ import { loadAutos, saveAuto, submitTemplate, syncTemplates, setOrderStatus, onO
 import { ensureDataset, backfillPurchases } from './capi.js';
 import { trackOrder } from './rastreo.js';
 import { loadSettings } from './bot.js';
+import { provVigente } from './cobranza.js';
 
 const r = new Hono();
 const body = async (c) => {
@@ -550,7 +551,7 @@ r.post('/admin/recordatorio-especial', async (c) => {
     if (!st) continue;
     const { results } = await c.env.DB.prepare(
       `SELECT o.id, o.number FROM orders o LEFT JOIN chats ch ON ch.id = o.chat_id
-       WHERE o.store_id = ? AND o.status = 'en_agencia'
+       WHERE o.store_id = ? AND o.status = 'en_agencia' AND ${provVigente('o')}
          AND NOT (COALESCE(ch.clave_dada_at, 0) > COALESCE(o.enviado_at, o.created_at, 0))
          AND NOT (COALESCE(ch.clave_at, 0) > COALESCE(o.status_at, 0))
          AND NOT EXISTS (SELECT 1 FROM order_jobs j WHERE j.order_id = o.id AND j.kind = 'auto:recordatorio_especial' AND j.canceled_at IS NULL AND j.created_at > ?)
