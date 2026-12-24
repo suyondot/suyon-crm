@@ -1297,6 +1297,13 @@ export const MIGRATIONS = [
         WHERE store_id IN (SELECT s.id FROM stores s JOIN companies c ON c.id = s.company_id WHERE c.plan_status = 'free' AND s.ia_ajena = 0)`,
     ],
   },
+  {
+    id: 85,
+    name: 'dias especiales: agencias Shalom 24 hasta 4 pm, 25 cerradas',
+    sql: [
+      `UPDATE bot_settings SET dias_esp = '[{"dia":"2026-12-24","horario":"de 11 a. m. a 6 p. m.","corte_h":13,"prov_corte_h":12,"agencia_hasta":16,"nota":"Nochebuena"},{"dia":"2026-12-25","cerrado":1,"agencia_cerrada":1,"nota":"Navidad"}]' WHERE dias_esp LIKE '%2026-12-24%'`,
+    ],
+  },
 ];
 
 let ready = null;

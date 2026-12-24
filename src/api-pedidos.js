@@ -535,6 +535,41 @@ r.post('/stores/:id/autos/:key/plantilla', async (c) => {
   return c.json({ auto: await submitTemplate(c.env, st, c.req.param('key')) });
 });
 
+// Admin (23 dic 2026, pedido de Jordan): recordatorio de fiestas a todas las que tienen su pedido en la agencia sin recoger
+// (sin clave dada ni captura). Sale «Recordatorio para recoger · fiestas», uno por minuto por número desde «desde» (ms);
+// los recordatorios de siempre de las 3 horas siguientes se cancelan para no repetir. Sin run solo cuenta.
+r.post('/admin/recordatorio-especial', async (c) => {
+  const u = await requireUser(c);
+  if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');
+  const b = await c.req.json().catch(() => ({}));
+  const ids = (b.stores || []).map(Number).filter(Boolean);
+  const desde = Math.max(Number(b.desde) || now(), now());
+  const out = [];
+  for (const sid of ids) {
+    const st = await c.env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(sid).first();
+    if (!st) continue;
+    const { results } = await c.env.DB.prepare(
+      `SELECT o.id, o.number FROM orders o LEFT JOIN chats ch ON ch.id = o.chat_id
+       WHERE o.store_id = ? AND o.status = 'en_agencia'
+         AND NOT (COALESCE(ch.clave_dada_at, 0) > COALESCE(o.enviado_at, o.created_at, 0))
+         AND NOT (COALESCE(ch.clave_at, 0) > COALESCE(o.status_at, 0))
+         AND NOT EXISTS (SELECT 1 FROM order_jobs j WHERE j.order_id = o.id AND j.kind = 'auto:recordatorio_especial' AND j.canceled_at IS NULL AND j.created_at > ?)
+       ORDER BY o.status_at`
+    ).bind(sid, now() - 2 * 864e5).all();
+    const a = (await loadAutos(c.env, sid)).find((x) => x.key === 'recordatorio_especial');
+    out.push({ store: sid, name: st.name, pedidos: results.length, on: !!a?.on, plantilla: a?.tpl_status || null });
+    if (!b.run || !results.length) continue;
+    const t = now();
+    const stmts = [];
+    results.forEach((o, i) => {
+      stmts.push(c.env.DB.prepare('INSERT INTO order_jobs (store_id, order_id, kind, run_at, created_at) VALUES (?, ?, ?, ?, ?)').bind(sid, o.id, 'auto:recordatorio_especial', desde + i * 60e3, t));
+      stmts.push(c.env.DB.prepare("UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND kind LIKE 'cobro:%' AND done_at IS NULL AND canceled_at IS NULL AND run_at BETWEEN ? AND ?").bind(t, o.id, desde - 3600e3, desde + 3.5 * 3600e3));
+    });
+    for (let i = 0; i < stmts.length; i += 50) await c.env.DB.batch(stmts.slice(i, i + 50));
+  }
+  return c.json({ ok: true, desde, tiendas: out });
+});
+
 // Admin: copiar y prender avisos automáticos en una tienda de otra empresa (p. ej. guía/agencia/recojo en Orión de Angelo).
 // Sin run solo muestra cómo están. Con run: copia el texto de «from» (si se da), prende y pide la plantilla a Meta si no hay.
 r.post('/admin/avisos', async (c) => {

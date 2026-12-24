@@ -70,11 +70,13 @@ export function seccionDiasEsp(s, t, tz, provCorte = 14) {
   const prox = diasEsp(s).filter((x) => x.dia >= hoy && x.dia <= lim).sort((a, b) => (a.dia < b.dia ? -1 : 1));
   if (!prox.length) return '';
   const lineas = prox.map((x) => {
-    if (x.cerrado) return `- ${fechaLarga(x.dia)}${x.nota ? ` (${x.nota})` : ''}: NO trabajamos. No hay entregas en Lima ni envíos a provincia. Nunca ofrezcas ese día.`;
+    if (x.cerrado) return `- ${fechaLarga(x.dia)}${x.nota ? ` (${x.nota})` : ''}: NO trabajamos. No hay entregas en Lima ni envíos a provincia${x.agencia_cerrada ? ', y las agencias Shalom están CERRADAS (no se puede recoger)' : ''}. Nunca ofrezcas ese día.`;
     const partes = [];
     if (x.horario) partes.push(`entregas en Lima ${x.horario} (no el horario de siempre)`);
     if (x.corte_h != null) partes.push(`los pedidos de Lima se agendan para ese día hasta ${hora(x.corte_h)}`);
     if (x.prov_corte_h != null) partes.push(`provincia sale ese día si se agenda antes de ${hora(x.prov_corte_h)}`);
+    if (x.agencia_cerrada) partes.push('las agencias Shalom están CERRADAS (no se puede recoger)');
+    else if (x.agencia_hasta != null) partes.push(`las agencias Shalom atienden para recoger solo hasta ${hora(x.agencia_hasta)}`);
     return `- ${fechaLarga(x.dia)}${x.nota ? ` (${x.nota})` : ''}: ${partes.join('; ')}.`;
   });
   const lima = textoDia(entregaAdd(t, tz, s), t, tz);
@@ -82,3 +84,32 @@ export function seccionDiasEsp(s, t, tz, provCorte = 14) {
   return `\n\n## DÍAS ESPECIALES (fiestas; esto manda sobre tu guía)\n${lineas.join('\n')}\nSi una clienta de Lima confirma AHORA, su pedido llega ${lima}, ${String(horarioDia(s, t, tz)).replace(/\.+$/, '')}. Si una clienta de provincia confirma AHORA (con su adelanto), su pedido sale por la agencia ${prov}. Si te pregunta por qué, dile con cariño que son las fiestas 🎄.`;
 }
 const hora = (h) => { const n = Number(h); const x = n === 12 ? '12 del mediodía' : n < 12 ? `${n} a. m.` : `${n - 12} p. m.`; return (n === 1 || n === 13 ? 'la ' : 'las ') + x; };
+
+// ¿Se puede recoger en la agencia a esta hora? (día con agencias cerradas o pasada su hora de atención → no)
+export function agenciaAbierta(s, t, tz) {
+  const e = espDe(s, localDay(t, tz));
+  if (!e) return true;
+  if (e.agencia_cerrada) return false;
+  if (e.agencia_hasta != null && localParts(t, tz).h >= Number(e.agencia_hasta)) return false;
+  return true;
+}
+// Texto para el aviso de recojo en fiestas: «Hoy jueves 24 la agencia atiende solo hasta las 4 p. m. y mañana está cerrada (abre el sábado 26).»
+export function avisoAgencia(s, t, tz) {
+  const hoy = espDe(s, localDay(t, tz));
+  const partes = [];
+  if (hoy?.agencia_cerrada) partes.push('Hoy la agencia está cerrada');
+  else if (hoy?.agencia_hasta != null) partes.push(`Hoy ${fechaLarga(localDay(t, tz)).replace(/ de \S+$/, '')} la agencia atiende *solo hasta ${hora(hoy.agencia_hasta)}*`);
+  let add = 1;
+  const cerr = [];
+  while (add < 6) {
+    const d = localDay(t + add * DAY, tz);
+    if (!espDe(s, d)?.agencia_cerrada) break;
+    cerr.push(d);
+    add++;
+  }
+  if (cerr.length) {
+    const abre = localDay(t + add * DAY, tz);
+    partes.push(`${add === 2 ? 'mañana' : 'los próximos días'} está cerrada (abre el ${fechaLarga(abre).replace(/ de \S+$/, '')})`);
+  }
+  return partes.length ? partes.join(' y ') + ' 🎄' : '';
+}

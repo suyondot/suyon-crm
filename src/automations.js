@@ -1,4 +1,5 @@
 // Mensajes automáticos por estado del pedido (sirven para Shopify y para los pedidos de WhatsApp)
+import { agenciaAbierta, avisoAgencia } from './dias-esp.js';
 import { now, clip, windowOpen, localDay, titulo, localParts, tzOffset } from './util.js';
 import { sendText, sendButtons, sendTemplate, createTemplate, templateStatus } from './whatsapp.js';
 import { notify, loadSettings, addLabel, cancelJobs } from './bot.js';
@@ -45,6 +46,8 @@ export const AUTOS = [
     text: '{nombre}, {saludo} 🚨 *Último aviso*\n\nTu pedido #{pedido} lleva una semana en la agencia *{sede}* 📦 Si no lo recoges pronto, será devuelto. Si tienes algún problema para ir, escríbenos y te ayudamos 💕\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
   { key: 'recordatorio_fecha', title: 'Recordatorio el día que ella eligió', when: 'Si la clienta dijo qué día recoge («el sábado»), ese día a las 10 a. m. Antes de ese día no se le recuerda nada; después, si no recogió, siguen los recordatorios.', cat: 'UTILITY',
     text: 'Hola {nombre}, {saludo} 👋\n\nHoy es el día que nos dijiste para recoger tu pedido #{pedido} 📦 Te espera en la agencia *{sede}*.\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
+  { key: 'recordatorio_especial', title: 'Recordatorio para recoger · fiestas', when: 'Lo programa el equipo para un día especial (Navidad, feriado): a todas las que tienen su pedido en la agencia sin recoger, uno por minuto. Dice hasta qué hora atiende la agencia ese día.', cat: 'UTILITY',
+    text: 'Hola {nombre}, {saludo} 👋\n\nTu pedido #{pedido} te espera en la agencia *{sede}* 📦\n\n{aviso_agencia}\n\nNo te olvides de llevar tu DNI 🪪 y {pago}' },
   { key: 'motorizado_llamando', title: 'Lima · El motorizado te está llamando', when: 'Lo mandas tú desde Motorizados (📞) cuando el motorizado dice que la clienta no contesta: para que esté atenta a su celular.', cat: 'UTILITY', defOn: true,
     text: 'Hola {nombre} 👋 Nuestro motorizado está intentando comunicarse contigo ahora mismo para entregarte tu pedido #{pedido} 🛵📦\n\nPor favor, *mantente atenta a tu celular* 📲 Si no puedes contestar, respóndeme por aquí y le aviso 🙏' },
   { key: 'recuperar_no_contesto', title: 'Lima · No contestó al motorizado', when: 'Marcas en Motorizados «No se entregó → No contestó». Le escribimos para volver a agendar (de 8 a. m. a 9 p. m.).', cat: 'UTILITY', defOn: true,
@@ -65,7 +68,7 @@ export const AUTOS = [
     text: 'Hola {nombre} 👋 Vimos que dejaste tu pedido a medio camino:\n{productos}\n¿Te ayudo a terminarlo? Pagas al recibir 😊' },
 ];
 const BY = Object.fromEntries(AUTOS.map((a) => [a.key, a]));
-export const AUTO_VARS = ['saludo', 'courier', 'pago', 'nombre', 'cliente', 'celular', 'direccion', 'dni', 'promo', 'colores', 'pedido', 'tienda', 'productos', 'total', 'adelanto', 'saldo', 'entrega', 'horario', 'cuando', 'sede', 'ciudad', 'yape', 'titular', 'link'];
+export const AUTO_VARS = ['saludo', 'courier', 'pago', 'nombre', 'cliente', 'celular', 'direccion', 'dni', 'promo', 'colores', 'pedido', 'tienda', 'productos', 'total', 'adelanto', 'saldo', 'entrega', 'horario', 'cuando', 'sede', 'ciudad', 'yape', 'titular', 'link', 'aviso_agencia'];
 
 export async function loadAutos(env, storeId) {
   const { results } = await env.DB.prepare('SELECT * FROM automations WHERE store_id = ?').bind(storeId).all();
@@ -142,6 +145,7 @@ async function varsFor(env, store, { order, cart }) {
     cliente: dash(titulo(o.nombre || '')), celular: dash(cel.length === 9 ? cel.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3') : cel), direccion: dash([o.direccion, o.distrito].filter(Boolean).map(titulo).join(', ')),
     dni: dash(o.dni), promo, colores: dash(colores),
     nombre: first(titulo(o.nombre || '')), pedido: String(o.number), tienda: store.name, productos: itemsText(o.items), total: money(o.total), adelanto: money(o.adelanto), saldo: money(o.saldo),
+    aviso_agencia: avisoAgencia(s, now(), tz) || 'Recógelo apenas puedas 😊',
     entrega, horario: s.entrega_horario, cuando, sede: o.sede ? titulo(o.sede) : 'tu sede', ciudad: titulo(o.ciudad || o.distrito || '') || 'tu ciudad', yape: s.pay_yape || '', titular: s.pay_titular || '', link: '',
   };
 }
@@ -465,7 +469,7 @@ export function templateFrom(a, example) {
   return { body, vars, example: vars.map((k) => example[k] || k) };
 }
 
-const SAMPLE = { saludo: 'buenas tardes', courier: 'Shalom', pago: 'abonar el monto restante de S/109 al Yape 999 999 999 a nombre de Porte Perú. Mándanos la captura y te pasamos la clave enseguida', nombre: 'María', pedido: '128', tienda: 'Porte Perú', productos: '2 × Pantalón formal · talla M · Negro', total: 'S/139', adelanto: 'S/30', saldo: 'S/109', entrega: 'HOY', horario: 'entre 2 y 8 p.m.', cuando: 'Te llega HOY, entre 2 y 8 p.m.', sede: 'Arequipa Av. Ejército', ciudad: 'Arequipa', cliente: 'María López', celular: '987 654 321', direccion: 'Av. Perú 123, Los Olivos', dni: '41085894', promo: '3 Leggings Cargo', colores: 'talla M · Negro, Beige, Azul noche', yape: '999 999 999', titular: 'Porte Perú', link: 'https://porte.pe' };
+const SAMPLE = { aviso_agencia: 'Hoy jueves 24 la agencia atiende solo hasta las 4 p. m. y mañana está cerrada (abre el sábado 26) 🎄', saludo: 'buenas tardes', courier: 'Shalom', pago: 'abonar el monto restante de S/109 al Yape 999 999 999 a nombre de Porte Perú. Mándanos la captura y te pasamos la clave enseguida', nombre: 'María', pedido: '128', tienda: 'Porte Perú', productos: '2 × Pantalón formal · talla M · Negro', total: 'S/139', adelanto: 'S/30', saldo: 'S/109', entrega: 'HOY', horario: 'entre 2 y 8 p.m.', cuando: 'Te llega HOY, entre 2 y 8 p.m.', sede: 'Arequipa Av. Ejército', ciudad: 'Arequipa', cliente: 'María López', celular: '987 654 321', direccion: 'Av. Perú 123, Los Olivos', dni: '41085894', promo: '3 Leggings Cargo', colores: 'talla M · Negro, Beige, Azul noche', yape: '999 999 999', titular: 'Porte Perú', link: 'https://porte.pe' };
 
 export async function submitTemplate(env, store, key) {
   const a = (await loadAutos(env, store.id)).find((x) => x.key === key);
@@ -549,7 +553,16 @@ export async function runOrderJobs(env) {
           }
         }
         const o = await getOrder(env, j.order_id);
-        const ok = key === 'enviado' ? ['enviado', 'en_camino'] : key === 'en_agencia' ? ['en_agencia'] : [];
+        const ok = key === 'enviado' ? ['enviado', 'en_camino'] : key === 'en_agencia' || key === 'recordatorio_especial' ? ['en_agencia'] : [];
+        if (key === 'recordatorio_especial' && o) {
+          // Ya mandó su captura o pidió la clave: no se le recuerda. Plantilla aún no aprobada y chat cerrado → el del día 1
+          const ch = o.chat_id ? await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(o.chat_id).first() : null;
+          if (ch?.clave_at && ch.clave_at > (o.status_at || 0)) continue;
+          const ax = (await loadAutos(env, store.id)).find((x) => x.key === key);
+          const k2 = ax?.on && (tplUsable(ax) || (ch && windowOpen(ch))) ? key : 'recordatorio_recojo';
+          if (ok.includes(o.status)) await sendAuto(env, store, k2, { order: o });
+          continue;
+        }
         if (o && ok.includes(o.status)) await sendAuto(env, store, key, { order: o });
       } else if (j.kind.startsWith('recup:')) {
         // Pedido de Lima que no se entregó: mensajes para volver a agendar
@@ -562,6 +575,11 @@ export async function runOrderJobs(env) {
       } else if (j.kind === 'cobro' || j.kind === 'cobro7' || j.kind === 'cobro_dia' || j.kind.startsWith('cobro:')) {
         const o = await getOrder(env, j.order_id);
         if (!o || o.status !== 'en_agencia') continue;
+        // Día especial: agencia cerrada o ya pasó su hora de atención → este recordatorio no sale
+        if (j.kind !== 'cobro7') {
+          const sx = await loadSettings(env, store.id).catch(() => ({}));
+          if (!agenciaAbierta(sx || {}, now(), store.timezone || 'America/Lima')) continue;
+        }
         // Ya mandó su captura o pidió la clave desde que llegó: no se le recuerda
         const ch = o.chat_id ? await env.DB.prepare('SELECT clave_at, clave_dada_at, last_inbound_at FROM chats WHERE id = ?').bind(o.chat_id).first() : null;
         if (ch?.clave_at && ch.clave_at > (o.status_at || 0)) continue;

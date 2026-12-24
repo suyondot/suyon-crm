@@ -2216,7 +2216,7 @@ CÓMO RESPONDER:
 8. Si dice qué día va a recoger: agradécele y dile que ese día le recordamos.
 9. Quiere cambiar algo, cancelar,${gestion ? '' : ' que recoja otra persona,'} reclama, tiene un problema en la agencia o pregunta algo que no está aquí: dile que ya le avisas a su asesora para que la ayude ahora mismo y pon "caso": "asesora".
 10. Si solo agradece o confirma («ok», «gracias»), devuelve "mensajes": [].
-${gestion}Corto: 1 a 3 mensajes, con el mismo trato cariñoso de siempre. "datos": {} (salvo en los casos de arriba que piden datos).`;
+${seccionDiasEsp(settings, now(), tz, settings.__prov_corte).trim() ? seccionDiasEsp(settings, now(), tz, settings.__prov_corte) + '\nSi pregunta hasta qué hora atiende la agencia, usa lo de DÍAS ESPECIALES.\n\n' : ''}${gestion}Corto: 1 a 3 mensajes, con el mismo trato cariñoso de siempre. "datos": {} (salvo en los casos de arriba que piden datos).`;
 }
 
 async function provIaRun(env, j) {
