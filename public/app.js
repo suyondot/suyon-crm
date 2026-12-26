@@ -1373,6 +1373,10 @@ function mediaHTML(m) {
 
 function msgRow(m, list) {
   const out = m.direction === 'out';
+  if (m.type === 'eliminado') {
+    const x = m.extra?.eliminado || {};
+    return `<div class="m ${out ? 'out' : ''}"><div class="wrapb"><div class="bub borrado">🚫 ${esc(x.por || 'El equipo')} eliminó este mensaje <button class="linkb" data-restaurar="${m.id}">Deshacer</button><span class="meta">${hhmm(m.created_at)}</span></div></div></div>`;
+  }
   const media = ['image', 'video', 'audio', 'document', 'sticker'].includes(m.type);
   const ctx = m.context_wamid ? list.find((x) => x.wamid === m.context_wamid) : null;
   let inner = '';
@@ -1395,7 +1399,7 @@ function msgRow(m, list) {
   const bubble = `<div class="bub ${media ? 'mediab' : ''}">${inner}${meta}${m.extra?.reaction ? `<span class="react">${esc(m.extra.reaction)}</span>` : ''}</div>`;
   const canReply = !!m.wamid;
   return `<div class="m ${out ? 'out s-' + m.sender : ''}">${out ? `<span class="by ${m.sender === 'ase' ? 'ase' : m.sender}">${esc(byLabel(m))}</span>` : ''}
-    <div class="wrapb">${bubble}${canReply ? `<button class="rbtn" data-reply="${m.id}" aria-label="Responder a este mensaje" title="Responder">↩</button>` : ''}${m.type === 'sticker' && typeof m.id === 'number' && m.media_status !== 'error' ? `<button class="rbtn" data-savestk="${m.id}" aria-label="Guardar sticker" title="Guardar sticker">⭐</button>` : ''}</div>
+    <div class="wrapb">${bubble}${canReply ? `<button class="rbtn" data-reply="${m.id}" aria-label="Responder a este mensaje" title="Responder">↩</button>` : ''}${m.type === 'sticker' && typeof m.id === 'number' && m.media_status !== 'error' ? `<button class="rbtn" data-savestk="${m.id}" aria-label="Guardar sticker" title="Guardar sticker">⭐</button>` : ''}${typeof m.id === 'number' ? `<button class="rbtn mmas" data-mmenu="${m.id}" aria-label="Opciones del mensaje" title="Opciones">⌄</button>` : ''}</div>
     ${m.status === 'failed' ? `<div class="failnote"><span>${esc(m.error || 'No se envió')}</span>${typeof m.id === 'number' ? `<button data-retry="${m.id}">Reintentar</button>` : ''}</div>` : ''}
   </div>`;
 }
@@ -1419,6 +1423,71 @@ function patchChildren(container, rows) {
   });
   for (const el of existing.values()) el.remove();
 }
+
+// Menú de cada mensaje, como en WhatsApp: Responder · Copiar · Eliminar (⌄, o clic derecho sobre el mensaje)
+function cerrarMsgMenu() {
+  $('#msgmenu')?.remove();
+}
+function abrirMsgMenu(id, x, y) {
+  cerrarMsgMenu();
+  const m = msgState(S.openId).list.find((k) => k.id === id);
+  if (!m || m.type === 'eliminado') return;
+  const el = document.createElement('div');
+  el.id = 'msgmenu';
+  el.className = 'msgmenu';
+  el.setAttribute('role', 'menu');
+  el.innerHTML = `${m.wamid ? `<button role="menuitem" data-reply="${id}">↩️ Responder</button>` : ''}${m.body || m.transcript ? '<button role="menuitem" data-mcopy>📋 Copiar</button>' : ''}<button role="menuitem" class="danger" data-mborrar>🗑️ Eliminar</button>`;
+  document.body.append(el);
+  el.style.left = `${Math.max(8, Math.min(x, innerWidth - el.offsetWidth - 8))}px`;
+  el.style.top = `${Math.max(8, Math.min(y, innerHeight - el.offsetHeight - 8))}px`;
+  el.addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-mcopy]')) copy(m.body || m.transcript);
+    if (ev.target.closest('[data-mborrar]')) borrarMsg(m);
+    setTimeout(cerrarMsgMenu);
+  });
+}
+// Cambia un mensaje en su sitio, sin saltar al final del chat
+function cambiarMsg(chatId, real) {
+  const ms = msgState(chatId);
+  ms.list = ms.list.map((x) => (x.id === real.id ? real : x));
+  if (S.openId === chatId) renderMsgs();
+}
+async function borrarMsg(m) {
+  const chatId = S.openId;
+  const llego = m.direction === 'in' || !['failed', 'pending'].includes(m.status);
+  if (!confirm(`¿Eliminar este mensaje de Control Total?${llego ? '\n\nOJO: la clienta lo seguirá viendo en su WhatsApp. Meta no permite borrárselo desde aquí.' : ''}`)) return;
+  try {
+    const r = await api('DELETE', `/messages/${m.id}`);
+    cambiarMsg(chatId, r.message);
+  } catch (er) {
+    toast(er.message, 5000);
+  }
+}
+document.addEventListener('click', async (ev) => {
+  const mm = ev.target.closest('[data-mmenu]');
+  if (mm) {
+    const b = mm.getBoundingClientRect();
+    return abrirMsgMenu(Number(mm.dataset.mmenu), b.left, b.bottom + 4);
+  }
+  if (!ev.target.closest('#msgmenu')) cerrarMsgMenu();
+  const re = ev.target.closest('[data-restaurar]');
+  if (!re) return;
+  const chatId = S.openId;
+  try {
+    const r = await api('POST', `/messages/${re.dataset.restaurar}/restaurar`);
+    cambiarMsg(chatId, r.message);
+  } catch (er) {
+    toast(er.message, 5000);
+  }
+});
+document.addEventListener('contextmenu', (ev) => {
+  const bub = ev.target.closest('#msgs .bub');
+  const id = Number(bub?.closest('.m')?.querySelector('[data-mmenu]')?.dataset.mmenu);
+  if (!id || String(getSelection() || '')) return;
+  ev.preventDefault();
+  abrirMsgMenu(id, ev.clientX, ev.clientY);
+});
+document.addEventListener('keydown', (ev) => ev.key === 'Escape' && cerrarMsgMenu());
 
 function renderMsgs({ toBottom = false, older = false } = {}) {
   const box = $('#msgs');
@@ -1446,7 +1515,7 @@ function renderMsgs({ toBottom = false, older = false } = {}) {
       const r = m.extra.referral;
       rows.push({ key: 'ad' + m.id, sig: '1', html: `<div class="adcard">Llegó desde un anuncio<b>${esc(r.headline || 'Anuncio de Meta')}</b>${r.source_id ? `<span class="mono">ID ${esc(r.source_id)}</span>` : ''}</div>` });
     }
-    const sig = [m.status, m.media_status, m.extra?.reaction, m.extra?.pago ? JSON.stringify(m.extra.pago).length : '', m.error, m.transcript ? 'T' + m.transcript.length : '', m.user_name, m.local_url ? 'L' : '', ms.list.some((x) => x.wamid && x.wamid === m.context_wamid) ? 'q' : ''].join('|');
+    const sig = [m.type, m.status, m.media_status, m.extra?.reaction, m.extra?.pago ? JSON.stringify(m.extra.pago).length : '', m.error, m.transcript ? 'T' + m.transcript.length : '', m.user_name, m.local_url ? 'L' : '', ms.list.some((x) => x.wamid && x.wamid === m.context_wamid) ? 'q' : ''].join('|');
     rows.push({ key: 'm' + m.id, sig, html: msgRow(m, ms.list) });
   }
   if (!ms.list.length) rows.push({ key: 'none', sig: '', html: '<div class="sysm">Sin mensajes todavía</div>' });

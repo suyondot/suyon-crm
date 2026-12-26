@@ -606,6 +606,22 @@ try {
     assert.equal(c.last_dir, 'out');
     assert.ok(c.first_reply_at);
   });
+  await step('eliminar un mensaje como en WhatsApp y deshacer', async () => {
+    const r = await call('POST', `/api/chats/${chatId}/messages`, { text: 'Mensaje para borrar' });
+    const id = r.message.id;
+    const n = calls.length;
+    const d = await call('DELETE', `/api/messages/${id}`);
+    assert.equal(d.message.type, 'eliminado', JSON.stringify(d));
+    assert.equal(d.message.body, null);
+    assert.equal(d.message.extra.eliminado.por, 'Jordan');
+    assert.ok(!JSON.stringify(d).includes('para borrar'), 'el texto borrado no viaja al navegador');
+    assert.equal(calls.length, n, 'no se le manda nada a la clienta');
+    assert.notEqual((await call('GET', `/api/chats/${chatId}`)).chat.last_preview, 'Mensaje para borrar');
+    const v = await call('POST', `/api/messages/${id}/restaurar`);
+    assert.equal(v.message.body, 'Mensaje para borrar');
+    assert.equal(v.message.type, 'text');
+    await call('DELETE', `/api/messages/${id}`);
+  });
   await step('estados entregado → leído (no retrocede)', async () => {
     await hook(md({ statuses: [{ id: outId, status: 'read', timestamp: ts(), recipient_id: '51987654321' }] }));
     await hook(md({ statuses: [{ id: outId, status: 'delivered', timestamp: ts(), recipient_id: '51987654321', pricing: { billable: false, category: 'referral_conversion', type: 'free_entry_point' } }] }));

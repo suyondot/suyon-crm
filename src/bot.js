@@ -1204,7 +1204,7 @@ async function lateReplies(env, chatId, since) {
   const from = Math.max(Number(since) || 0, c?.bot_seen || 0);
   if (!from) return null;
   const { results } = await env.DB.prepare(
-    "SELECT id, type, body, transcript FROM messages WHERE chat_id = ? AND direction = 'in' AND id > ? ORDER BY id LIMIT 10"
+    "SELECT id, type, body, transcript FROM messages WHERE chat_id = ? AND direction = 'in' AND type != 'eliminado' AND id > ? ORDER BY id LIMIT 10"
   ).bind(chatId, from).all();
   if (!results.length) return null;
   const text = results
@@ -1283,7 +1283,7 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   }
   const limit = Math.min(Math.max(Number(settings.ia_history) || 50, 4), 100);
   const { results } = await env.DB.prepare(
-    "SELECT id, direction, sender, type, body, transcript, media_key, media_mime, extra FROM messages WHERE chat_id = ? AND sender != 'sys' ORDER BY id DESC LIMIT ?"
+    "SELECT id, direction, sender, type, body, transcript, media_key, media_mime, extra FROM messages WHERE chat_id = ? AND sender != 'sys' AND type != 'eliminado' ORDER BY id DESC LIMIT ?"
   ).bind(chat.id, limit).all();
   results.reverse();
   const seenId = results.filter((m) => m.direction === 'in').reduce((a, m) => Math.max(a, m.id), 0);
@@ -1815,7 +1815,7 @@ export async function seguirBot(env, ctx, store, chatId, { equipo = false } = {}
   await env.DB.prepare("UPDATE chats SET bot_paused = 0, handler = 'bot', bot_lock = NULL, updated_at = ? WHERE id = ?").bind(now(), chatId).run();
   const chat = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(chatId).first();
   // El «Estamos validando…» (la IA falló o llegó al tope) no cuenta: lo pendiente es lo que ella escribió antes
-  const last = await env.DB.prepare("SELECT id, direction, sender, body, transcript FROM messages WHERE chat_id = ? AND sender != 'sys' AND COALESCE(bot_node, '') != 'error_ia' ORDER BY id DESC LIMIT 1").bind(chatId).first();
+  const last = await env.DB.prepare("SELECT id, direction, sender, body, transcript FROM messages WHERE chat_id = ? AND sender != 'sys' AND COALESCE(bot_node, '') != 'error_ia' AND type != 'eliminado' ORDER BY id DESC LIMIT 1").bind(chatId).first();
   if (equipo && chat.resolver_at && ['asesora', 'persona'].includes(chat.resolver_motivo)) {
     await env.DB.prepare('UPDATE chats SET resolver_at = NULL, resuelto_at = ?, updated_at = ? WHERE id = ?').bind(now(), now(), chatId).run();
   }
@@ -2011,7 +2011,7 @@ async function postventaQueue(env, store, chat, settings) {
   if (POSTVENTA_APAGADA) return;
   if (Number(settings.postventa_on) === 0 || (store.canal || 'mensajes') !== 'mensajes') return;
   if (!(await pedidoAgendado(env, chat.id))) return;
-  const { results } = await env.DB.prepare("SELECT id, direction, type, body, transcript FROM messages WHERE chat_id = ? AND sender != 'sys' ORDER BY id DESC LIMIT 12").bind(chat.id).all();
+  const { results } = await env.DB.prepare("SELECT id, direction, type, body, transcript FROM messages WHERE chat_id = ? AND sender != 'sys' AND type != 'eliminado' ORDER BY id DESC LIMIT 12").bind(chat.id).all();
   if (!sinResponder(results.reverse()).some(pvTexto)) return; // solo «ok», «gracias», emojis o fotos: nada que responder
   await env.DB.prepare(`INSERT INTO bot_jobs (store_id, chat_id, flow_id, kind, node_id, cancel_on, run_at, created_at) VALUES (?, ?, ?, 'postventa', NULL, 'reply', ?, ?)`)
     .bind(store.id, chat.id, chat.bot_flow_id || 0, now() + POSTVENTA_MIN * MIN, now()).run();
@@ -2104,7 +2104,7 @@ async function postventaRun(env, j) {
   const o = await pedidoAgendado(env, chat.id);
   if (!o) return;
   const { results } = await env.DB.prepare(
-    "SELECT id, direction, sender, type, body, transcript, media_key, media_mime FROM messages WHERE chat_id = ? AND sender != 'sys' ORDER BY id DESC LIMIT 30"
+    "SELECT id, direction, sender, type, body, transcript, media_key, media_mime FROM messages WHERE chat_id = ? AND sender != 'sys' AND type != 'eliminado' ORDER BY id DESC LIMIT 30"
   ).bind(chat.id).all();
   results.reverse();
   // Si alguien del equipo ya le respondió (o la IA ya respondió esto), no se repite
@@ -2271,7 +2271,7 @@ async function provIaRun(env, j) {
   const settings = await loadSettings(env, store.id);
   if (await storeBlocked(env, store.id)) return;
   const { results } = await env.DB.prepare(
-    "SELECT id, direction, sender, type, body, transcript, media_key, media_mime FROM messages WHERE chat_id = ? AND sender != 'sys' ORDER BY id DESC LIMIT 30"
+    "SELECT id, direction, sender, type, body, transcript, media_key, media_mime FROM messages WHERE chat_id = ? AND sender != 'sys' AND type != 'eliminado' ORDER BY id DESC LIMIT 30"
   ).bind(chat.id).all();
   results.reverse();
   // Si alguien del equipo ya le respondió, no se repite

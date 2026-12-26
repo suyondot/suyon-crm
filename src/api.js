@@ -1587,6 +1587,7 @@ const MSG_COLS = `m.id, m.wamid, m.direction, m.sender, m.user_id, u.name AS use
 
 function shapeMsg(m) {
   const x = { ...m, extra: m.extra ? JSON.parse(m.extra) : null };
+  if (x.type === 'eliminado') return { ...x, media_mime: null, media_name: null, error: null, extra: { eliminado: { por: x.extra?.eliminado?.por || '', at: x.extra?.eliminado?.at || 0 } } };
   if (x.extra?.referral) {
     const r = x.extra.referral;
     x.extra.referral = { headline: r.headline, body: r.body, source_id: r.source_id, source_type: r.source_type, source_url: r.source_url, media_type: r.media_type };
@@ -1857,11 +1858,47 @@ api.post('/chats/:id/plantilla', async (c) => {
   return c.json({ message: shapeMsg(row) });
 });
 
+// 🗑️ (26 dic, Jordan) Eliminar un mensaje como en WhatsApp. La API de Meta no deja borrarlo del celular de la clienta: se
+// quita de Control Total (el bot tampoco lo lee). Lo original queda en extra.eliminado por si fue sin querer (Deshacer).
+async function vistaPrevia(env, chatId) {
+  const l = await env.DB.prepare("SELECT type, body FROM messages WHERE chat_id = ? AND sender != 'sys' AND type != 'eliminado' ORDER BY id DESC LIMIT 1").bind(chatId).first();
+  await env.DB.prepare('UPDATE chats SET last_preview = ?, updated_at = ? WHERE id = ?').bind(l ? preview(l.type, l.body) : null, now(), chatId).run();
+}
+const mensajeDe = async (c) => {
+  const m = await c.env.DB.prepare('SELECT * FROM messages WHERE id = ?').bind(Number(c.req.param('id'))).first();
+  if (!m) fail(404, 'Ese mensaje no existe.');
+  return { m, ...(await chatFor(c, m.chat_id)) };
+};
+const mensajeListo = async (c, store, m) => {
+  await vistaPrevia(c.env, m.chat_id);
+  await bump(c.env, store.id);
+  return c.json({ message: shapeMsg(await c.env.DB.prepare(`SELECT ${MSG_COLS} FROM messages m LEFT JOIN users u ON u.id = m.user_id WHERE m.id = ?`).bind(m.id).first()) });
+};
+api.delete('/messages/:id', async (c) => {
+  const u = await requireUser(c);
+  const { m, store } = await mensajeDe(c);
+  if (m.type !== 'eliminado') {
+    const x = m.extra ? JSON.parse(m.extra) : {};
+    const extra = { ...(x.pricing ? { pricing: x.pricing } : {}), eliminado: { por: String(u.name || '').split(' ')[0], user_id: u.id, at: now(), antes: { type: m.type, body: m.body, transcript: m.transcript, media_key: m.media_key, extra: m.extra } } };
+    await c.env.DB.prepare("UPDATE messages SET type = 'eliminado', body = NULL, transcript = NULL, media_key = NULL, extra = ?, updated_at = ? WHERE id = ? AND type != 'eliminado'").bind(JSON.stringify(extra), now(), m.id).run();
+  }
+  return mensajeListo(c, store, m);
+});
+api.post('/messages/:id/restaurar', async (c) => {
+  await requireUser(c);
+  const { m, store } = await mensajeDe(c);
+  const x = m.extra ? JSON.parse(m.extra) : {};
+  const a = x.eliminado?.antes;
+  if (m.type !== 'eliminado' || !a) fail(400, 'Ese mensaje no está eliminado.');
+  const ex = { ...(a.extra ? JSON.parse(a.extra) : {}), ...(x.pricing ? { pricing: x.pricing } : {}) };
+  await c.env.DB.prepare('UPDATE messages SET type = ?, body = ?, transcript = ?, media_key = ?, extra = ?, updated_at = ? WHERE id = ?').bind(a.type, a.body, a.transcript, a.media_key, Object.keys(ex).length ? JSON.stringify(ex) : null, now(), m.id).run();
+  return mensajeListo(c, store, m);
+});
 api.post('/messages/:id/retry', async (c) => {
   const m = await c.env.DB.prepare('SELECT * FROM messages WHERE id = ?').bind(Number(c.req.param('id'))).first();
   if (!m) fail(404, 'Ese mensaje no existe.');
   const { chat, store } = await chatFor(c, m.chat_id);
-  if (m.direction !== 'out' || m.status !== 'failed') fail(400, 'Solo se reintentan mensajes que fallaron.');
+  if (m.type === 'eliminado' || m.direction !== 'out' || m.status !== 'failed') fail(400, 'Solo se reintentan mensajes que fallaron.');
   // Aviso automático que salió como plantilla: se vuelve a mandar la plantilla (sirve con la ventana cerrada)
   if (/"template"/.test(m.extra || '')) {
     try {

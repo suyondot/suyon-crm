@@ -2267,3 +2267,11 @@ input[type=checkbox],input[type=radio]{accent-color:var(--gold-line)}
 .list-head .pcchip .n{background:#E0A800;color:#1d1400;border-radius:999px;padding:1px 8px;font-size:12px;font-weight:700;opacity:1}
 .list-head .pcchip[aria-pressed="true"] .n{background:#1d1400;color:#FFD75A}
 @media (max-width:860px){ .list-head .chips[aria-label="Estado"] .chip{min-height:34px} }
+
+/* Menú de cada mensaje (Responder · Copiar · Eliminar) y mensaje eliminado */
+.msgmenu{position:fixed;z-index:60;min-width:180px;background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.msgmenu button{display:block;width:100%;text-align:left;border:0;background:none;color:inherit;font-size:14px;padding:11px 12px;border-radius:8px}
+.msgmenu button:hover,.msgmenu button:focus-visible{background:var(--surface-2)}
+.msgmenu .danger{color:#e5645a}
+.m .bub.borrado{font-style:italic;color:var(--muted);background:transparent;border:1px dashed var(--line)}
+.bub.borrado .linkb{border:0;background:none;color:inherit;text-decoration:underline;font-size:12px;padding:4px 6px}
