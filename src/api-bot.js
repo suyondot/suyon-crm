@@ -673,6 +673,64 @@ r.get('/admin/tiendas/:id/ia', async (c) => {
 });
 
 // (18 dic) Copiar un producto guardado de una tienda a la caja fuerte de otra (solo admin). Los archivos usan la misma copia en R2.
+// 🖼️ Galería (26 dic, pedido de Jordan): todas las fotos del bot (activas y de productos guardados) de las tiendas cuyo prompt
+// o producto coincide con «q» (ej. Orión). Solo admin. Los archivos se bajan con /admin/galeria/archivo?k=
+const sinT = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+r.get('/admin/galeria', async (c) => {
+  const u = await requireUser(c);
+  if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');
+  const q = sinT(c.req.query('q') || '');
+  const fotos = c.req.query('todo') !== '1';
+  const db = c.env.DB;
+  const [st, bs, as, gs] = await Promise.all([
+    db.prepare('SELECT id, name, order_cfg FROM stores').all(),
+    db.prepare('SELECT store_id, ia_prompt FROM bot_settings').all(),
+    db.prepare('SELECT store_id, key, mime, r2_key, created_at FROM bot_assets').all(),
+    db.prepare('SELECT id, store_id, name, data, created_at FROM bot_guardados').all(),
+  ]);
+  const tienda = new Map(st.results.map((s) => [s.id, s]));
+  const prompt = new Map(bs.results.map((b) => [b.store_id, b.ia_prompt || '']));
+  const prod = (cfg) => {
+    try {
+      return JSON.parse(cfg || '{}').producto || '';
+    } catch {
+      return '';
+    }
+  };
+  const vale = (texto) => !q || sinT(texto).includes(q);
+  const items = [];
+  const visto = new Set();
+  const add = (a, extra) => {
+    if (!a.r2_key || visto.has(a.r2_key)) return;
+    if (fotos && !/^image\/(jpe?g|png|webp)/.test(a.mime || '')) return;
+    visto.add(a.r2_key);
+    items.push({ key: a.key, mime: a.mime, k: a.r2_key, ...extra });
+  };
+  for (const g of gs.results) {
+    let d = {};
+    try {
+      d = JSON.parse(g.data);
+    } catch {}
+    if (!vale(`${d.ajustes?.ia_prompt || ''} ${d.producto || ''} ${g.name}`)) continue;
+    for (const a of d.assets || []) add(a, { store_id: g.store_id, tienda: tienda.get(g.store_id)?.name || '', producto: d.producto || g.name, origen: 'guardado', at: g.created_at });
+  }
+  for (const a of as.results) {
+    const s = tienda.get(a.store_id);
+    if (!s || !vale(`${prompt.get(a.store_id) || ''} ${prod(s.order_cfg)}`)) continue;
+    add(a, { store_id: a.store_id, tienda: s.name, producto: prod(s.order_cfg), origen: 'activo', at: a.created_at });
+  }
+  return c.json({ items });
+});
+r.get('/admin/galeria/archivo', async (c) => {
+  const u = await requireUser(c);
+  if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');
+  const k = String(c.req.query('k') || '');
+  if (!/^s\d+\/bot\//.test(k)) fail(400, 'Ese archivo no es del bot.');
+  const obj = await c.env.MEDIA.get(k);
+  if (!obj) fail(404, 'El archivo ya no está guardado.');
+  return new Response(obj.body, { headers: { 'Content-Type': obj.httpMetadata?.contentType || 'application/octet-stream', 'Cache-Control': 'private, max-age=86400' } });
+});
+
 r.post('/admin/guardado-copiar', async (c) => {
   const u = await requireUser(c);
   if (!u.is_admin) fail(403, 'Solo el administrador de Control Total puede hacer esto.');
