@@ -723,8 +723,6 @@ async function abrirScanner(content) {
     if (t.dataset.szoom) return verGrande(t.dataset.szoom);
     if (t.dataset.smark) {
       const [order_id, store_id, estado] = t.dataset.smark.split(':');
-      const marcadas = ov.querySelectorAll('[data-sitem]');
-      if (estado === 'salio' && [...marcadas].some((c) => !c.checked) && !confirm('Falta marcar alguna prenda. ¿Igual salió completo?')) return;
       const sp = D.scan.p || {};
       const p = await marcar(D.scan.content, { order_id, store_id, estado, lima: sp.modo === 'lima', nombre: sp.nombre });
       if (p) {
@@ -800,7 +798,7 @@ async function buscar(code) {
         ${ds ? `<div class="dtag" style="background:${ds[1]};color:#fff">Ya marcado: ${ds[0]}${p.desp_nota ? ` · ${e(p.desp_nota)}` : ''}</div>` : '<div class="dtag" style="border-color:#b26a00;color:#b26a00;font-weight:600">⏳ Todavía NO está marcado · toca «✅ Salió» abajo</div>'}
         <div class="despemp">📦 ${e(p.empaque)}</div>
         ${p.incompleto ? '<div class="cobup">⚠️ A una prenda le falta la talla o el color: revisa el formulario de abajo.</div>' : ''}
-        <div class="despitems">${p.items.map((it, i) => `<label><input type="checkbox" data-sitem="${i}">${fo.items?.[i] ? `<img class="despmini" src="${e(fo.items[i])}" alt="">` : `<span class="despsw" style="background:${colorHex(it.color)}"></span>`}<span><b>${it.cantidad}×</b> ${e(it.producto)} · talla <b>${e(it.talla || '—')}</b> · <b>${e(it.color || '—')}</b></span></label>`).join('')}</div>
+        <div class="despitems">${p.items.map((it, i) => `<div class="despit">${fo.items?.[i] ? `<img class="despmini" src="${e(fo.items[i])}" alt="">` : `<span class="despsw" style="background:${colorHex(it.color)}"></span>`}<span><b>${it.cantidad}×</b> ${e(it.producto)} · talla <b>${e(it.talla || '—')}</b> · <b>${e(it.color || '—')}</b></span></div>`).join('')}</div>
         ${p.formulario ? `<details class="despform" ${p.incompleto ? 'open' : ''}><summary>📋 Ver el formulario completo</summary><pre>${e(p.formulario)}</pre></details>` : ''}
         <div class="despbtns">
           <button class="iconbtn${p.desp === 'salio' ? ' btn-solid' : ''}" data-smark="${p.order_id}:${p.store_id}:salio">✅ Salió${p.desp === 'salio' ? ' (marcado)' : ''}</button>
