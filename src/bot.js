@@ -1434,6 +1434,21 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
 - No prometas regalos, descuentos ni nada que no esté en tu guía.
 - Si dice que no le interesa, «no gracias» o que no le alcanza: no insistas ni le vuelvas a preguntar la talla. Si fue por el precio, ofrécele en 1 línea llevar solo 1 unidad (y, si es de Lima, que paga al recibir); si no, despídete amable en 1 mensaje corto y deja la puerta abierta.${vars.__no ? '\n- ESTA CLIENTA ACABA DE DECIR QUE NO: responde solo con lo de arriba (un mensaje corto), sin preguntas de venta.' : ''}
 - Si pregunta cómo pagar o a qué número yapear: en Lima con cobertura paga al recibir; para Shalom/provincia dale el adelanto con los datos de pago${settings.pay_yape ? ` (Yape / Plin: ${settings.pay_yape}${settings.pay_titular ? `, a nombre de ${settings.pay_titular}` : ''})` : ''}, aunque todavía no le hayas mandado el formulario. NUNCA digas que no tienes la información de pago ni que contacte a otra persona.`;
+  // (26 dic 2026, caso real en Short Fajero: «Los 3» / «Sí» / «tu número de Yape» y la IA seguía preguntando los
+  // colores en bucle hasta que la clienta se fue) Respuestas cortas que ya deciden y candado contra preguntar lo mismo.
+  system += `\n\n## RESPUESTAS CORTAS QUE YA DECIDEN (reglas del sistema)
+- Si le mostraste o listaste los colores y ella dice «los 3», «las 2», «todos», «uno de cada», «de cada color», «los que me dijiste» o «sí» cuando la cantidad que pidió es igual a los colores que le listaste: es UNO DE CADA color de los que listaste. Anótalos en "datos.colores", confírmalo en 1 línea («¡Listo! 1 Negro, 1 Celeste y 1 Azul noche 😍») y pasa al paso siguiente (destino o datos). No vuelvas a preguntar los colores.
+- Si te pide tu Yape, tu número o tu cuenta, o dice «yo quiero», «sí casera», «envíamelo», «ya»: QUIERE COMPRAR. No le vuelvas a preguntar lo mismo: si te falta algo, propónlo tú y sigue al cierre (datos, formulario y, en provincia, el adelanto con los datos de pago).
+- Nunca hagas la misma pregunta más de 2 veces. Si después de 2 veces no queda claro, propón TÚ una opción concreta y pídele que confirme con un SÍ (ej. «¿Te los separo así: 1 Negro, 1 Celeste y 1 Azul noche? 😊»).`;
+  {
+    const iaPrev = results.filter((m) => m.direction === 'out' && ['ia', 'bot'].includes(m.sender)).slice(-6).map((m) => String(m.body || ''));
+    const pregColor = iaPrev.filter((t) => /colou?r/i.test(t) && /\?/.test(t)).length;
+    const yaTieneColores = !!String(vars.colores || '').trim();
+    if (pregColor >= 2 && !yaTieneColores) {
+      const corto = nuevos.join(' ');
+      system += `\n\n## YA LE PREGUNTASTE LOS COLORES ${pregColor} VECES (manda sobre tu guía)\nNo vuelvas a preguntarle «¿cuáles colores?». Lo último que dijo: «${clip(corto, 160)}». Si eso es «los N», «todos», «sí», «uno de cada» o un número igual a los colores que le listaste, son uno de cada color. Si no se entiende, propón TÚ una combinación concreta con los colores disponibles de su talla y pídele que confirme con un SÍ. En el mismo mensaje avanza al siguiente paso (destino o datos).`;
+    }
+  }
   if (vars.__volvio) {
     system += `\n\n## VOLVIÓ DESDE UN ANUNCIO NUEVO\nEsta clienta ya había conversado antes y volvió a escribir desde un anuncio. Salúdala con cariño como alguien que regresa (sin presentarte de nuevo), recuérdale en 1 línea lo que ya había elegido y retoma el paso pendiente con UNA pregunta. No le repitas precios ni fotos que ya vio.`;
   }
