@@ -135,6 +135,7 @@ function filaHtml(x, arreglar, elegir = false) {
     <div class="empbtns">
       ${x.chat_id && H.puedeChat?.() !== false ? `<button class="iconbtn sm" data-echat="${x.store_id}:${x.chat_id}">💬 Abrir chat</button>` : ''}
       ${x.estado === 'no_empacada' || (x.estado === 'registrada' && !x.desp) ? ['stock', 'cancelo', 'reprog'].map((k) => `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:${k}">${{ stock: '❌ Falta stock', cancelo: '🚫 Canceló', reprog: '📅 Reprogramado' }[k]}</button>`).join('') + `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:salio">✅ Ya se empacó</button>` : ''}
+      ${x.pasar_aereo && E.data.puede_registrar ? `<button class="iconbtn sm btn-solid" data-eaereo="${x.order_id}">✈️ Pasar a aéreo</button>` : ''}
       ${x.estado === 'no_sale' ? `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:salio">✅ Sí se empacó</button>` : ''}
       ${x.desp === 'salio' ? `<button class="iconbtn sm" data-emark="${x.order_id}:${x.store_id}:">↺ Quitar empacado</button>` : ''}
     </div>
@@ -240,6 +241,19 @@ function bind() {
       } catch (er) {
         return H.toast(er.message);
       }
+    }
+    if (t.dataset.eaereo) {
+      const x = filaDe(t.dataset.eaereo);
+      if (!x || !confirm(`¿Pasar a AÉREO el pedido #${x.number} de ${x.nombre}? Se crea su guía aérea y se anula la de tierra. Solo si el paquete todavía NO se dejó en Shalom.`)) return;
+      t.disabled = true;
+      t.textContent = '⏳ Cambiando…';
+      try {
+        const y = (await H.api('POST', '/guias-pro/aereo', { items: [{ order_id: x.order_id, store_id: x.store_id }] })).resultados[0];
+        H.toast(y.ok ? `✈️ #${x.number} ya va por aéreo · guía ${y.guia}${y.aviso ? ` · ⚠️ ${y.aviso}` : ''}` : `⚠️ ${y.error}`);
+      } catch (er) {
+        H.toast(er.message);
+      }
+      return cargar(true);
     }
     if (t.dataset.etierra) {
       const x = filaDe(t.dataset.etierra);

@@ -203,8 +203,10 @@ const meta = http.createServer(async (req, res) => {
       if (x.recipientDoc === '43330211' && String(x.destination).startsWith('0')) return { index: i, success: false, error: 'La ruta no admite envío aéreo', code: 'AIR_ROUTE_NOT_ALLOWED' };
       if (x.recipientDoc === '43330088') return { index: i, success: false, error: 'SavePerson failed (422): {"success":false,"message":"El nombre es obligatorio."}' };
       if (x.recipientDoc === '433300009') return { index: i, success: false, error: 'SearchRecipient failed (422): {"success":false,"message":"Documento de identidad no válido."}' };
+      if (x.recipientDoc === '43330213') { const k = (globalThis.__tula = (globalThis.__tula || 0) + 1); return { index: i, success: true, recipientDoc: x.recipientDoc, data: { guia: 52000000 + k, codigo: 'TUL', ose_id: 9200 + k, clave: body.securityCode } }; } // todavía en origen: no se mueve
       return { index: i, success: true, recipientDoc: x.recipientDoc, data: { guia: 50000000 + i, codigo: 'BKX' + i, ose_id: 900 + i, clave: body.securityCode } };
     }) });
+    if (p === 'shpro/account/pending-shipments') return req.method === 'DELETE' ? json(200, { success: true }) : json(200, { success: true, data: { guias: (globalThis.__pend || []).map((guia) => ({ guia })) } });
     if (p === 'shpro/account/tracking-list') {
       // Guía hecha a mano en el mostrador (no está en ningún pedido): la clienta del DNI 43339966
       const d = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
@@ -3559,6 +3561,35 @@ try {
         assert.equal(v.fila.aereo, false, JSON.stringify(v));
         assert.equal((await call('POST', '/api/guias-pro/crear', { items: [{ order_id: b, store_id: sid }] })).resultados[0].ok, true);
         assert.equal(calls.filter((x) => x.path === 'shpro/account/register-bulk').pop().body.shipments[0].destination, '11');
+        // Esa guía ya salió por tierra → pasarla a aéreo: crea la aérea y recién después anula la terrestre
+        await call('POST', '/api/guias-pro/tierra', { order_id: b, store_id: sid, tierra: false }); // ya tiene guía: no cambia nada
+        const vieja = (await call('GET', `/api/pedidos/${b}`)).pedido;
+        assert.equal((await call('POST', '/api/guias-pro/aereo', { items: [{ order_id: b, store_id: sid }] })).resultados[0].ok, false, 'por tierra porque lo eligió el equipo');
+        const ft = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Tula Cambio Prueba\nDNI: 43330213\nCel: 912 000 213' });
+        const tid = ft.resultados[0].id;
+        await call('POST', '/api/guias-pro/crear', { items: [{ order_id: tid, store_id: sid }] });
+        assert.equal((await call('POST', '/api/guias-pro/aereo', { items: [{ order_id: tid, store_id: sid }] })).resultados[0].ok, false, 'Puno va por tierra');
+        await call('PATCH', `/api/pedidos/${tid}`, { sede: 'Tarapoto Jr. Tahuantinsuyo', ciudad: 'Tarapoto' });
+        assert.ok((await call('POST', '/api/guias-pro/aereo', {})).lista.some((x) => x.order_id === tid), JSON.stringify((await call('GET', `/api/pedidos/${tid}`)).pedido));
+        assert.match((await call('POST', '/api/guias-pro/aereo', { items: [{ order_id: tid, store_id: sid }] })).resultados[0].error || '', /ya recibió/);
+        const gv = (await call('GET', `/api/pedidos/${tid}`)).pedido;
+        globalThis.__pend = [gv.guia];
+        const n2 = calls.length;
+        const pa = (await call('POST', '/api/guias-pro/aereo', { items: [{ order_id: tid, store_id: sid }] })).resultados[0];
+        assert.ok(pa.ok && pa.anulada && pa.antes === gv.guia, JSON.stringify(pa));
+        const cs = calls.slice(n2);
+        const iC = cs.findIndex((x) => x.path === 'shpro/account/register-bulk');
+        const iD = cs.findIndex((x) => x.path === 'shpro/account/pending-shipments' && x.method === 'DELETE');
+        assert.ok(iC >= 0 && iD > iC, 'primero crea y después anula: ' + JSON.stringify(cs.map((x) => [x.method, x.path])));
+        assert.equal(cs[iC].body.shipments[0].destination, '011');
+        assert.equal(cs[iC].body.securityCode, gv.clave, 'misma clave');
+        const nu = (await call('GET', `/api/pedidos/${tid}`)).pedido;
+        assert.equal((nu.notas.match(/Clave de recojo/g) || []).length, 1, nu.notas);
+        assert.equal(nu.guia_aerea, 1);
+        assert.equal(nu.aviso_espera, 1);
+        assert.equal((await call('POST', '/api/guias-pro/aereo', { items: [{ order_id: tid, store_id: sid }] })).resultados[0].ok, false, 'no se cambia dos veces');
+        assert.ok(vieja.guia);
+        globalThis.__pend = [];
       }
       // DNI mal escrito: se revisa con Shalom y se arregla desde «Crear guías» sin abrir el pedido
       {

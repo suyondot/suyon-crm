@@ -87,6 +87,9 @@ export async function mostradorAuto(env, { dias = 2, paginas = 6, dry = false } 
       const part = gs.slice(i, i + 80);
       const { results: ya } = await db.prepare(`SELECT guia FROM orders WHERE guia IN (${part.map(() => '?').join(',')})`).bind(...part).all();
       for (const x of ya) yaSet.add(x.guia);
+      // Guías terrestres que se anularon al pasarlas a aéreo: no se vuelven a poner en su pedido
+      const { results: an } = await db.prepare(`SELECT guia_anulada FROM orders WHERE guia_anulada IN (${part.map(() => '?').join(',')})`).bind(...part).all();
+      for (const x of an) yaSet.add(x.guia_anulada);
     }
     // Pedidos de provincia que pueden ser de estas guías (20 días)
     const { results: peds } = await db.prepare(

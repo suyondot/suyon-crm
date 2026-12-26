@@ -39,7 +39,7 @@ async function pedidosDelDia(env, stores, dia) {
 }
 
 export async function tableroProv(env, stores, dia) {
-  const { agenciaDe, resolverAgencia, partirNombre, numerosDelChat, vaAereo, SIN_AEREO } = await import('./crearguias.js');
+  const { agenciaDe, resolverAgencia, partirNombre, numerosDelChat, vaAereo, SIN_AEREO, puedePasarAereo } = await import('./crearguias.js');
   const byId = Object.fromEntries(stores.map((s) => [s.id, s]));
   const os = await pedidosDelDia(env, stores, dia);
   const t = now();
@@ -58,6 +58,8 @@ export async function tableroProv(env, stores, dia) {
       r.motivo = `Ya salió el ${fecha(o.enviado_at || o.guia_at)}${o.guia_estado ? ` · ${o.guia_estado}` : ''}. Este paquete NO debe enviarse otra vez.`;
     } else if (o.guia) {
       r.estado = 'registrada';
+      r.aereo = !!o.guia_aerea;
+      if (o.guia_ose && o.aviso_espera && !o.guia_aerea) r.pasar_aereo = puedePasarAereo(o, await agenciaDe(env, o).catch(() => null));
       if (o.guia_ose && (o.enviado_at || 0) < ini) r.motivo = `Guía creada el ${fecha(o.enviado_at)}: Shalom todavía no recibe el paquete. Va hoy con ESA guía (no crees otra).`;
     }
     else if (o.desp === 'salio') {

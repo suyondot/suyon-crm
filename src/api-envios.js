@@ -13,7 +13,7 @@ import { controlGuias } from './control-guias.js';
 import { misTiendas } from './api-reportes.js';
 import { guardarFotoGuia, mandarFotoGuia } from './guias.js';
 import { windowOpen, titulo } from './util.js';
-import { porCrear, crearGuias, cfgEfectivo, claveDelDia, filaCrear, nombreDeDni, cuantasCoinciden, corregirDatos, pedidoParaGuia, agenciaCorta, buscarAgenciasFlex, dniParecidos, numerosDelChat } from './crearguias.js';
+import { agenciaDe, puedePasarAereo, pasarAereo, porCrear, crearGuias, cfgEfectivo, claveDelDia, filaCrear, nombreDeDni, cuantasCoinciden, corregirDatos, pedidoParaGuia, agenciaCorta, buscarAgenciasFlex, dniParecidos, numerosDelChat } from './crearguias.js';
 import { shpInstanceFor, shpKeyFor } from './shalompro.js';
 import { leerBoleta, cruzarOlva } from './olva-boleta.js';
 import { planillaKey, scriptSheet, asignarPedido } from './planilla-sheet.js';
@@ -774,6 +774,32 @@ r.post('/guias-pro/tierra', async (c) => {
   o = await pedidoParaGuia(c.env, o.id, st.id);
   await bump(c.env, st.id);
   return c.json({ ok: true, fila: { ...(await filaCrear(c.env, o, st.name)), company_id: st.company_id } });
+});
+// ✈️ Pasar a aéreo guías que salieron por tierra (selva y Arequipa). Sin items solo dice cuáles se pueden cambiar.
+r.post('/guias-pro/aereo', async (c) => {
+  const u = await requireUser(c);
+  const todas = await tiendasGuias(c);
+  const b = await body(c);
+  if (!Array.isArray(b.items)) {
+    const ids = todas.map((s) => s.id);
+    const { results } = await c.env.DB.prepare(
+      `SELECT * FROM orders WHERE store_id IN (${ids.map(() => '?').join(',')}) AND modo = 'agencia' AND guia_ose IS NOT NULL AND aviso_espera = 1 AND guia_aerea IS NULL AND enviado_at > ? ORDER BY id DESC LIMIT 300`
+    ).bind(...ids, Date.now() - 3 * 864e5).all();
+    const lista = [];
+    for (const o of results) {
+      const ag = await agenciaDe(c.env, o);
+      if (puedePasarAereo(o, ag)) lista.push({ order_id: o.id, store_id: o.store_id, tienda: todas.find((s) => s.id === o.store_id)?.name || '', number: o.number, nombre: o.nombre, agencia: ag.name, dep: ag.dep, guia: o.guia, clave: o.clave, enviado_at: o.enviado_at });
+    }
+    return c.json({ lista });
+  }
+  const res = [];
+  for (const it of b.items.slice(0, 5)) {
+    const st = todas.find((s) => s.id === Number(it.store_id));
+    if (!st) continue;
+    res.push(await pasarAereo(c.env, st, Number(it.order_id), u.id));
+    await bump(c.env, st.id);
+  }
+  return c.json({ resultados: res });
 });
 // Buscar agencias de Shalom para arreglar la sede de un pedido (✏️ en Crear guías)
 r.get('/guias-pro/agencias', async (c) => {

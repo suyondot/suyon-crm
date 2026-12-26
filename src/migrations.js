@@ -1309,6 +1309,15 @@ export const MIGRATIONS = [
     name: 'guias: por tierra aunque su zona vaya por aereo',
     sql: ['ALTER TABLE orders ADD COLUMN por_tierra INTEGER'],
   },
+  {
+    id: 87,
+    name: 'guias: cual salio por aereo y cual se anulo al pasarla a aereo',
+    sql: [
+      'ALTER TABLE orders ADD COLUMN guia_aerea INTEGER',
+      'ALTER TABLE orders ADD COLUMN guia_anulada TEXT',
+      "UPDATE orders SET guia_aerea = 1 WHERE guia_ose IS NOT NULL AND id IN (SELECT order_id FROM order_events WHERE detail LIKE '%por AÉREO%' AND detail LIKE 'Guía creada%')",
+    ],
+  },
 ];
 
 let ready = null;

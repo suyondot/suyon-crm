@@ -399,8 +399,8 @@ function datosDe(o) {
 
 async function guardarCreada(env, store, o, d, clave, doc, userId, aereo = false) {
   // El aviso «Guía enviada» (con la guía virtual) sale recién cuando Shalom reciba el paquete en la agencia de origen (rastreo)
-  await env.DB.prepare("UPDATE orders SET clave = ?, guia_ose = ?, guia_creando = NULL, guia_error = NULL, guia_error_at = NULL, aviso_espera = 1, notas = TRIM(COALESCE(notas,'') || CASE WHEN COALESCE(notas,'') = '' THEN '' ELSE char(10) END || ?) WHERE id = ?")
-    .bind(clave, d.ose_id ? String(d.ose_id) : null, `🔒 Clave de recojo: ${clave}`, o.id).run();
+  await env.DB.prepare("UPDATE orders SET clave = ?, guia_ose = ?, guia_creando = NULL, guia_error = NULL, guia_error_at = NULL, guia_aerea = ?, aviso_espera = 1, notas = TRIM(COALESCE(notas,'') || CASE WHEN COALESCE(notas,'') = '' THEN '' ELSE char(10) END || ?) WHERE id = ?")
+    .bind(clave, d.ose_id ? String(d.ose_id) : null, aereo ? 1 : null, `🔒 Clave de recojo: ${clave}`, o.id).run();
   const res = await linkGuide(env, store, o, { ord: String(d.guia), code: String(d.codigo || ''), fecha: new Date().toISOString(), isOlva: false, nombre: o.nombre, d: doc, via: '' }, userId);
   await addEvent(env, o.id, 'edicion', `Guía creada desde Control Total en Shalom Pro${aereo ? ' ✈️ por AÉREO' : ''}${d.precio != null ? ` (S/${d.precio})` : ''} · clave ${clave}`, userId).catch(() => {});
   return { order_id: o.id, store_id: store.id, ok: true, aereo, guia: String(d.guia), codigo: d.codigo || null, clave, track: res.track, text: `#${o.number} ${o.nombre || ''}: guía ${d.codigo || d.guia} · 🔒 ${clave}` };
@@ -528,6 +528,87 @@ export async function crearGuias(env, items, userId, opts = {}) {
     else await fallo(x, u.error);
   }
   return out;
+}
+
+// ✈️ (26 dic, Jordan) Guía que salió por tierra y va a la selva o Arequipa → por aéreo. Shalom no deja cambiar el tipo de una
+// guía ya creada: PRIMERO se crea la aérea y solo si salió se anula la terrestre (así el pedido nunca se queda sin guía).
+// Solo mientras Shalom no recibió el paquete. El empacado y la etiqueta (con su QR) no cambian.
+export const puedePasarAereo = (o, ag) => !!(o?.guia && o.guia_ose && o.aviso_espera && !o.guia_aerea && (o.courier || 'shalom') === 'shalom' && ['enviado', 'en_camino'].includes(o.status) && vaAereo(o, ag));
+const guiasPendientes = async (env, s, desde) => {
+  const r = await shpCall(env, s.key, 'POST', '/account/pending-shipments', { instanceId: s.instanceId, solo_guias: true, desde });
+  if (!r.ok) return { error: shpError(r) };
+  const d = r.data?.data || r.data || {};
+  const arr = Array.isArray(d.guias) ? d.guias : Object.values(d).filter((x) => x && typeof x === 'object');
+  return { set: new Set(arr.map((x) => String(x.guia || x.service_order_guia_empresarial || '')).filter(Boolean)) };
+};
+export async function pasarAereo(env, store, orderId, userId) {
+  const o = await env.DB.prepare('SELECT * FROM orders WHERE id = ? AND store_id = ?').bind(orderId, store.id).first();
+  if (!o) return { ok: false, error: 'No encontré ese pedido.' };
+  const base = { order_id: o.id, store_id: store.id, number: o.number, nombre: o.nombre, antes: o.guia };
+  const no = (error) => ({ ...base, ok: false, error });
+  const ag = await agenciaDe(env, o);
+  if (!puedePasarAereo(o, ag)) return no(o.guia_aerea ? 'Su guía ya es aérea.' : 'Esta guía no se puede pasar a aéreo (ya se movió, no la creó Control Total o no va a la selva ni a Arequipa).');
+  const dat = datosDe(o);
+  if (dat.error) return no(dat.error);
+  const s = await shpInstanceFor(env, store.company_id);
+  if (!s) return no('Falta conectar Shalom Pro.');
+  const cfg = await cfgEfectivo(env, s.de);
+  const desde = new Date((o.enviado_at || now()) - 29 * 3600e3).toISOString().slice(0, 10);
+  const pend = await guiasPendientes(env, s, desde);
+  if (pend.error) return no(pend.error);
+  if (!pend.set.has(String(o.guia))) return no('Shalom ya recibió ese paquete (o la guía ya se anuló): ya no se puede cambiar.');
+  const lock = await env.DB.prepare('UPDATE orders SET guia_creando = ? WHERE id = ? AND guia = ? AND (guia_creando IS NULL OR guia_creando < ?)').bind(now(), o.id, o.guia, now() - 3 * 60e3).run();
+  if (!lock.meta?.changes) return no('Ya se está cambiando. Espera 3 minutos.');
+  const soltar = async (error) => {
+    await env.DB.prepare('UPDATE orders SET guia_creando = NULL WHERE id = ?').bind(o.id).run();
+    await addEvent(env, o.id, 'edicion', `No se pudo pasar a aéreo: ${error} (sigue con su guía ${o.guia} por tierra)`, userId).catch(() => {});
+    return no(error);
+  };
+  const x = { o, store, ...dat, ag, aereo: true };
+  // la nueva guardarCreada vuelve a anotar la clave: se quita la línea vieja y la foto de la guía anterior
+  const limpiar = () => env.DB.prepare('UPDATE orders SET guia_estado = NULL, guia_foto = NULL, guia_foto_at = NULL, guia_qr = NULL, guia_anulada = ?, notas = ? WHERE id = ?')
+    .bind(o.guia, String(o.notas || '').split('\n').filter((l) => !/^🔒 Clave de recojo:/.test(l.trim())).join('\n').trim() || null, o.id).run();
+  const claves = [...new Set([o.clave, cfg.claves ? claveDelDia(cfg.claves) : null, cfg.claves?.extra || '2525'].filter((c) => /^\d{4}$/.test(String(c || ''))).map(String))];
+  let nueva = null;
+  let error = '';
+  let ci = 0;
+  for (let i = 0; i < 4 && !nueva; i++) {
+    if (i) await pausa(env.TEST_MODE ? 0 : 4000);
+    const r = await shpCall(env, s.key, 'POST', '/account/register-bulk', {
+      instanceId: s.instanceId,
+      securityCode: claves[ci],
+      shipments: [{ recipientDoc: x.doc, recipientPhone: x.cel, origin: String(cfg.origen.ter_id), destination: destinoDe(x), content: cfg.contenido, quantity: '1', declaracion_jurada: cfg.declaracion }],
+    });
+    const rr = Array.isArray(r.data?.results) ? r.data.results[0] : null;
+    if (rr?.success && rr.data?.guia) {
+      await limpiar();
+      nueva = await guardarCreada(env, store, o, rr.data, claves[ci], x.doc, userId, true);
+      break;
+    }
+    const det = rr?.error || rr?.data?.message || rr?.message;
+    error = String(typeof det === 'string' ? det : det ? JSON.stringify(det) : shpError(r));
+    if (CLAVE_AYER.test(JSON.stringify(r.data || '')) && ci + 1 < claves.length) { ci++; continue; }
+    if (esLimite(error) || r.status === 429) continue;
+    if (noAereo(rr)) return soltar('Shalom no acepta envío aéreo a esta agencia.');
+    if (sinPersona(error)) {
+      await limpiar();
+      const u = await crearUna(env, x, s, cfg, claves[ci], userId);
+      if (u.ok) nueva = u;
+      else error = u.error;
+    }
+    break;
+  }
+  if (!nueva) return soltar(limpiarError(error));
+  // La aérea ya está en el pedido: ahora se anula la terrestre
+  let anulada = false;
+  for (let i = 0; i < 2 && !anulada; i++) {
+    if (i) await pausa(env.TEST_MODE ? 0 : 3000);
+    const d = await shpCall(env, s.key, 'DELETE', '/account/pending-shipments', { instanceId: s.instanceId, guia: String(o.guia) });
+    anulada = d.ok;
+    if (!d.ok) error = shpError(d);
+  }
+  await addEvent(env, o.id, 'edicion', anulada ? `✈️ Pasó de tierra a AÉREO: la guía ${o.guia} se anuló en Shalom` : `✈️ Pasó de tierra a AÉREO, pero la guía ${o.guia} NO se pudo anular (${error}): anúlala en Shalom Pro`, userId).catch(() => {});
+  return { ...nueva, ...base, anulada, ...(anulada ? {} : { aviso: `Anula a mano la guía ${o.guia} en Shalom Pro (${error}).` }) };
 }
 
 const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
