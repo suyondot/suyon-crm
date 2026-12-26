@@ -562,6 +562,7 @@ function enterStore() {
   S.replyTo = null;
   S.tagf = [];
   S.q = '';
+  S.qHits = S.qOtras = S.qErr = null;
   S.chatCursor = 0;
   S.labels = [];
   S.health = null;
@@ -1081,6 +1082,20 @@ function provChips(all) {
   return [['todo', 'En proceso'], ...Object.entries(PROV_TXT)].map(([k, l]) => `<button class="chip${k === 'clave' ? ' keychip' : ''}" data-provf="${k}" aria-pressed="${S.provf === k}">${l}<span class="n">${n(k) || ''}</span></button>`).join('');
 }
 
+// 🔎 (26 dic) Buscó y no está en esta tienda: primero «Buscando…», después dice en qué otra tienda está
+function sinResultado() {
+  if (S.qErr === S.q) return '<div class="empty"><b>No se pudo buscar</b><span>Se cortó la conexión. Inténtalo otra vez.</span><button class="iconbtn" data-act="buscarotra">🔄 Buscar otra vez</button></div>';
+  const o = S.qOtras?.q === S.q ? S.qOtras.otras : null;
+  if (S.qHits?.q !== S.q || !o) return '<div class="empty"><span class="spin"></span><span>Buscando…</span></div>';
+  const mias = o.filter((x) => x.acceso);
+  const no = o.filter((x) => !x.acceso);
+  const filtro = S.filter !== 'todos' || S.tagf.length > 0;
+  return `<div class="empty"><b>No está en ${esc(store()?.name || 'esta tienda')}</b>
+    ${mias.length ? `<span>Está en otra de tus tiendas:</span>${mias.map((x) => `<button class="iconbtn" data-act="abrirotra" data-ost="${x.store_id}" data-och="${x.chat_id}">💬 ${esc(x.nombre || 'Clienta')} · ${esc(x.tienda)}</button>`).join('')}` : ''}
+    ${no.length ? `<span>📍 Está en <b>${no.map((x) => esc(x.tienda)).join(', ')}</b>. Esta cuenta no puede abrir esa tienda: entra con la cuenta que la maneja.</span>` : ''}
+    ${!o.length ? `<span>${filtro ? 'Prueba con el filtro «Todos» o quita la etiqueta.' : 'Tampoco está en tus otras tiendas. Revisa que esté bien escrito.'}</span>` : ''}</div>`;
+}
+
 function renderItems() {
   const box = $('#items');
   if (!box) return;
@@ -1101,6 +1116,7 @@ function renderItems() {
     shc.textContent = n ? `🔑 ${n}` : '';
   }
   if (!list.length) {
+    if (S.q) return (box.innerHTML = sinResultado());
     box.innerHTML = S.chatsLoading
       ? '<div class="empty"><span class="spin"></span></div>'
       : `<div class="empty"><b>${S.chats.size ? 'Sin chats aquí' : 'Todavía no hay chats'}</b><span>${S.chats.size ? 'Prueba con otro filtro o quita la etiqueta.' : store().status === 'activo' ? 'Cuando una clienta escriba a este número, aparecerá aquí.' : 'Conecta el número para empezar a recibir mensajes.'}</span></div>`;
@@ -1175,11 +1191,23 @@ async function loadChats({ more = false, search = false } = {}) {
     S.pre = null;
     const r = (pre && (await pre.catch(() => null))) || (await api('GET', `/stores/${sid}/chats?${p}`));
     if (sid !== S.storeId) return;
-    if (search) S.qHits = { q: p.get('q'), ids: new Set(r.chats.map((x) => x.id)) };
+    if (search) {
+      S.qHits = { q: p.get('q'), ids: new Set(r.chats.map((x) => x.id)) };
+      S.qErr = null;
+      const q = p.get('q');
+      if (!r.chats.length && q) {
+        api('GET', `/stores/${sid}/buscar-otras?q=${encodeURIComponent(q)}`).catch(() => ({ otras: [] })).then((x) => {
+          if (sid !== S.storeId || q !== S.q) return;
+          S.qOtras = { q, otras: x.otras || [] };
+          renderItems();
+        });
+      } else S.qOtras = { q, otras: [] };
+    }
     mergeChats(r.chats);
     if (!search) S.chatsMore = r.more;
     if (!S.chatCursor) S.chatCursor = r.t;
   } catch (e) {
+    if (search && p.get('q') === S.q) S.qErr = S.q;
     toast(e.message);
   } finally {
     S.chatsLoading = false;
@@ -3326,6 +3354,20 @@ document.addEventListener('click', async (e) => {
       S.tagMenu = !S.tagMenu;
       renderListHead();
       return renderItems();
+    case 'buscarotra':
+      S.qErr = null;
+      renderItems();
+      return loadChats({ search: true });
+    case 'abrirotra': {
+      const sid = Number(t.dataset.ost), ch = Number(t.dataset.och);
+      if (!S.me.stores.some((x) => x.id === sid)) return;
+      S.filter = 'todos';
+      S.fromProv = false;
+      S.storeId = sid;
+      S.view = 'chats';
+      enterStore();
+      return goChat(ch);
+    }
     case 'morechats':
       return loadChats({ more: true });
     case 'back':

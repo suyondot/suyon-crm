@@ -777,6 +777,15 @@ try {
     assert.equal((await call('GET', `/api/stores/${store.id}/chats?q=987654`)).chats.length, 1);
     // sin tilde ni mayúsculas, y con el nombre que dejó en sus datos
     assert.equal((await call('GET', `/api/stores/${store.id}/chats?q=LUCI`)).chats.length, 1, 'sin tilde');
+    // 🔎 no está en esta tienda: dice en cuál está (con y sin espacios) y no inventa
+    const otraT = (await call('GET', '/api/me')).stores.find((x) => x.id !== store.id);
+    if (otraT) {
+      const ot = await call('GET', `/api/stores/${otraT.id}/buscar-otras?q=${encodeURIComponent('955 555 555')}`);
+      assert.ok(ot.otras?.some((x) => x.acceso && x.store_id === store.id && x.chat_id), JSON.stringify(ot));
+      const on = await call('GET', `/api/stores/${otraT.id}/buscar-otras?q=lucia`);
+      assert.ok(on.otras?.some((x) => /luc/i.test(x.nombre)), JSON.stringify(on));
+      assert.equal((await call('GET', `/api/stores/${otraT.id}/buscar-otras?q=900000999`)).otras.length, 0);
+    } else console.log('   (sin segunda tienda)');
     assert.equal((await call('GET', `/api/stores/${store.id}/chats?filter=unread`)).chats.every((c) => c.unread > 0), true);
   });
 

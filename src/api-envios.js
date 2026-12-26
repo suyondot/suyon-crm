@@ -63,6 +63,47 @@ async function guiaStores(c, st) {
   return out;
 }
 
+// 🔎 (26 dic, Jordan) La clienta no está en esta tienda: ¿en cuál está? Busca en sus demás tiendas y en las del grupo de
+// guías. De las tiendas que esta cuenta no puede abrir solo se dice el nombre de la tienda, no los datos de la clienta.
+r.get('/stores/:id/buscar-otras', async (c) => {
+  const st = await storeFor(c, c.req.param('id'));
+  const q = String(c.req.query('q') || '').slice(0, 80);
+  const plano = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const digits = q.replace(/\D/g, '');
+  const words = plano(q).replace(/[%_]/g, '').split(/\s+/).filter((w) => w.length >= 2 && !/^\d+$/.test(w)).slice(0, 5);
+  if (digits.length < 6 && !words.some((w) => w.length >= 3)) return c.json({ otras: [] });
+  const stores = (await guiaStores(c, st)).filter((x) => x.id !== st.id);
+  if (!stores.length) return c.json({ otras: [] });
+  const inS = stores.map((x) => Number(x.id)).join(',');
+  const wild = (w) => `%${w.replace(/[aeioun]/g, '_')}%`;
+  const cond = (cols, nombres) => {
+    const w = [], v = [];
+    if (digits.length >= 6) w.push(`(${cols.map((k) => `${k} LIKE ?`).join(' OR ')})`), v.push(...cols.map(() => `%${digits}%`));
+    for (const x of words) w.push(`(${nombres.map((k) => `${k} LIKE ?`).join(' OR ')})`), v.push(...nombres.map(() => wild(x)));
+    return [w.join(' AND '), v];
+  };
+  const [w1, v1] = cond(['wa_id'], ['name', 'profile_name']);
+  const [w2, v2] = cond(['o.celular', 'o.dni'], ['o.nombre']);
+  const [a, b] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT id, store_id, COALESCE(name, profile_name, wa_id) AS nombre, COALESCE(name, '') || ' ' || COALESCE(profile_name, '') AS txt, COALESCE(last_msg_at, created_at) AS t FROM chats WHERE store_id IN (${inS}) AND sim = 0 AND ${w1} ORDER BY t DESC LIMIT 60`).bind(...v1),
+    c.env.DB.prepare(`SELECT ch.id, ch.store_id, o.nombre, o.nombre AS txt, COALESCE(ch.last_msg_at, ch.created_at) AS t FROM orders o JOIN chats ch ON ch.id = o.chat_id WHERE o.store_id IN (${inS}) AND ${w2} ORDER BY o.id DESC LIMIT 60`).bind(...v2),
+  ]);
+  const by = new Map(stores.map((x) => [x.id, x]));
+  const seen = new Set();
+  const otras = [];
+  for (const x of [...b.results, ...a.results].sort((m, n) => n.t - m.t)) {
+    const s2 = by.get(x.store_id);
+    if (!s2 || !words.every((w) => plano(x.txt).includes(w))) continue;
+    const acceso = !s2.extra;
+    const k = acceso ? `c${x.id}` : `s${s2.id}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    otras.push(acceso ? { acceso, store_id: s2.id, tienda: s2.name, chat_id: x.id, nombre: x.nombre } : { acceso, tienda: s2.name });
+    if (otras.length >= 8) break;
+  }
+  return c.json({ otras });
+});
+
 // Diagnóstico (17 dic): cruzar envíos de una boleta de Olva escritos a mano (sin foto) — solo mira, no registra
 r.post('/admin/olva/cruzar', async (c) => {
   const u = await requireUser(c);
