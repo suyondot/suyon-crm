@@ -1282,6 +1282,22 @@ try {
     await until(async () => (await msgsOf(c.id)).filter((m) => m.sender === 'ia').length > before);
     assert.equal((await chatOf('51911111116')).bot_paused, 0);
     await until(async () => { const x = await chatOf('51911111116'); return x?.bot_wait === 1; });
+    await new Promise((r) => setTimeout(r, 2500));
+    // 26 dic: la pasó a la asesora por su zona, el equipo contestó y tocó «Seguir»: la IA continúa la venta y se quita el 🆘
+    await call('POST', `/api/chats/${c.id}/messages`, { text: 'Sí contamos con envío para hoy' });
+    await call('POST', `/api/chats/${c.id}/bot`, { action: 'pause' });
+    await call('POST', `/api/chats/${c.id}/resolver`, { marcar: true, motivo: 'asesora' });
+    const antes = (await msgsOf(c.id)).filter((m) => m.sender === 'ia').length;
+    const r2 = await call('POST', `/api/chats/${c.id}/bot`, { action: 'resume' });
+    assert.equal(r2.respondio, true, JSON.stringify(r2));
+    await until(async () => (await msgsOf(c.id)).filter((m) => m.sender === 'ia').length > antes);
+    const ult = iaCalls[iaCalls.length - 1];
+    assert.match(ult.system, /TU COMPAÑERA YA LE RESPONDIÓ/);
+    assert.match(ult.system, /contamos con envío para hoy/);
+    assert.equal(ult.messages[ult.messages.length - 1].role, 'user');
+    c = await until(async () => { const x = await chatOf('51911111116'); return x?.bot_wait === 1 ? x : null; });
+    assert.equal(c.resolver_at, null, 'se quita «Necesita una asesora»');
+    assert.ok(!/__equipo/.test(c.bot_vars || ''), 'solo vale para esa respuesta');
     await new Promise((r) => setTimeout(r, 2500)); // que termine de mandar antes de la siguiente prueba
   });
   await step('la clienta escribe justo entre dos burbujas de la IA: se le responde (sin «Estamos validando»); IA saturada se reintenta', async () => {

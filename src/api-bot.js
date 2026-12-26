@@ -352,7 +352,7 @@ r.post('/chats/:id/bot', async (c) => {
     await cancelJobs(c.env, chat.id);
     await db.prepare('UPDATE chats SET bot_flow_id = NULL, bot_node = NULL, bot_wait = 0, bot_vars = NULL, bot_ag = NULL, updated_at = ? WHERE id = ?').bind(now(), chat.id).run();
   } else if (b.action === 'resume' || b.action === 'seguir') {
-    const r = await seguirBot(c.env, c.executionCtx, store, chat.id);
+    const r = await seguirBot(c.env, c.executionCtx, store, chat.id, { equipo: true });
     await bump(c.env, store.id);
     return c.json(r);
   } else if (b.action === 'start') {

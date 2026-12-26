@@ -1331,7 +1331,10 @@ document.addEventListener('click', async (ev) => {
     const c = C.S.chats.get(id);
     if (c) {
       if (act === 'pause') c.bot_paused = 1;
-      if (act === 'resume') c.bot_paused = 0;
+      if (act === 'resume') {
+        c.bot_paused = 0;
+        if (['asesora', 'persona'].includes(c.resolver_motivo)) c.resolver_at = null;
+      }
     }
     C.toast(act === 'resume' ? (r.respondio ? '🤖 El bot retomó: está leyendo el chat y responde en unos segundos' : r.motivo || 'Bot reanudado') : { start: 'Flujo iniciado', pause: 'Bot pausado' }[act], 5000);
     C.renderFicha();

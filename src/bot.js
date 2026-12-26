@@ -295,7 +295,7 @@ export function distritoLimaDe(x) {
   const t = ` ${normL(x)} `;
   if (t.trim().length < 3) return null;
   if (esDistritoLima(x)) {
-    const d = DISTRITOS_LIMA.filter((n) => t.includes(` ${n} `)).sort((a, b) => b.length - a.length)[0];
+    const d = DISTRITOS_LIMA.filter((n) => t.includes(` ${n} `)).sort((a, b) => b.length - a.length)[0].replace(/^vitarte$/, 'ate'); // «Ate Vitarte» / «Vitarte» = Ate
     const nombre = NOMBRE_DISTRITO[d] || d.replace(/(^|\s)\S/g, (c) => c.toUpperCase()).replace(/ (De|Del|La|El) /g, (m) => m.toLowerCase());
     return { texto: NOMBRE_DISTRITO[d] || d, nombre, solo: false };
   }
@@ -1256,9 +1256,11 @@ async function runIA(env, store, chat, flow, node, settings, vars, triggerMsgId)
   try {
     // Si la clienta escribió mientras la IA pensaba, se vuelve a pensar con todo junto (1 vez)
     const volvio = vars.__volvio;
+    const equipo = vars.__equipo;
     let r = await iaCore(env, store, chat, flow, node, settings, vars, false);
     if (r.redo) {
       if (volvio) vars.__volvio = volvio;
+      if (equipo) vars.__equipo = equipo;
       chat = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(chat.id).first();
       r = await iaCore(env, store, chat, flow, node, settings, vars, true);
     }
@@ -1295,8 +1297,11 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
     if (chat.sim) return { ok: true };
     const seenBefore = (await env.DB.prepare('SELECT bot_seen FROM chats WHERE id = ?').bind(chat.id).first())?.bot_seen || 0;
     const pend = results.filter((m) => m.direction === 'in' && m.id > seenBefore).map((m) => String(m.transcript || m.body || '').trim() || '[archivo]');
-    if (!pend.length) return { ok: true }; // ya estaba todo respondido
-    hist.push({ role: 'user', text: `(Mensajes que escribió mientras le respondías: ${pend.map((t) => `«${clip(t, 200)}»`).join(' · ')}) Respóndelos ahora sin repetir lo que ya le dijiste. Si tu último mensaje ya los respondió, devuelve "mensajes": [].`, imgKey: null });
+    // «Seguir» después de que el equipo escribió: la IA continúa la venta con lo que dijo su compañera
+    if (vars.__equipo) {
+      hist.push({ role: 'user', text: `(Tu compañera del equipo acaba de escribirle a la clienta: «${clip(vars.__equipo, 600)}». Sigue TÚ la conversación desde ahí.${pend.length ? ` Lo último que escribió la clienta: ${pend.map((t) => `«${clip(t, 200)}»`).join(' · ')}` : ''})`, imgKey: null });
+    } else if (!pend.length) return { ok: true }; // ya estaba todo respondido
+    else hist.push({ role: 'user', text: `(Mensajes que escribió mientras le respondías: ${pend.map((t) => `«${clip(t, 200)}»`).join(' · ')}) Respóndelos ahora sin repetir lo que ya le dijiste. Si tu último mensaje ya los respondió, devuelve "mensajes": [].`, imgKey: null });
     allowEmpty = true;
   }
   // Lo que la clienta escribió desde la última respuesta (puede ser más de un mensaje)
@@ -1360,7 +1365,8 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   }
   // Provincias del departamento de Lima (Huarochirí, Cañete, Huaral…): van por agencia, no por motorizado
   const zonaTxt = [vars.distrito, vars.destino, ...nuevos.slice(-3)].filter(Boolean).join(' ');
-  if (zonaTxt && lugarLima(zonaTxt) === 'prov') {
+  const zonaProv = zonaTxt && lugarLima(zonaTxt) === 'prov';
+  if (zonaProv) {
     system += `\n\n## ZONA DE LA CLIENTA\nLo que dijo («${zonaTxt.slice(0, 80)}») es una PROVINCIA del departamento de Lima, fuera de Lima Metropolitana: ahí NO llega el motorizado. Trátala como provincia: envío GRATIS por agencia Shalom con adelanto, igual que a provincia. No digas «déjame confirmar» ni la pases a una asesora por esto.`;
   }
   // Distrito de Lima (caso real Sally, 8 dic): si lo dice al inicio («Son de Lima», «Santa Anita»), la IA solo
@@ -1384,6 +1390,9 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
         system += `\n\n## DISTRITO CON COBERTURA A MEDIAS\nDijo ${dLima.texto}: ahí el motorizado llega solo a una parte (${z.nota}). Pregúntale TÚ, en 1 mensaje corto y amable, si su casa está dentro de esa parte (ej. «¿Tu casa queda antes o después del km 22? 😊»). Con su respuesta decides tú: dentro → contra entrega con motorizado (dile que llega ${entregaDia(now(), settings.timezone, settings)}, ${horario}); fuera → envío GRATIS por agencia Shalom como provincia. Si no sabe, pídele una referencia o su ubicación y decide con eso. NO la pases a la asesora ni digas «mi compañera confirma» por esto.`;
       } else if (dLima.solo && !dicho) {
         system += `\n\n## LA CLIENTA ES DE LIMA\nDijo que es de Lima pero no su distrito: en ESTA respuesta dile que en Lima el envío es GRATIS con nuestro motorizado, que llega ${entregaDia(now(), settings.timezone, settings)} ${horario} y que paga al recibir, y pregúntale su distrito (si falta la talla, pregúntala en el mismo mensaje, en una sola pregunta).`;
+      } else if (!z && !dLima.solo && dicho) {
+        // Ya se le habló del horario («si estás en Lima con cobertura…») y recién dice su distrito: que no dude
+        system += `\n\n## LA CLIENTA ES DE ${dLima.texto.toUpperCase()} (Lima, con cobertura)\nSÍ llegamos a ${dLima.nombre} con nuestro motorizado y paga al recibir. Díselo si todavía no se lo confirmaste y sigue con el paso que toca. NUNCA digas «déjame confirmar si llegamos a tu zona» ni la pases a la asesora por su zona.`;
       } else if (!z && !dicho) {
         horarioLima = { horario, dia: entregaDia(now(), settings.timezone, settings), nombre: dLima.nombre };
         system += `\n\n## LA CLIENTA ES DE ${dLima.texto.toUpperCase()} (Lima, con cobertura)\nEn ESTA respuesta dile ya cuándo le llega, aunque todavía falten la talla o los colores: «A ${dLima.nombre} te lo llevamos ${entregaDia(now(), settings.timezone, settings)} con nuestro motorizado, ${horario} 🛵 Delivery GRATIS y pagas recién al recibir 💵». Luego sigue con lo que falte (una sola pregunta). Si solo dijo «Lima» sin distrito, pregúntale su distrito y dile que en Lima el envío es GRATIS y paga al recibir.`;
@@ -1431,6 +1440,10 @@ async function iaCore(env, store, chat, flow, node, settings, vars, final) {
   if (vars.__retoma) {
     system += `\n\n## LA ASESORA TODAVÍA NO LE RESPONDIÓ\nAntes la pasaste a una compañera, pero nadie le contestó y ella siguió escribiendo. Ahora atiéndela TÚ: responde todo lo que preguntó después (fotos, colores, tallas, precios, su distrito o ciudad) y sigue la venta con el paso que toca. No le digas que la pasaste a nadie ni que «una compañera te confirma». Solo vuelve a pasarla si pide hablar con una persona, es un reclamo o algo que de verdad no está en tu guía.`;
   }
+  if (vars.__equipo) {
+    system += `\n\n## TU COMPAÑERA YA LE RESPONDIÓ (manda sobre todo lo demás)\nEl equipo le escribió a la clienta: «${clip(vars.__equipo, 600)}». Eso es verdad y ya está decidido: no lo repitas, no lo contradigas ni vuelvas a preguntar o confirmar lo mismo (si le confirmó que llegamos a su zona, su zona SÍ tiene cobertura: contra entrega con motorizado). Continúa la venta TÚ, sin decir que cambió la persona: si va a Lima y la entrega ya quedó confirmada, dile en 1 mensaje cuándo llega y entre qué horas (${zonaProv ? 'según su envío' : `${entregaDia(now(), settings.timezone, settings)}, ${horarioDe(settings)}`}${zonaProv ? '' : '; si tu compañera dijo otro día, vale el de ella'}), que el delivery es gratis y paga al recibir, y pídele los datos que faltan. En los demás casos sigue con el paso que toca. No la pases a la asesora por lo que tu compañera ya resolvió. Si tu compañera le hizo una pregunta que ella todavía no contesta, devuelve "mensajes": [].`;
+  }
+  delete vars.__equipo;
   delete vars.__retoma;
   delete vars.__volvio;
   delete vars.__primer;
@@ -1794,14 +1807,28 @@ export async function testIA(env, store, flow, node, text) {
 }
 
 // «Seguir» (botón del chat): el bot retoma la conversación y contesta lo que la clienta dejó sin responder
-export async function seguirBot(env, ctx, store, chatId) {
+// `equipo` (botón «Seguir» de una persona): si lo último lo escribió el equipo, la IA continúa la venta desde ahí y se
+// quita el 🆘 «Necesita una asesora» (los de cambio, reclamo, Yape repetido… se quedan).
+export async function seguirBot(env, ctx, store, chatId, { equipo = false } = {}) {
   const ag = await pedidoYaAgendado(env, chatId);
   if (ag) return { ok: true, respondio: false, motivo: `Tiene el pedido #${ag.number} agendado: el bot ya no le responde, atiéndela tú.` };
   await env.DB.prepare("UPDATE chats SET bot_paused = 0, handler = 'bot', bot_lock = NULL, updated_at = ? WHERE id = ?").bind(now(), chatId).run();
   const chat = await env.DB.prepare('SELECT * FROM chats WHERE id = ?').bind(chatId).first();
   // El «Estamos validando…» (la IA falló o llegó al tope) no cuenta: lo pendiente es lo que ella escribió antes
-  const last = await env.DB.prepare("SELECT id, direction, body, transcript FROM messages WHERE chat_id = ? AND sender != 'sys' AND COALESCE(bot_node, '') != 'error_ia' ORDER BY id DESC LIMIT 1").bind(chatId).first();
-  const pendiente = last?.direction === 'in';
+  const last = await env.DB.prepare("SELECT id, direction, sender, body, transcript FROM messages WHERE chat_id = ? AND sender != 'sys' AND COALESCE(bot_node, '') != 'error_ia' ORDER BY id DESC LIMIT 1").bind(chatId).first();
+  if (equipo && chat.resolver_at && ['asesora', 'persona'].includes(chat.resolver_motivo)) {
+    await env.DB.prepare('UPDATE chats SET resolver_at = NULL, resuelto_at = ?, updated_at = ? WHERE id = ?').bind(now(), now(), chatId).run();
+  }
+  let delEquipo = '';
+  if (equipo && last?.direction === 'out' && ['ase', 'cel'].includes(last.sender)) {
+    const { results: eq } = await env.DB.prepare(
+      `SELECT body FROM messages WHERE chat_id = ?1 AND direction = 'out' AND sender IN ('ase', 'cel') AND body IS NOT NULL
+        AND id > COALESCE((SELECT MAX(id) FROM messages WHERE chat_id = ?1 AND (direction = 'in' OR sender IN ('ia', 'bot'))), 0) ORDER BY id`
+    ).bind(chatId).all();
+    const escribio = await env.DB.prepare("SELECT 1 FROM messages WHERE chat_id = ? AND direction = 'in' LIMIT 1").bind(chatId).first();
+    if (escribio) delEquipo = eq.map((m) => m.body).join(' / ');
+  }
+  const pendiente = last?.direction === 'in' || !!delEquipo;
   let flow = chat.bot_flow_id ? await loadFlow(env, chat.bot_flow_id) : null;
   if (!flow) {
     const f = await env.DB.prepare('SELECT id FROM bot_flows WHERE store_id = ? ORDER BY active DESC, id LIMIT 1').bind(store.id).first();
@@ -1813,7 +1840,10 @@ export async function seguirBot(env, ctx, store, chatId) {
   const vars = JSON.parse(chat.bot_vars || '{}');
   const cur = nodeOf(flow, chat.bot_node);
   let from;
-  if (cur && cur.type === 'send' && cur.wait && chat.bot_wait === 1) {
+  if (delEquipo) {
+    vars.__equipo = delEquipo;
+    from = (cur?.type === 'ia' ? cur : flow.graph.nodes.find((n) => n.type === 'ia'))?.id;
+  } else if (cur && cur.type === 'send' && cur.wait && chat.bot_wait === 1) {
     // Estaba esperando una respuesta (ej. la talla): se usa lo último que escribió
     vars[cur.save_to || 'respuesta'] = String(last.transcript || last.body || '');
     from = cur.next;
@@ -1822,7 +1852,7 @@ export async function seguirBot(env, ctx, store, chatId) {
     from = (cur?.type === 'ia' ? cur : flow.graph.nodes.find((n) => n.type === 'ia'))?.id;
   }
   if (!from) return { ok: true, respondio: false, motivo: 'El bot quedó activo. Responderá cuando la clienta escriba.' };
-  await env.DB.prepare('UPDATE chats SET bot_seen = MIN(COALESCE(bot_seen, 0), ?) WHERE id = ?').bind(last.id - 1, chatId).run();
+  if (!delEquipo) await env.DB.prepare('UPDATE chats SET bot_seen = MIN(COALESCE(bot_seen, 0), ?) WHERE id = ?').bind(last.id - 1, chatId).run();
   const job = runFrom(env, ctx, store, chatId, flow, from, vars, null).catch((e) => console.error('seguir', e));
   if (ctx?.waitUntil) ctx.waitUntil(job);
   else await job;
