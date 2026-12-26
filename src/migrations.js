@@ -1304,6 +1304,11 @@ export const MIGRATIONS = [
       `UPDATE bot_settings SET dias_esp = '[{"dia":"2026-12-24","horario":"de 11 a. m. a 6 p. m.","corte_h":13,"prov_corte_h":12,"agencia_hasta":16,"nota":"Nochebuena"},{"dia":"2026-12-25","cerrado":1,"agencia_cerrada":1,"nota":"Navidad"}]' WHERE dias_esp LIKE '%2026-12-24%'`,
     ],
   },
+  {
+    id: 86,
+    name: 'guias: por tierra aunque su zona vaya por aereo',
+    sql: ['ALTER TABLE orders ADD COLUMN por_tierra INTEGER'],
+  },
 ];
 
 let ready = null;

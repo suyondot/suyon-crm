@@ -39,7 +39,7 @@ async function pedidosDelDia(env, stores, dia) {
 }
 
 export async function tableroProv(env, stores, dia) {
-  const { agenciaDe, resolverAgencia, partirNombre, numerosDelChat } = await import('./crearguias.js');
+  const { agenciaDe, resolverAgencia, partirNombre, numerosDelChat, vaAereo, SIN_AEREO } = await import('./crearguias.js');
   const byId = Object.fromEntries(stores.map((s) => [s.id, s]));
   const os = await pedidosDelDia(env, stores, dia);
   const t = now();
@@ -70,6 +70,8 @@ export async function tableroProv(env, stores, dia) {
       } else {
         const ag = (await agenciaDe(env, o).catch(() => null)) || (await resolverAgencia(env, o).catch(() => null));
         if (ag) r.sede = sedeCorta(o.sede || '');
+        r.aereo = vaAereo(o, ag);
+        r.sin_aereo = r.aereo && o.guia_error === SIN_AEREO;
         if (!/^(\d{8}|\d{9,12})$/.test(dig(o.dni))) r.falta.push('DNI');
         if (!/^9\d{8}$/.test(dig(o.celular).slice(-9))) r.falta.push('celular');
         if (!partirNombre(o.nombre)) r.falta.push('nombre');

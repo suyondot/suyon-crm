@@ -200,6 +200,7 @@ const meta = http.createServer(async (req, res) => {
       if (x.recipientDoc === '43330077' && !globalThis.__vez429) { globalThis.__vez429 = 1; return { index: i, success: false, error: 'SearchRecipient failed (429): {"success":false,"message":"Demasiadas solicitudes. Intentelo de nuevo más tarde."}' }; }
       if (x.recipientDoc === '43330099' && (globalThis.__vez429b = (globalThis.__vez429b || 0) + 1) <= 3) return { index: i, success: false, error: 'SearchRecipient failed (429): Demasiadas solicitudes' };
       if (x.recipientDoc === '43330055' && body.securityCode !== '2525') return { index: i, success: true, recipientDoc: x.recipientDoc, data: { success: false, message: 'No puede usar la clave del día anterior. Puede reutilizar claves de días anteriores, excepto la de ayer.' } };
+      if (x.recipientDoc === '43330211' && String(x.destination).startsWith('0')) return { index: i, success: false, error: 'La ruta no admite envío aéreo', code: 'AIR_ROUTE_NOT_ALLOWED' };
       if (x.recipientDoc === '43330088') return { index: i, success: false, error: 'SavePerson failed (422): {"success":false,"message":"El nombre es obligatorio."}' };
       if (x.recipientDoc === '433300009') return { index: i, success: false, error: 'SearchRecipient failed (422): {"success":false,"message":"Documento de identidad no válido."}' };
       return { index: i, success: true, recipientDoc: x.recipientDoc, data: { guia: 50000000 + i, codigo: 'BKX' + i, ose_id: 900 + i, clave: body.securityCode } };
@@ -3538,6 +3539,26 @@ try {
         assert.equal(cc.resultados[0].ok, true, JSON.stringify(cc));
         const pc = (await call('GET', `/api/pedidos/${cid}`)).pedido;
         assert.match(pc.sede || '', /Juliaca/i, JSON.stringify(pc.sede));
+      }
+      // (26 dic) Selva y Arequipa: solo aéreo (destino con 0 delante), con la clave del día; el resto por tierra
+      {
+        const fa = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Iris Selva Prueba\nDNI: 43330210\nCel: 912 000 210\n\nShalom: Puno Centro\nNombre: Olga Selva Prueba\nDNI: 43330211\nCel: 912 000 211\n\nShalom: Puno Centro\nNombre: Eva Sierra Prueba\nDNI: 43330212\nCel: 912 000 212' });
+        const [a, b, d] = fa.resultados.map((x) => x.id);
+        for (const id of [a, b]) await call('PATCH', `/api/pedidos/${id}`, { sede: 'Tarapoto Jr. Tahuantinsuyo', ciudad: 'Tarapoto' });
+        const L = (await call('GET', '/api/guias-pro')).lista;
+        assert.deepEqual([a, b, d].map((id) => L.find((x) => x.order_id === id)?.aereo), [true, true, false], JSON.stringify(L.filter((x) => [a, b, d].includes(x.order_id))));
+        const n = calls.length;
+        const cr2 = (await call('POST', '/api/guias-pro/crear', { items: [a, b, d].map((order_id) => ({ order_id, store_id: sid })) })).resultados;
+        const de = (id) => cr2.find((x) => x.order_id === id);
+        const env1 = calls.slice(n).find((x) => x.path === 'shpro/account/register-bulk').body.shipments;
+        assert.deepEqual(env1.map((x) => x.destination), ['011', '011', '1']);
+        assert.ok(de(a).ok && de(a).aereo && de(a).clave === esperada, JSON.stringify(de(a)));
+        assert.ok(de(d).ok && !de(d).aereo);
+        assert.ok(!de(b).ok && /por tierra/.test(de(b).error), 'no se manda por tierra sin que alguien lo diga: ' + JSON.stringify(de(b)));
+        const v = await call('POST', '/api/guias-pro/tierra', { order_id: b, store_id: sid, tierra: true });
+        assert.equal(v.fila.aereo, false, JSON.stringify(v));
+        assert.equal((await call('POST', '/api/guias-pro/crear', { items: [{ order_id: b, store_id: sid }] })).resultados[0].ok, true);
+        assert.equal(calls.filter((x) => x.path === 'shpro/account/register-bulk').pop().body.shipments[0].destination, '11');
       }
       // DNI mal escrito: se revisa con Shalom y se arregla desde «Crear guías» sin abrir el pedido
       {

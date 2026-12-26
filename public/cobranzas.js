@@ -374,7 +374,7 @@ function panelCrear() {
       const dentro = g.tramo && i >= g.tramo[0] && i <= g.tramo[1] ? ' entra' : '';
       const arreglo = x.creando ? '' : cajaArreglo(g, x);
       return `${sep}<div class="cgrow${x.falta.length ? ' bad' : ''}${extremo}${dentro}${arreglo ? ' confix' : ''}" data-cgrow="${i}"><label class="cglab"><span class="cgn">${i + 1}</span><input type="checkbox" data-cgsel="${x.order_id}" data-cgi="${i}" ${g.sel.has(x.order_id) ? 'checked' : ''} ${x.falta.length || x.creando ? 'disabled' : ''}>
-      <span><b>${e(x.nombre || 'Sin nombre')}</b> · #${x.number} · ${e(x.tienda)}${quienDe(g, x)} · ${x.prendas} prenda${x.prendas === 1 ? '' : 's'} · <span class="${x.agendado_at < g.desde ? 'needb' : 'note'}">agendado ${e(cuando(x.agendado_at))}</span>${g.ancla === i ? ' <b class="cgtag">Desde aquí</b>' : ''}<br><small>${x.agencia ? `📍 ${e(x.agencia.name)}` : `⚠️ Agencia: «${e(x.sede || 'vacía')}»`}${x.dni ? ` · DNI ${e(x.dni)}` : ''}${x.falta.length ? ` · <b>Falta ${e(x.falta.join(', '))}</b>${arreglo ? ' 👉' : ' (corrígelo en el pedido)'}` : ''}${x.creando ? ' · creándose…' : ''}</small></span></label><button class="cgup" data-cgup="${i}" title="Marca este pedido y todos los de arriba; desmarca los de abajo">⬆️ Desde aquí</button>${arreglo}</div>`;
+      <span><b>${e(x.nombre || 'Sin nombre')}</b> · #${x.number} · ${e(x.tienda)}${quienDe(g, x)} · ${x.prendas} prenda${x.prendas === 1 ? '' : 's'} · <span class="${x.agendado_at < g.desde ? 'needb' : 'note'}">agendado ${e(cuando(x.agendado_at))}</span>${g.ancla === i ? ' <b class="cgtag">Desde aquí</b>' : ''}<br><small>${x.aereo ? '<b>✈️ Aéreo</b> · ' : x.por_tierra ? '<b>🚛 Por tierra</b> · ' : ''}${x.agencia ? `📍 ${e(x.agencia.name)}` : `⚠️ Agencia: «${e(x.sede || 'vacía')}»`}${x.dni ? ` · DNI ${e(x.dni)}` : ''}${x.falta.length ? ` · <b>Falta ${e(x.falta.join(', '))}</b>${arreglo ? ' 👉' : ' (corrígelo en el pedido)'}` : ''}${x.creando ? ' · creándose…' : ''}</small></span></label><button class="cgup" data-cgup="${i}" title="Marca este pedido y todos los de arriba; desmarca los de abajo">⬆️ Desde aquí</button>${(x.aereo || x.por_tierra) && !x.creando ? `<button class="cgup" data-cgvia="${x.order_id}">${x.aereo ? '🚛 Cambiar a tierra' : '✈️ Volver a aéreo'}</button>` : ''}${arreglo}</div>`;
     }).join('')}</div>` : '<p>No hay pedidos agendados (Validado) sin guía.</p>'}
     ${g.lista.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="iconbtn btn-solid" data-cgcrear ${n ? '' : 'disabled'}>Crear ${n} guía${n === 1 ? '' : 's'}</button><button class="iconbtn sm" data-cgtodo>${n ? 'Quitar todas' : 'Elegir todas'}</button></div>` : ''}
   </div>`;
@@ -1236,6 +1236,16 @@ function draw(content) {
     }
     const ct = ev.target.closest('[data-cgcta]');
     if (ct) return elegirCuenta(content, Number(ct.dataset.cgcta));
+    // ✈️/🚛 Selva y Arequipa salen por aéreo; aquí se puede cambiar un pedido
+    const via = ev.target.closest('[data-cgvia]');
+    if (via) {
+      const x = CB.cg.lista.find((y) => y.order_id === Number(via.dataset.cgvia));
+      if (!x || (x.aereo && !confirm(`¿Mandar el pedido #${x.number} de ${x.nombre || ''} por TIERRA? Puede demorar varios días más.`))) return;
+      via.disabled = true;
+      return H.api('POST', '/guias-pro/tierra', { order_id: x.order_id, store_id: x.store_id, tierra: x.aereo })
+        .then((r) => (Object.assign(x, r.fila), drawCg(content)))
+        .catch((er) => ((via.disabled = false), H.toast(er.message)));
+    }
     // ✏️ Arreglar el DNI al costado
     const rv = ev.target.closest('[data-cgrev]');
     if (rv) return revisarDni(content, Number(rv.dataset.cgrev));

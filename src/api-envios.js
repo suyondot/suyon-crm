@@ -759,6 +759,22 @@ r.post('/guias-pro/dni-parecido', async (c) => {
   const sug = o.chat_id ? await numerosDelChat(c.env, o.chat_id, o).catch(() => null) : null;
   return c.json(await dniParecidos(c.env, st.company_id, o, sug?.dni || []));
 });
+// ✈️/🚛 Pedido de la selva o Arequipa que alguien decide mandar por tierra (o de vuelta por aéreo)
+r.post('/guias-pro/tierra', async (c) => {
+  const u = await requireUser(c);
+  const todas = await tiendasGuias(c);
+  const b = await body(c);
+  const st = todas.find((s) => s.id === Number(b.store_id));
+  if (!st) fail(404, 'No encontré esa tienda.');
+  let o = await pedidoParaGuia(c.env, Number(b.order_id), st.id);
+  if (!o || o.modo !== 'agencia') fail(404, 'No encontré ese pedido de agencia.');
+  if (o.guia) fail(400, `El pedido #${o.number} ya tiene guía.`);
+  await c.env.DB.prepare('UPDATE orders SET por_tierra = ?, guia_error = NULL, guia_error_at = NULL WHERE id = ?').bind(b.tierra ? 1 : null, o.id).run();
+  await addEvent(c.env, o.id, 'edicion', b.tierra ? '🚛 Su guía sale por TIERRA (lo eligió el equipo)' : '✈️ Su guía sale por AÉREO', u.id);
+  o = await pedidoParaGuia(c.env, o.id, st.id);
+  await bump(c.env, st.id);
+  return c.json({ ok: true, fila: { ...(await filaCrear(c.env, o, st.name)), company_id: st.company_id } });
+});
 // Buscar agencias de Shalom para arreglar la sede de un pedido (✏️ en Crear guías)
 r.get('/guias-pro/agencias', async (c) => {
   await requireUser(c);

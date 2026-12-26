@@ -129,7 +129,7 @@ function filaHtml(x, arreglar, elegir = false) {
     <div class="empinfo">
       <div><b>#${x.number} ${e(x.nombre || '—')}</b> <span class="muted">· ${e(x.tienda)}</span></div>
       <div class="muted">${x.courier === 'olva' ? 'Olva' : 'Shalom'}: ${e(x.sede || '—')} · DNI ${e(x.dni || '—')} · ${e(x.celular || '—')}</div>
-      <div><span class="dtag" style="border-color:${es[1]};color:${es[1]}">${es[0]}</span>${x.guia ? ` <span class="dtag">🧾 ${e(x.guia)}</span>` : ''}</div>
+      <div><span class="dtag" style="border-color:${es[1]};color:${es[1]}">${es[0]}</span>${x.guia ? ` <span class="dtag">🧾 ${e(x.guia)}</span>` : ''}${x.aereo ? ' <span class="dtag">✈️ Aéreo</span>' : ''}</div>
       ${x.motivo ? `<div class="empmot">${e(x.motivo)}</div>` : ''}
     </div>
     <div class="empbtns">
@@ -143,7 +143,7 @@ function filaHtml(x, arreglar, elegir = false) {
 }
 
 function cajaArreglo(x, fx) {
-  const pideAg = x.falta.includes('agencia');
+  const pideAg = x.falta.includes('agencia') || x.sin_aereo;
   const pideDni = x.falta.includes('DNI') || /dni|document|reniec|destinatario|persona/i.test(x.motivo);
   const chips = (arr, k) => (arr || []).map((n) => `<button class="chip" data-esug="${x.order_id}:${k}:${n}">${n}</button>`).join('');
   return `<div class="empfix">
@@ -158,6 +158,7 @@ function cajaArreglo(x, fx) {
     ${fx.msg ? `<div class="empmsg">${fx.msg}</div>` : ''}
     <div class="empfixbtns">
       ${pideDni || dig(fx.dni ?? x.dni).length === 8 ? `<button class="iconbtn sm" data-erev="${x.order_id}">🔎 ¿De quién es el DNI?</button><button class="iconbtn sm" data-epar="${x.order_id}">🔁 Buscar DNI parecido</button>` : ''}
+      ${x.sin_aereo ? `<button class="iconbtn sm" data-etierra="${x.order_id}">🚛 Registrar por tierra</button>` : ''}
       <button class="iconbtn sm btn-solid" data-eok="${x.order_id}">✅ Guardar y registrar</button>
     </div>
   </div>`;
@@ -237,6 +238,18 @@ function bind() {
         await H.api('POST', '/despacho/marcar', { order_id, store_id, estado, nota });
         return cargar(true);
       } catch (er) {
+        return H.toast(er.message);
+      }
+    }
+    if (t.dataset.etierra) {
+      const x = filaDe(t.dataset.etierra);
+      if (!x || !confirm(`¿Registrar el pedido #${x.number} de ${x.nombre} por TIERRA? Puede demorar varios días más.`)) return;
+      t.disabled = true;
+      try {
+        await H.api('POST', '/guias-pro/tierra', { order_id: x.order_id, store_id: x.store_id, tierra: true });
+        return await registrar([x]);
+      } catch (er) {
+        t.disabled = false;
         return H.toast(er.message);
       }
     }
