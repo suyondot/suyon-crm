@@ -4,7 +4,7 @@
 // por el chat). Lima no se revisa. Así «Crear guías» sale sin tener que corregir uno por uno.
 import { now, fail, armarSede, sedeCorta, clip } from './util.js';
 import { draftFromChat, varsFromForm, addEvent } from './orders.js';
-import { agenciaDe, partirNombre, numerosDelChat, buscarAgenciasFlex, agenciaCorta } from './crearguias.js';
+import { agenciaDe, partirNombre, numerosDelChat, buscarAgenciasFlex, agenciaCorta, corregir } from './crearguias.js';
 import { matchAgency } from './shalom.js';
 import { aplicarFix } from './agendar.js';
 
@@ -63,14 +63,21 @@ export async function faltaProv(env, d) {
 }
 
 // ¿Se puede agendar en provincia? { ok } o { ok:false, falta, datos, sugerencias, ag_sug }
-export async function revisarProvincia(env, store, chat) {
+// `cour` = el courier que la asesora tiene elegido en la ventanita (para sugerir las agencias de ese)
+export async function revisarProvincia(env, store, chat, cour) {
   const d = await datosDe(env, store, chat);
   if (d.ya) return { ok: true };
   const falta = await faltaProv(env, d);
   if (!falta.length) return { ok: true };
   const out = { ok: false, falta, datos: { ...d, celular: dig(d.celular).slice(-9) }, shopify: store.canal === 'shopify' };
   if (falta.includes('dni') || falta.includes('celular')) out.sugerencias = await numerosDelChat(env, chat.id, d).catch(() => null);
-  if (falta.includes('agencia') && d.courier !== 'olva') out.ag_sug = (await buscarAgenciasFlex(env, d.sede, d.ciudad, 8).catch(() => [])).map(agenciaCorta);
+  if (falta.includes('agencia')) {
+    out.ag_courier = cour === 'olva' || cour === 'shalom' ? cour : d.courier === 'olva' ? 'olva' : 'shalom';
+    if (out.ag_courier === 'olva') {
+      out.ag_sug = await buscarOlva(env, d.sede, 8).catch(() => []);
+      if (!out.ag_sug.length && d.ciudad) out.ag_sug = await buscarOlva(env, d.ciudad, 8).catch(() => []);
+    } else out.ag_sug = (await buscarAgenciasFlex(env, d.sede, d.ciudad, 8).catch(() => [])).map(agenciaCorta);
+  }
   return out;
 }
 
@@ -120,13 +127,26 @@ export async function guardarDatosProv(env, store, chat, b, userId) {
       await addEvent(env, o.id, 'edicion', `Completó antes de agendar: ${keys.map((k) => `${nom[k]} (${o[k] || 'vacío'} → ${set[k]})`).join(', ')}`, userId);
     }
   }
-  return revisarProvincia(env, store, { ...chat, bot_vars: JSON.stringify(vars) });
+  return revisarProvincia(env, store, { ...chat, bot_vars: JSON.stringify(vars) }, b.courier);
 }
 
-// Buscar agencias de Olva por texto (la de Shalom usa buscarAgenciasFlex)
+// Buscar agencias de Olva por texto (la de Shalom usa buscarAgenciasFlex). Primero las que tienen todas las palabras; si
+// ninguna las tiene todas («Bagua Capital»: Olva la llama «Bagua Chica»), las que más se parecen, con faltas corregidas.
+const APODOS = [[/\bbagua\s+(la\s+)?capital\b/g, 'bagua chica']]; // cómo le dice la gente → cómo figura en Olva
 export async function buscarOlva(env, q, limit = 30) {
-  const w = nrm(q).split(/[^a-z0-9]+/).filter((x) => x.length >= 3);
+  let t = nrm(q);
+  let apodo = false;
+  for (const [re, x] of APODOS) t = t.replace(re, () => ((apodo = true), x));
+  const w = [...new Set(t.split(/[^a-z0-9]+/).filter((x) => x.length >= 3 && x !== 'olva'))];
   if (!w.length) return [];
-  const { results } = await env.DB.prepare(`SELECT id, dep, prov, dist, name, address FROM olva_agencies WHERE ${w.map(() => 'search LIKE ?').join(' AND ')} LIMIT ?`).bind(...w.map((x) => `%${x}%`), limit).all();
-  return results.map((a) => ({ id: a.id, sede: armarSede(a.name, a.dist || a.prov, a.dep), lugar: [a.dist, a.prov, a.dep].filter(Boolean).join(', '), address: a.address || '' }));
+  const { results } = await env.DB.prepare('SELECT id, dep, prov, dist, name, address, search FROM olva_agencies').all();
+  const filas = results.map((r) => ({ r, s: nrm(r.search), lugar: nrm(`${r.name} ${r.dist} ${r.prov}`) }));
+  let hits = filas.filter((f) => w.every((x) => f.s.includes(x)));
+  if (!hits.length || apodo) {
+    const vocab = [...new Set(filas.flatMap((f) => f.lugar.split(/[^a-z0-9]+/)).filter((x) => x.length >= 4))];
+    const ws = w.map((x) => corregir(x, { vocab }));
+    const punt = (f) => ws.reduce((a, x) => a + (new RegExp(`\\b${x}\\b`).test(f.lugar) ? 3 : 0), 0);
+    hits = filas.map((f) => ({ ...f, p: punt(f) })).filter((f) => f.p).sort((a, b) => b.p - a.p);
+  }
+  return hits.slice(0, limit).map(({ r }) => ({ id: r.id, sede: armarSede(r.name, r.dist || r.prov, r.dep), lugar: [r.dist, r.prov, r.dep].filter(Boolean).join(', '), address: r.address || '' }));
 }

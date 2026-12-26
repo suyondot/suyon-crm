@@ -8,7 +8,8 @@ export function completarProvincia(H, chatId, rv, opts = {}) {
     let r = rv;
     let elegida = null; // { id, sede, courier }
     let courier = r.datos?.courier === 'olva' ? 'olva' : 'shalom';
-    let agencias = r.ag_sug || [];
+    let agencias = (r.ag_courier || 'shalom') === courier ? r.ag_sug || [] : [];
+    let q0 = null; // lo que se escribió en el buscador
     const ov = document.createElement('div');
     ov.className = 'cpov';
     document.body.appendChild(ov);
@@ -51,7 +52,8 @@ export function completarProvincia(H, chatId, rv, opts = {}) {
           <div class="seg cpseg"><button data-cour="shalom" aria-pressed="${courier === 'shalom'}">Shalom</button><button data-cour="olva" aria-pressed="${courier === 'olva'}">Olva</button></div>
           ${d.sede || d.ciudad ? `<small class="muted">Escribió: ${e([d.sede, d.ciudad].filter(Boolean).join(' · '))}</small>` : ''}
           ${elegida ? `<div class="cpok">📍 ${e(elegida.sede)}</div>` : f.includes('agencia') ? '' : `<div class="cpok">✅ ${e(d.sede)}</div>`}
-          <span class="cprow"><input data-q placeholder="Busca por ciudad, distrito o dirección" value="${e(d.ciudad || '')}"><button class="iconbtn sm" data-buscar>🔎 Buscar</button></span>
+          <span class="cprow"><input data-q placeholder="Busca por ciudad, distrito o dirección" value="${e(q0 ?? (d.ciudad || d.sede || ''))}"><button class="iconbtn sm" data-buscar>🔎 Buscar</button></span>
+          ${agencias.length && !elegida ? '<small class="cpnote">👇 Toca la agencia correcta</small>' : ''}
           <div class="cpags">${agencias.map((a) => `<button class="cpag ${elegida?.id === a.id ? 'on' : ''}" data-ag="${a.id}"><b>${e(a.sede)}</b><small>${e([a.address, a.lugar].filter(Boolean).join(' · '))}</small></button>`).join('')}</div>
         </div>
         <div class="cpbtns">
@@ -65,16 +67,19 @@ export function completarProvincia(H, chatId, rv, opts = {}) {
     const buscar = async () => {
       const q = ov.querySelector('[data-q]')?.value.trim();
       if (!q) return;
+      q0 = q;
+      const cq = courier;
       const box = ov.querySelector('.cpags');
       box.innerHTML = '<span class="spin"></span>';
       try {
-        agencias = (await H.api('GET', `/agencias-buscar?courier=${courier}&q=${encodeURIComponent(q)}`)).agencias;
+        const res = (await H.api('GET', `/agencias-buscar?courier=${cq}&q=${encodeURIComponent(q)}`)).agencias;
+        if (cq !== courier) return; // cambió de courier mientras buscaba
+        agencias = res;
         if (!agencias.length) box.innerHTML = '<small class="muted">No encontré agencias con eso. Prueba solo con la ciudad o el distrito.</small>';
         else {
           const keep = { nombre: val('nombre'), dni: val('dni'), celular: val('celular') };
           r.datos = { ...r.datos, ...keep };
           pintar();
-          ov.querySelector('[data-q]').value = q;
         }
       } catch (er) {
         box.innerHTML = `<small class="muted">${e(er.message)}</small>`;
@@ -94,7 +99,9 @@ export function completarProvincia(H, chatId, rv, opts = {}) {
         agencias = [];
         elegida = null;
         r.datos = { ...r.datos, nombre: val('nombre'), dni: val('dni'), celular: val('celular') };
-        return pintar();
+        q0 = ov.querySelector('[data-q]')?.value ?? q0;
+        pintar();
+        return buscar(); // las agencias de ese courier salen solas
       }
       if (t.hasAttribute('data-buscar')) return buscar();
       if (t.dataset.ag) {
@@ -127,16 +134,23 @@ export function completarProvincia(H, chatId, rv, opts = {}) {
       }
       if (t.hasAttribute('data-bot')) return cerrar('pedir');
       if (t.hasAttribute('data-guardar')) {
-        const b = { nombre: val('nombre'), dni: val('dni'), celular: val('celular'), un_apellido: ov.querySelector('[data-f="un"]')?.checked || false };
+        const b = { nombre: val('nombre'), dni: val('dni'), celular: val('celular'), un_apellido: ov.querySelector('[data-f="un"]')?.checked || false, courier };
         if (elegida) b[elegida.courier === 'olva' ? 'olva' : 'agencia'] = elegida.id;
+        q0 = ov.querySelector('[data-q]')?.value ?? q0;
+        // Cambió de courier pero no tocó ninguna agencia: no se agenda con la del otro courier
+        if (!elegida && courier !== (r.datos?.courier === 'olva' ? 'olva' : 'shalom')) {
+          r.datos = { ...r.datos, nombre: b.nombre, dni: b.dni, celular: b.celular };
+          pintar(`Toca la agencia ${courier === 'olva' ? 'Olva' : 'Shalom'} en la lista de abajo y vuelve a guardar.`);
+          return agencias.length ? null : buscar();
+        }
         t.disabled = true;
         t.textContent = '⏳ Guardando…';
         try {
           r = await H.api('POST', `/chats/${chatId}/datos-provincia`, b);
           if (r.ok) return cerrar('ok');
           elegida = null;
-          agencias = r.ag_sug || agencias;
-          pintar(`Todavía falta: ${(r.falta || []).map((k) => NOM[k]).join(', ')}.`);
+          if (r.ag_sug?.length && r.ag_courier === courier) agencias = r.ag_sug;
+          pintar(`Todavía falta: ${(r.falta || []).map((k) => NOM[k]).join(', ')}.${falta().includes('agencia') ? (agencias.length ? ' Toca la correcta en la lista de abajo.' : ' Búscala por ciudad o distrito y tócala.') : ''}`);
         } catch (er) {
           r.datos = { ...r.datos, nombre: b.nombre, dni: b.dni, celular: b.celular };
           pintar(er.message);

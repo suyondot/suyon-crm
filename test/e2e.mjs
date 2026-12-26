@@ -172,6 +172,8 @@ const meta = http.createServer(async (req, res) => {
     const data = [
       { office_id: '900', nombres: 'TIENDA OLVA ILAVE - JR. HUANCANE 120', tipo: 'TIENDAS', direccion: 'JR. HUANCANE 120', lat: '-16.0860', lng: '-69.6390', department: 'PUNO', province: 'EL COLLAO', district: 'ILAVE', horario: hor },
       { office_id: '901', nombres: 'TIENDA JULIACA - AV. LOS INCAS 300', tipo: 'TIENDAS', direccion: 'AV. LOS INCAS 300', lat: '-15.4990', lng: '-70.1300', department: 'PUNO', province: 'SAN ROMAN', district: 'JULIACA', horario: hor },
+      { office_id: '902', nombres: 'TIENDA BAGUA CHICA - PJ. ALFONSO UGARTE 171', tipo: 'TIENDAS', direccion: 'PJ ALFONSO UGARTE NRO 171', lat: '-5.6390', lng: '-78.5310', department: 'AMAZONAS', province: 'BAGUA', district: 'BAGUA', horario: hor },
+      { office_id: '903', nombres: 'TIENDA AMAZONAS BAGUA GRANDE - JR. MESONES MURO 394', tipo: 'TIENDAS', direccion: 'JR MESONES MURO 394', lat: '-5.7560', lng: '-78.4410', department: 'AMAZONAS', province: 'UTCUBAMBA', district: 'BAGUA GRANDE', horario: hor },
       ...Array.from({ length: 25 }, (_, i) => ({ office_id: String(1000 + i), nombres: `AGENTE OLVA X${i} - BOTICA ${i}`, tipo: 'AGENTES', direccion: `CALLE ${i}`, lat: '-12.0', lng: '-77.0', department: 'AMAZONAS', province: 'CHACHAPOYAS', district: 'CHACHAPOYAS', horario: hor })),
     ];
     return json(200, { success: true, data });
@@ -3229,8 +3231,8 @@ try {
     assert.equal(sm.chat.vars.distrito, 'Juliaca');
     // Olva: se traen de su página pública; el bot las ofrece solo si ella pide Olva o si en su lugar no hay Shalom
     const ov = await call('POST', '/api/admin/olva/agencias');
-    assert.equal(ov.total, 27, JSON.stringify(ov));
-    assert.equal((await call('GET', '/api/admin/shalom')).olva.total, 27);
+    assert.equal(ov.total, 29, JSON.stringify(ov));
+    assert.equal((await call('GET', '/api/admin/shalom')).olva.total, 29);
     await call('POST', `/api/stores/${sid}/sim/reset`, { flow_id: fl.id });
     sm = await call('POST', `/api/stores/${sid}/sim/send`, { text: 'hola' });
     await conDatos(sm);
@@ -3989,6 +3991,25 @@ try {
     const fx = await call('POST', `/api/chats/${ch2.id}/datos-provincia`, { nombre: 'Rosa Quispe Mamani', agencia: ags[0].id });
     assert.equal(fx.ok, true, JSON.stringify(fx));
     assert.equal((await call('GET', `/api/pedidos/${np.pedido.id}`)).pedido.sede, ags[0].sede);
+    // Olva: «Bagua Capital» no figura con ese nombre (es «Bagua Chica») → sale sugerida primero y con tocarla queda
+    await call('POST', '/api/admin/olva/agencias');
+    await call('PATCH', `/api/pedidos/${np.pedido.id}`, { courier: 'olva', sede: 'Bagua Capital', ciudad: 'Bagua Capital' });
+    const rb = await call('PUT', `/api/chats/${ch2.id}/labels/${prov.id}`);
+    assert.deepEqual(rb.revisar?.falta, ['agencia'], JSON.stringify(rb));
+    assert.equal(rb.revisar.ag_courier, 'olva');
+    assert.match(rb.revisar.ag_sug[0].sede, /Bagua Chica/);
+    const bo = async (q) => (await call('GET', `/api/agencias-buscar?courier=olva&q=${encodeURIComponent(q)}`)).agencias.map((x) => x.sede);
+    assert.match((await bo('Bagua Capital'))[0], /Bagua Chica/);
+    assert.equal((await bo('Bagua')).length, 2);
+    assert.match((await bo('Olva Juliaka centro'))[0], /Juliaca/);
+    assert.deepEqual(await bo('Zzzzzz'), []);
+    const sh = await call('POST', `/api/chats/${ch2.id}/datos-provincia`, { courier: 'shalom' });
+    assert.equal(sh.ag_courier, 'shalom', 'sugiere las del courier elegido');
+    const fb = await call('POST', `/api/chats/${ch2.id}/datos-provincia`, { courier: 'olva', olva: rb.revisar.ag_sug[0].id });
+    assert.equal(fb.ok, true, JSON.stringify(fb));
+    const pb = (await call('GET', `/api/pedidos/${np.pedido.id}`)).pedido;
+    assert.equal(pb.courier, 'olva');
+    assert.match(pb.sede, /Bagua Chica/);
     const r3 = await call('PUT', `/api/chats/${ch2.id}/labels/${prov.id}`);
     assert.equal(r3.pedido?.estado, 'validado', JSON.stringify(r3));
     assert.equal((await call('GET', `/api/pedidos/${np.pedido.id}`)).pedido.status, 'validado');

@@ -252,7 +252,7 @@ async function indiceAgencias(env) {
   IDX = { rows, items, vocab: [...vocab] };
   return IDX;
 }
-function corregir(w, I) {
+export function corregir(w, I) {
   if (w.length < 4 || I.vocab.includes(w)) return w;
   let best = null;
   let bd = w.length >= 7 ? 2 : 1;
