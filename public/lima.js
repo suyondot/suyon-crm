@@ -1049,19 +1049,47 @@ function textoRuta(x, i) {
   ].filter(Boolean).join('\n');
 }
 const rutaKey = (motoId) => `scrm:ruta:${M.dia}:${motoId}`;
+// (26 dic) Orden para copiar plantillas: NO es alfabético (el Excel, la hoja y la planilla sí). Cada pedido recibe su número
+// una sola vez, por orden de asignación al motorizado; el que entra después sigue la secuencia (21, 22…) al final.
+// `prev` = lo guardado {n: {order_id: número}, max}; la primera vez, los ya copiados conservan los primeros números.
+export function numerarRuta(ys, prev, hechos = new Set()) {
+  const n = {};
+  let max = prev?.max || 0;
+  for (const x of ys) if (prev?.n?.[x.order_id]) n[x.order_id] = prev.n[x.order_id];
+  const llegada = (a, b) => (a.viaje_at || 0) - (b.viaje_at || 0) || a.order_id - b.order_id;
+  const nuevos = ys.filter((x) => !n[x.order_id]);
+  const antes = prev ? [] : nuevos.filter((x) => hechos.has(x.order_id)).sort(porDistrito);
+  for (const x of [...antes, ...nuevos.filter((y) => !antes.includes(y)).sort(llegada)]) n[x.order_id] = ++max;
+  return { n, max };
+}
+const leerLS = (k) => {
+  try {
+    return JSON.parse(localStorage.getItem(k) || 'null');
+  } catch {
+    return null;
+  }
+};
+function ordenRuta(motoId) {
+  const ys = M.data.filas.filter((x) => x.moto_id === motoId && x.status !== 'cancelado');
+  const hechos = new Set(leerLS(rutaKey(motoId)) || []);
+  const k = `${rutaKey(motoId)}:n`;
+  const o = numerarRuta(ys, leerLS(k), hechos);
+  if (ys.length) {
+    try {
+      localStorage.setItem(k, JSON.stringify(o));
+    } catch {}
+  }
+  return { hechos, ys: ys.map((x) => ({ ...x, num: o.n[x.order_id] })).sort((a, b) => a.num - b.num) };
+}
 function rutaMoto(motoId) {
   const m = motoDe(motoId);
-  const ys = M.data.filas.filter((x) => x.moto_id === motoId && x.status !== 'cancelado').sort(porDistrito);
+  let { ys, hechos } = ordenRuta(motoId);
   if (!ys.length) return H.toast(`${m?.nombre || 'Ese motorizado'} todavía no tiene pedidos este día.`);
-  let hechos = new Set();
-  try {
-    hechos = new Set(JSON.parse(localStorage.getItem(rutaKey(motoId)) || '[]'));
-  } catch {}
   const total = ys.reduce((s, x) => s + x.cobrar, 0);
   const cab = `🛵 *Ruta ${m?.nombre || ''}* · ${nomDia(M.dia)} · ${ys.length} pedidos · cobrar ${sol(total)}`;
-  const txts = ys.map((x, i) => textoRuta(x, i + 1));
+  const txts = ys.map((x) => textoRuta(x, x.num));
   H.modal(`<h3 style="margin:0 0 4px">🛵 Ruta ${e(m?.nombre || '')} · ${e(nomDia(M.dia))}</h3>
-    <p class="note" style="margin:0 0 8px">${ys.length} pedidos · cobrar <b>${sol(total)}</b>. Toca «📋 Copiar» en cada casillero y pégalo en el grupo de ${e(m?.nombre || 'tu motorizado')}. Los que ya copiaste quedan en verde.</p>
+    <p class="note" style="margin:0 0 8px">${ys.length} pedidos · cobrar <b>${sol(total)}</b>. Toca «📋 Copiar» en cada casillero y pégalo en el grupo de ${e(m?.nombre || 'tu motorizado')}. Los que ya copiaste quedan en verde y los pedidos nuevos salen al final.</p>
     <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px"><button class="iconbtn sm" data-rcab>📋 Copiar el encabezado</button><button class="iconbtn sm" data-rall>📋 Copiar todo junto</button><button class="iconbtn sm" data-rreset>↺ Desmarcar copiados</button></div>
     <div class="rutalist" style="display:flex;flex-direction:column;gap:8px;max-height:62vh;overflow:auto">
       ${ys.map((x, i) => `<div class="rutacard" data-ri="${i}" style="border:1px solid var(--line,#ddd);border-radius:10px;padding:8px 10px;background:${hechos.has(x.order_id) ? 'rgba(46,158,94,.18)' : 'var(--surface)'}">
@@ -1069,6 +1097,10 @@ function rutaMoto(motoId) {
         <button class="send" data-rcopy="${i}" style="padding:6px 12px">${hechos.has(x.order_id) ? '✅ Copiado · copiar otra vez' : '📋 Copiar'}</button></div>`).join('')}
     </div>`);
   const box = document.querySelector('#layer .modal');
+  // Si ya copiaste algunos, la lista abre en el primero que falta
+  const falta = ys.findIndex((x) => !hechos.has(x.order_id));
+  const lista = box?.querySelector('.rutalist');
+  if (falta > 0 && lista) lista.scrollTop = lista.children[falta].getBoundingClientRect().top - lista.getBoundingClientRect().top;
   const copiar = async (txt) => {
     try {
       await navigator.clipboard.writeText(txt);
@@ -1109,10 +1141,10 @@ function rutaMoto(motoId) {
 
 function copiarLista(motoId) {
   const m = motoDe(motoId);
-  const ys = M.data.filas.filter((x) => x.moto_id === motoId && x.status !== 'cancelado');
+  const { ys } = ordenRuta(motoId);
   const total = ys.reduce((s, x) => s + x.cobrar, 0);
   const txt = [`🛵 ${m?.nombre || ''} · ${nomDia(M.dia)} · ${ys.length} pedidos · cobrar ${sol(total)}`, '']
-    .concat(ys.map((x, i) => [`${i + 1}) #${x.number} ${x.nombre} ${x.apellido}`.trim(), `📍 ${x.distrito}${x.direccion ? ` · ${x.direccion}` : ''}${x.referencia ? ` (${x.referencia})` : ''}`, x.celular ? `📱 ${x.celular}` : '', `🛍️ ${x.pedido}`, `💰 Cobrar ${sol(x.cobrar)}`, ''].filter((l, j) => l || j === 5).join('\n')))
+    .concat(ys.map((x) => [`${x.num}) #${x.number} ${x.nombre} ${x.apellido}`.trim(), `📍 ${x.distrito}${x.direccion ? ` · ${x.direccion}` : ''}${x.referencia ? ` (${x.referencia})` : ''}`, x.celular ? `📱 ${x.celular}` : '', `🛍️ ${x.pedido}`, `💰 Cobrar ${sol(x.cobrar)}`, ''].filter((l, j) => l || j === 5).join('\n')))
     .join('\n');
   navigator.clipboard?.writeText(txt).then(() => H.toast(`📋 Lista de ${m?.nombre || ''} copiada`), () => prompt('Copia la lista:', txt));
 }
