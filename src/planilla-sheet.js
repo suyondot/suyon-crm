@@ -4,7 +4,7 @@
 // arma la pestaña del día solo. Control Total no guarda ninguna clave de Google: la hoja es la que pregunta.
 import { now, localDay } from './util.js';
 import { grupoDe } from './shalompro.js';
-import { loteLima, impresasLima, listaMotos } from './motorizados.js';
+import { loteLima, impresasLima, listaMotos, ajustes } from './motorizados.js';
 import { codigoEmpaque } from './empaque.js';
 import { cfgOf, addEvent } from './orders.js';
 
@@ -98,7 +98,17 @@ export async function datosSheet(env, companyId, dia) {
     agendados,
     quitados: await quitadosDe(env, stores, dia, new Set(filas.map((x) => x.order_id))),
     motos_nombres: motos.filter((m) => m.activo).map((m) => m.nombre),
+    // (25 dic, pedido de Jordan) Los domingos no hay envíos: el día va vacío y la hoja no crea su pestaña. Imprimir
+    // etiquetas o quitar un ✅ LIMA en domingo la creaba. Lo agendado sale en la pestaña de su día de reparto.
+    ...((await sinReparto(env, stores, dia)) ? { sin_reparto: true, motos: [], sin_moto: [], por_despachar: [], no_salen: [], impresos: 0, agendados: [], quitados: [] } : {}),
   };
+}
+
+// Domingo, si ninguna tienda del grupo entrega los domingos (bot_settings.entrega_dom)
+async function sinReparto(env, stores, dia) {
+  if (new Date(`${dia}T12:00:00-05:00`).getUTCDay() !== 0) return false;
+  const aj = await ajustes(env, stores.map((s) => s.id));
+  return !Object.values(aj).some((x) => x.entrega_dom);
 }
 
 // 🚫 Pedidos de Lima a los que la asesora les quitó el ✅ LIMA (de dos días antes hasta ese día): no van

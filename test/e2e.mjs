@@ -1996,6 +1996,16 @@ try {
     assert.ok(pl.titulo && Array.isArray(pl.motos), JSON.stringify(pl).slice(0, 300));
     assert.ok(pl.otro_dia.some((g) => g.filas.some((x) => x.id === p.id)), JSON.stringify(pl.otro_dia));
     assert.equal((await fetch(`${BASE}${camino.replace(/[a-z0-9]+$/, 'x'.repeat(20))}`)).status, 403);
+    // Domingo sin reparto: el día va vacío para que la hoja no cree su pestaña
+    {
+      let t = Date.parse(`${hoyK}T12:00:00-05:00`);
+      while (new Date(t).getUTCDay() !== 0) t += 864e5;
+      const dom = await (await fetch(`${BASE}${camino}?dia=${new Date(t).toISOString().slice(0, 10)}`)).json();
+      assert.ok(dom.sin_reparto && /^DOMINGO/.test(dom.titulo), JSON.stringify(dom).slice(0, 300));
+      assert.ok(!dom.motos.some((g) => g.filas.length) && !dom.sin_moto.length && !dom.impresos && !dom.agendados.length && !dom.quitados.length);
+      const lun = await (await fetch(`${BASE}${camino}?dia=${new Date(t + 864e5).toISOString().slice(0, 10)}`)).json();
+      assert.ok(!lun.sin_reparto, 'el lunes sí sale');
+    }
     // La hoja muestra los AGENDADOS con su estado de empaque y desde la hoja se elige el motorizado
     {
       const mh = await call('POST', '/api/motos', { nombre: 'Hoja Prueba' });
