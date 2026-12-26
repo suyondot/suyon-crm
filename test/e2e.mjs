@@ -201,12 +201,15 @@ const meta = http.createServer(async (req, res) => {
       if (x.recipientDoc === '43330099' && (globalThis.__vez429b = (globalThis.__vez429b || 0) + 1) <= 3) return { index: i, success: false, error: 'SearchRecipient failed (429): Demasiadas solicitudes' };
       if (x.recipientDoc === '43330055' && body.securityCode !== '2525') return { index: i, success: true, recipientDoc: x.recipientDoc, data: { success: false, message: 'No puede usar la clave del día anterior. Puede reutilizar claves de días anteriores, excepto la de ayer.' } };
       if (x.recipientDoc === '43330211' && String(x.destination).startsWith('0')) return { index: i, success: false, error: 'La ruta no admite envío aéreo', code: 'AIR_ROUTE_NOT_ALLOWED' };
+      // 43330301: se corta la conexión pero Shalom SÍ la creó · 43330302: se corta y NO la creó (la 2.ª vez sale)
+      if (x.recipientDoc === '43330301') { globalThis.__cortes = (globalThis.__cortes || 0) + 1; (globalThis.__pendObj ||= []).push({ guideNumber: '53000001', code: 'CRT1', serviceOrderIdEmpresarial: 9301, receiver: { document: '43330301' }, msg: '' }); return { index: i, success: false, error: 'La conexión con Shalom se cortó al crear la guía y no sabemos si quedó registrada.' }; }
+      if (x.recipientDoc === '43330302' && !globalThis.__corte2) { globalThis.__corte2 = 1; return { index: i, success: false, error: 'La conexión con Shalom se cortó al crear la guía y no sabemos si quedó registrada.' }; }
       if (x.recipientDoc === '43330088') return { index: i, success: false, error: 'SavePerson failed (422): {"success":false,"message":"El nombre es obligatorio."}' };
       if (x.recipientDoc === '433300009') return { index: i, success: false, error: 'SearchRecipient failed (422): {"success":false,"message":"Documento de identidad no válido."}' };
       if (x.recipientDoc === '43330213') { const k = (globalThis.__tula = (globalThis.__tula || 0) + 1); return { index: i, success: true, recipientDoc: x.recipientDoc, data: { guia: 52000000 + k, codigo: 'TUL', ose_id: 9200 + k, clave: body.securityCode } }; } // todavía en origen: no se mueve
       return { index: i, success: true, recipientDoc: x.recipientDoc, data: { guia: 50000000 + i, codigo: 'BKX' + i, ose_id: 900 + i, clave: body.securityCode } };
     }) });
-    if (p === 'shpro/account/pending-shipments') return req.method === 'DELETE' ? json(200, { success: true }) : json(200, { success: true, data: { guias: (globalThis.__pend || []).map((guia) => ({ guia })) } });
+    if (p === 'shpro/account/pending-shipments') return req.method === 'DELETE' ? json(200, { success: true }) : json(200, { success: true, data: { guias: [...(globalThis.__pend || []).map((guia) => ({ guia })), ...(globalThis.__pendObj || [])] } });
     if (p === 'shpro/account/tracking-list') {
       // Guía hecha a mano en el mostrador (no está en ningún pedido): la clienta del DNI 43339966
       const d = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 19).replace('T', ' ');
@@ -3604,6 +3607,18 @@ try {
         assert.equal((await call('POST', '/api/guias-pro/aereo', { items: [{ order_id: tid, store_id: sid }] })).resultados[0].ok, false, 'no se cambia dos veces');
         assert.ok(vieja.guia);
         globalThis.__pend = [];
+      }
+      // Se corta la conexión al crear: si Shalom sí la hizo se pone esa guía (no se crean dos); si no, se crea
+      {
+        const fc = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Corta Uno Prueba\nDNI: 43330301\nCel: 912 000 301\n\nShalom: Puno Centro\nNombre: Corta Dos Prueba\nDNI: 43330302\nCel: 912 000 302' });
+        const ids = fc.resultados.map((x) => x.id);
+        const rc = (await call('POST', '/api/guias-pro/crear', { items: ids.map((order_id) => ({ order_id, store_id: sid })) })).resultados;
+        const uno = rc.find((x) => x.order_id === ids[0]), dos = rc.find((x) => x.order_id === ids[1]);
+        assert.ok(uno?.ok && uno.rescatada && uno.guia === '53000001' && uno.codigo === 'CRT1', JSON.stringify(rc));
+        assert.equal(globalThis.__cortes, 1, 'no se crea dos veces');
+        assert.ok(dos?.ok && !dos.rescatada, JSON.stringify(rc));
+        assert.equal((await call('GET', `/api/pedidos/${ids[0]}`)).pedido.clave, uno.clave);
+        globalThis.__pendObj = [];
       }
       // DNI mal escrito: se revisa con Shalom y se arregla desde «Crear guías» sin abrir el pedido
       {

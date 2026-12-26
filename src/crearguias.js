@@ -439,7 +439,7 @@ export async function crearGuias(env, items, userId, opts = {}) {
       ? await env.DB.prepare('UPDATE orders SET guia_creando = ? WHERE id = ? AND guia IS NULL').bind(now(), o.id).run()
       : await env.DB.prepare('UPDATE orders SET guia_creando = ? WHERE id = ? AND guia IS NULL AND (guia_creando IS NULL OR guia_creando < ?)').bind(now(), o.id, now() - 3 * 60e3).run();
     if (!lock.meta?.changes) { no(`La guía del pedido #${o.number} ya se está creando. Espera 3 minutos y revísala en Shalom Pro antes de volver a intentar.`); continue; }
-    listos.push({ o, store: it.store, ...dat, ag, s, cfg, aereo: vaAereo(o, ag) });
+    listos.push({ o, store: it.store, ...dat, ag, s, cfg, aereo: vaAereo(o, ag), dudosa: !!it.fila || incierta(o.guia_error) });
   }
   const soltar = (o) => env.DB.prepare('UPDATE orders SET guia_creando = NULL WHERE id = ?').bind(o.id).run();
   const fallo = async (x, msg) => {
@@ -453,7 +453,7 @@ export async function crearGuias(env, items, userId, opts = {}) {
   let enCola = 0;
   const aFila = async (x, msg) => {
     const prev = await env.DB.prepare("SELECT COUNT(*) AS n FROM order_jobs WHERE order_id = ? AND kind = 'crear_guia' AND created_at > ?").bind(x.o.id, now() - 864e5).first();
-    if ((prev?.n || 0) >= FILA_MAX) return fallo(x, `Shalom siguió pidiendo esperar después de ${FILA_MAX} intentos. Vuelve a crearla más tarde. (${String(msg || '').slice(0, 100)})`);
+    if ((prev?.n || 0) >= FILA_MAX) return fallo(x, `Shalom no contestó bien después de ${FILA_MAX} intentos. Vuelve a crearla más tarde. (${String(msg || '').slice(0, 100)})`);
     const at = now() + FILA_MIN * 60e3 + enCola++ * 20e3;
     await env.DB.batch([
       env.DB.prepare("UPDATE order_jobs SET canceled_at = ? WHERE order_id = ? AND kind = 'crear_guia' AND done_at IS NULL AND canceled_at IS NULL").bind(now(), x.o.id),
@@ -461,8 +461,31 @@ export async function crearGuias(env, items, userId, opts = {}) {
       env.DB.prepare('UPDATE orders SET guia_creando = ? WHERE id = ?').bind(at, x.o.id),
     ]);
     const hora = new Date(at).toLocaleTimeString('es-PE', { timeZone: 'America/Lima', hour: 'numeric', minute: '2-digit' });
-    await addEvent(env, x.o.id, 'edicion', `⏳ Shalom pidió esperar: el sistema vuelve a crear la guía solo a las ${hora}`, userId).catch(() => {});
+    await addEvent(env, x.o.id, 'edicion', `⏳ ${incierta(msg) ? 'Se cortó la conexión con Shalom' : 'Shalom pidió esperar'}: el sistema vuelve a crear la guía solo a las ${hora}`, userId).catch(() => {});
     out.push({ order_id: x.o.id, store_id: x.store.id, ok: false, fila: true, error: `Pedido #${x.o.number} ${x.o.nombre || ''}: en fila, el sistema la crea solo a las ${hora}` });
+  };
+  // Si la conexión se cortó antes, primero se mira si Shalom ya la había creado (nunca dos guías). Devuelve las que faltan crear.
+  const rescatar = async (xs, s, clave) => {
+    const b = await buscarCreadas(env, s, xs);
+    const faltan = [];
+    for (const x of xs) {
+      if (b.error) { await aFila(x, 'Shalom API no responde'); continue; }
+      const g = b.hallo.get(x.o.id);
+      x.dudosa = false;
+      if (!g) { faltan.push(x); continue; }
+      const res = await guardarCreada(env, x.store, x.o, g, x.clavePrueba || x.o.clave || clave, x.doc, userId, g.aereo);
+      await addEvent(env, x.o.id, 'edicion', '🔎 Se había cortado la conexión, pero Shalom sí creó la guía: se puso en el pedido', userId).catch(() => {});
+      out.push({ ...res, rescatada: true });
+    }
+    return faltan;
+  };
+  // Queda anotada la clave con la que se intentó, por si la guía sí se creó
+  const dudar = async (x, clave) => {
+    x.dudosa = true;
+    x.cortes = (x.cortes || 0) + 1;
+    x.clavePrueba = clave;
+    x.ultimo = 'Se cortó la conexión con Shalom';
+    await env.DB.prepare('UPDATE orders SET clave = ? WHERE id = ? AND guia IS NULL').bind(clave, x.o.id).run().catch(() => {});
   };
   // 2) con clave del día: en lote por cuenta de Shalom Pro (1 operación por lote); sin clave del día: una por una
   const grupos = new Map();
@@ -490,6 +513,11 @@ export async function crearGuias(env, items, userId, opts = {}) {
         // Las que solo cambian de aéreo a tierra no esperan; las que chocaron con el 429 sí
         if (vuelta) await pausa(TEST ? 0 : pend.some((x) => x.ultimo) ? 15000 * vuelta : 1500);
         const reintentar = [];
+        const dud = pend.filter((x) => x.dudosa);
+        if (dud.length) {
+          const faltan = await rescatar(dud, s, clave);
+          pend = pend.filter((x) => !dud.includes(x) || faltan.includes(x));
+        }
         for (let i = 0; i < pend.length; i += 5) {
           if (i) await pausa(TEST ? 0 : 3000);
           const parte = pend.slice(i, i + 5);
@@ -514,12 +542,14 @@ export async function crearGuias(env, items, userId, opts = {}) {
             const det = rr?.error || rr?.data?.message || rr?.message || rr?.errors;
             const msg = String(typeof det === 'string' ? det : det ? JSON.stringify(det) : !res.length ? shpError(r) : `Shalom no la creó (${JSON.stringify(rr || {}).slice(0, 200)})`);
             if (esLimite(msg) || (!res.length && r.status === 429)) { reintentar.push(x); x.ultimo = msg; continue; }
+            if (incierta(msg, res.length ? undefined : r.status)) { await dudar(x, clave); reintentar.push(x); continue; }
             if (x.aereo && noAereo(rr)) { await aTierra(env, x, userId); reintentar.push(x); continue; }
             if (sinPersona(msg)) {
               await pausa(TEST ? 0 : 2000);
               const u = await crearUna(env, x, s, cfg, clave, userId);
               if (u.ok) { out.push(u); continue; }
               if (esLimite(u.error)) { reintentar.push(x); x.ultimo = u.error; continue; }
+              if (incierta(u.error)) { await dudar(x, clave); reintentar.push(x); continue; }
               await fallo(x, u.error);
               continue;
             }
@@ -532,8 +562,11 @@ export async function crearGuias(env, items, userId, opts = {}) {
       continue;
     }
     const x = xs[0];
-    const u = await crearUna(env, x, s, cfg, claveNueva(), userId);
+    if (x.dudosa && !(await rescatar([x], s, x.o.clave || claveNueva())).length) continue;
+    const nueva = claveNueva();
+    const u = await crearUna(env, x, s, cfg, nueva, userId);
     if (u.ok) out.push(u);
+    else if (incierta(u.error)) { await dudar(x, nueva); await aFila(x, x.ultimo); }
     else if (esLimite(u.error)) await aFila(x, u.error);
     else await fallo(x, u.error);
   }
@@ -625,6 +658,35 @@ const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
 const CLAVE_AYER = /clave del d[ií]a anterior|excepto la de ayer/i;
 const esLimite = (m) => /\b429\b|demasiadas solicitudes|too many requests/i.test(String(m || ''));
 const sinPersona = (m) => /saveperson|nombre es obligatorio|first_?name|no existe en shalom|faltan datos/i.test(String(m || ''));
+// (26 dic, caso Miriam #594) Se cortó la conexión al crear: no se sabe si Shalom la hizo. Antes de repetir se busca en Shalom.
+export const incierta = (m, status) => status === 0 || status >= 500 || /no sabemos si|se cort[oó]|unconfirmed|no responde|timeout|timed out/i.test(String(m || ''));
+// Guías pendientes de la cuenta que todavía no son de ningún pedido → las pone en su pedido (por DNI). Devuelve
+// { error } si Shalom no contesta, o el Map pedido → guía encontrada.
+async function buscarCreadas(env, s, xs) {
+  const r = await shpCall(env, s.key, 'POST', '/account/pending-shipments', { instanceId: s.instanceId, desde: new Date(now() - 29 * 3600e3).toISOString().slice(0, 10) });
+  if (!r.ok) return { error: shpError(r) };
+  const d = r.data?.data || r.data || {};
+  const todas = (Array.isArray(d.guias) ? d.guias : Object.values(d)).filter((g) => g && typeof g === 'object' && g.receiver?.document);
+  const docK = (v) => dig(v).replace(/^0+/, '');
+  const hallo = new Map();
+  const usadas = new Set();
+  for (const x of xs) {
+    for (const g of todas) {
+      const n = String(g.service_order_guia_empresarial || g.guideNumber || g.guia || '');
+      const cod = String(g.code_service_order_empresarial || g.code || '');
+      if (!n || !cod || usadas.has(n) || docK(g.receiver.document) !== docK(x.doc)) continue;
+      if (/eliminad/i.test(String(g.msg || '')) || g.wasDeletedOfEmpresarial) continue;
+      // Ni de otro pedido, ni una guía vieja de este mismo (reiniciada, reemplazada o anulada)
+      const ya = await env.DB.prepare('SELECT 1 AS n FROM orders WHERE guia = ? OR guia_anulada = ? LIMIT 1').bind(n, n).first();
+      const ev = ya ? null : await env.DB.prepare("SELECT 1 AS n FROM order_events WHERE order_id = ? AND (detail LIKE ? OR detail LIKE ?) LIMIT 1").bind(x.o.id, `%${n}%`, `%${cod}%`).first();
+      if (ya || ev) continue;
+      usadas.add(n);
+      hallo.set(x.o.id, { guia: n, codigo: cod, ose_id: g.service_order_id_empresarial || g.serviceOrderIdEmpresarial || null, aereo: Number(g.airShipment) === 1 });
+      break;
+    }
+  }
+  return { hallo };
+}
 const FILA_MIN = 3; // minutos entre reintentos del sistema
 const FILA_MAX = 10; // intentos en 24 h
 // El error de Shalom viene en inglés técnico + JSON: se deja solo la frase que se entiende
