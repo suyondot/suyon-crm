@@ -944,7 +944,10 @@ const soloProvincia = (c) => {
   if (!p || ['recogido', 'no_recogido'].includes(p)) return false;
   return !(c.referral_at && c.prov_desde && c.referral_at > c.prov_desde);
 };
+// 🗂️ (26 dic) Chats con etiqueta de producto anterior («🗂️ JUMPER JEAN»): fuera de la lista normal hasta que vuelvan a escribir
+const archivado = (c) => !!c.archivo_at && (c.last_inbound_at || 0) <= c.archivo_at;
 const matchChat = (c) =>
+  (!!S.q || S.tagf.length > 0 || !archivado(c)) &&
   (S.filter === 'provincia' || S.filter === 'shalom' || S.filter === 'resolver' || !!S.q || S.tagf.length > 0 || porResolver(c) || !soloProvincia(c)) &&
   (S.filter === 'todos' || (S.filter === 'resolver' && porResolver(c)) || (S.filter === 'unread' && c.unread > 0) || (S.filter === 'pending' && c.last_dir === 'in') || (S.filter === 'confirmar' && c.por_confirmar > 0) || (S.filter === 'shalom' && !!c.shalom) || (S.filter === 'provincia' && provDe(c) && (S.provf === 'todo' ? !['recogido', 'no_recogido'].includes(provDe(c)) : provDe(c) === S.provf))) &&
   S.tagf.every((t) => c.labels.includes(t)) &&

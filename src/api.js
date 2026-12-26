@@ -1050,12 +1050,20 @@ async function attachLabels(db, chats) {
   if (!chats.length) return chats;
   // D1 acepta hasta 100 valores por consulta: de 90 en 90
   const by = {};
+  const arch = {};
   for (let i = 0; i < chats.length; i += 90) {
     const part = chats.slice(i, i + 90).map((x) => x.id);
-    const { results } = await db.prepare(`SELECT chat_id, label_id FROM chat_labels WHERE chat_id IN (${inList(part.length)})`).bind(...part).all();
-    for (const r of results) (by[r.chat_id] ||= []).push(r.label_id);
+    const { results } = await db
+      .prepare(`SELECT cl.chat_id, cl.label_id, cl.created_at, l.name FROM chat_labels cl JOIN labels l ON l.id = cl.label_id WHERE cl.chat_id IN (${inList(part.length)})`)
+      .bind(...part)
+      .all();
+    for (const r of results) {
+      (by[r.chat_id] ||= []).push(r.label_id);
+      // 🗂️ Etiqueta de «producto anterior» (26 dic): el chat se guarda fuera de la bandeja hasta que la clienta vuelva a escribir
+      if (String(r.name || '').startsWith('🗂️')) arch[r.chat_id] = Math.max(arch[r.chat_id] || 0, r.created_at);
+    }
   }
-  return chats.map((x) => ({ ...x, labels: by[x.id] || [] }));
+  return chats.map((x) => ({ ...x, labels: by[x.id] || [], archivo_at: arch[x.id] || null }));
 }
 
 // 🔒 Clave de recojo de la guía (la guardada al crearla o la del día en que salió, según las claves por día de la empresa)
