@@ -14,7 +14,7 @@ import { misTiendas } from './api-reportes.js';
 import { guardarFotoGuia, mandarFotoGuia } from './guias.js';
 import { windowOpen, titulo } from './util.js';
 import { agenciaDe, puedePasarAereo, pasarAereo, porCrear, crearGuias, cfgEfectivo, claveDelDia, filaCrear, nombreDeDni, cuantasCoinciden, corregirDatos, pedidoParaGuia, agenciaCorta, buscarAgenciasFlex, dniParecidos, numerosDelChat } from './crearguias.js';
-import { shpInstanceFor, shpKeyFor } from './shalompro.js';
+import { shpInstanceFor, shpKeyFor, shpCall, shpFile } from './shalompro.js';
 import { leerBoleta, cruzarOlva } from './olva-boleta.js';
 import { planillaKey, scriptSheet, asignarPedido } from './planilla-sheet.js';
 import { guardarPend, resolverPend, marcarPend, listaPend } from './guias-pend.js';
@@ -774,6 +774,24 @@ r.post('/guias-pro/tierra', async (c) => {
   o = await pedidoParaGuia(c.env, o.id, st.id);
   await bump(c.env, st.id);
   return c.json({ ok: true, fila: { ...(await filaCrear(c.env, o, st.name)), company_id: st.company_id } });
+});
+// Ticket oficial de Shalom de una guía creada aquí (sin mandarlo a la clienta). datos=1: lo que Shalom tiene de esa guía pendiente
+r.get('/guias-pro/ticket', async (c) => {
+  await requireUser(c);
+  const st = (await tiendasGuias(c)).find((s) => s.id === Number(c.req.query('store_id')));
+  if (!st) fail(404, 'No encontré esa tienda.');
+  const o = await c.env.DB.prepare('SELECT id, guia, guia_ose, enviado_at FROM orders WHERE id = ? AND store_id = ?').bind(Number(c.req.query('order_id')), st.id).first();
+  if (!o?.guia_ose) fail(404, 'Ese pedido no tiene una guía creada desde aquí.');
+  const s = await shpInstanceFor(c.env, st.company_id);
+  if (!s) fail(400, 'Falta conectar Shalom Pro.');
+  if (c.req.query('datos')) {
+    const p = await shpCall(c.env, s.key, 'POST', '/account/pending-shipments', { instanceId: s.instanceId, desde: new Date(o.enviado_at - 29 * 3600e3).toISOString().slice(0, 10) });
+    const d = p.data?.data || p.data || {};
+    return c.json({ ok: p.ok, guia: Object.values(d).find((x) => x && typeof x === 'object' && String(x.service_order_guia_empresarial || x.guia || '') === String(o.guia)) || null });
+  }
+  const f = await shpFile(c.env, s.key, `/track/voucher?${new URLSearchParams({ instanceId: s.instanceId, format: 'jpg', ose_id: String(o.guia_ose) })}`);
+  if (!f.ok) fail(502, 'Shalom todavía no da el ticket de esa guía. Prueba en unos minutos.');
+  return new Response(f.bytes, { headers: { 'content-type': f.type || 'image/jpeg', 'cache-control': 'private, no-store' } });
 });
 // ✈️ Pasar a aéreo guías que salieron por tierra (selva y Arequipa). Sin items solo dice cuáles se pueden cambiar.
 r.post('/guias-pro/aereo', async (c) => {
