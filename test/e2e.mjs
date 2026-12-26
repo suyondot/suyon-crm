@@ -3572,15 +3572,13 @@ try {
         assert.deepEqual(env1.map((x) => x.destination), ['011', '011', '1']);
         assert.ok(de(a).ok && de(a).aereo && de(a).clave === esperada, JSON.stringify(de(a)));
         assert.ok(de(d).ok && !de(d).aereo);
-        assert.ok(!de(b).ok && /por tierra/.test(de(b).error), 'no se manda por tierra sin que alguien lo diga: ' + JSON.stringify(de(b)));
-        const v = await call('POST', '/api/guias-pro/tierra', { order_id: b, store_id: sid, tierra: true });
-        assert.equal(v.fila.aereo, false, JSON.stringify(v));
-        assert.equal((await call('POST', '/api/guias-pro/crear', { items: [{ order_id: b, store_id: sid }] })).resultados[0].ok, true);
+        // Shalom no acepta aéreo ahí → sale por tierra en el mismo registro, con la misma clave (nunca queda sin guía)
+        assert.ok(de(b).ok && !de(b).aereo && de(b).cayo_tierra && de(b).clave === esperada, JSON.stringify(de(b)));
         assert.equal(calls.filter((x) => x.path === 'shpro/account/register-bulk').pop().body.shipments[0].destination, '11');
+        assert.equal((await call('GET', `/api/pedidos/${b}`)).pedido.por_tierra, 2);
         // Esa guía ya salió por tierra → pasarla a aéreo: crea la aérea y recién después anula la terrestre
-        await call('POST', '/api/guias-pro/tierra', { order_id: b, store_id: sid, tierra: false }); // ya tiene guía: no cambia nada
         const vieja = (await call('GET', `/api/pedidos/${b}`)).pedido;
-        assert.equal((await call('POST', '/api/guias-pro/aereo', { items: [{ order_id: b, store_id: sid }] })).resultados[0].ok, false, 'por tierra porque lo eligió el equipo');
+        assert.equal((await call('POST', '/api/guias-pro/aereo', { items: [{ order_id: b, store_id: sid }] })).resultados[0].ok, false, 'su agencia no acepta aéreo');
         const ft = await call('POST', `/api/stores/${sid}/envios/formularios`, { text: 'Shalom: Puno Centro\nNombre: Tula Cambio Prueba\nDNI: 43330213\nCel: 912 000 213' });
         const tid = ft.resultados[0].id;
         await call('POST', '/api/guias-pro/crear', { items: [{ order_id: tid, store_id: sid }] });

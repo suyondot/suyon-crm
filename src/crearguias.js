@@ -157,6 +157,14 @@ export const AEREO_DEPS = new Set(['loreto', 'ucayali', 'san martin', 'madre de 
 export const vaAereo = (o, ag) => !o?.por_tierra && AEREO_DEPS.has(nrm(ag?.dep));
 const destinoDe = (x) => `${x.aereo ? '0' : ''}${x.ag.ter_id}`;
 export const SIN_AEREO = 'Shalom no aceptó el envío aéreo a esta agencia. Elige otra agencia de su ciudad o toca «🚛 Registrar por tierra».';
+// (26 dic, Jordan) Primero aéreo; si Shalom no lo acepta en esa agencia, sale por TIERRA en el mismo registro: un paquete nunca
+// se queda sin guía (en la agencia casi no hay señal para resolverlo). por_tierra = 2 → lo decidió el sistema; 1 → el equipo.
+async function aTierra(env, x, userId) {
+  x.aereo = false;
+  x.cayoTierra = true;
+  await env.DB.prepare('UPDATE orders SET por_tierra = 2 WHERE id = ?').bind(x.o.id).run();
+  await addEvent(env, x.o.id, 'edicion', '🚛 Shalom no aceptó el envío aéreo a esta agencia: su guía sale por TIERRA', userId).catch(() => {});
+}
 const noAereo = (d) => /air_route|a[eé]re[oa]/i.test(typeof d === 'string' ? d : JSON.stringify(d || ''));
 
 // A qué agencia de Shalom va el pedido (por la sede guardada)
@@ -370,6 +378,7 @@ export async function corregirDatos(env, o, b, userId) {
     if (!ag?.ext_id) fail(400, 'No encontré esa agencia de Shalom. Búscala otra vez.');
     const sede = armarSede(ag.name, ag.dist || ag.prov, ag.dep);
     if (sede !== o.sede) set.sede = sede;
+    if (sede !== o.sede && o.por_tierra === 2) set.por_tierra = null; // otra agencia: se vuelve a probar por aéreo
     if (o.courier && o.courier !== 'shalom') set.courier = 'shalom';
   }
   const keys = Object.keys(set);
@@ -478,7 +487,8 @@ export async function crearGuias(env, items, userId, opts = {}) {
       // y la clienta que Shalom no tiene registrada («El nombre es obligatorio») se crea sola con su nombre y la misma clave.
       let pend = xs;
       for (let vuelta = 0; vuelta < 3 && pend.length; vuelta++) {
-        if (vuelta) await pausa(TEST ? 0 : 15000 * vuelta);
+        // Las que solo cambian de aéreo a tierra no esperan; las que chocaron con el 429 sí
+        if (vuelta) await pausa(TEST ? 0 : pend.some((x) => x.ultimo) ? 15000 * vuelta : 1500);
         const reintentar = [];
         for (let i = 0; i < pend.length; i += 5) {
           if (i) await pausa(TEST ? 0 : 3000);
@@ -499,12 +509,12 @@ export async function crearGuias(env, items, userId, opts = {}) {
           for (let j = 0; j < parte.length; j++) {
             const x = parte[j];
             const rr = res.find((y) => Number(y.index) === j);
-            if (rr?.success && rr.data?.guia) { out.push(await guardarCreada(env, x.store, x.o, rr.data, clave, x.doc, userId, x.aereo)); continue; }
+            if (rr?.success && rr.data?.guia) { out.push(await guardarCreada(env, x.store, x.o, rr.data, clave, x.doc, userId, x.aereo)); if (x.cayoTierra) out[out.length - 1].cayo_tierra = true; continue; }
             // Ojo (16 dic): Shalom puede responder success:true por fuera y data.success:false con el motivo adentro
             const det = rr?.error || rr?.data?.message || rr?.message || rr?.errors;
             const msg = String(typeof det === 'string' ? det : det ? JSON.stringify(det) : !res.length ? shpError(r) : `Shalom no la creó (${JSON.stringify(rr || {}).slice(0, 200)})`);
             if (esLimite(msg) || (!res.length && r.status === 429)) { reintentar.push(x); x.ultimo = msg; continue; }
-            if (x.aereo && noAereo(rr)) { await fallo(x, SIN_AEREO); continue; }
+            if (x.aereo && noAereo(rr)) { await aTierra(env, x, userId); reintentar.push(x); continue; }
             if (sinPersona(msg)) {
               await pausa(TEST ? 0 : 2000);
               const u = await crearUna(env, x, s, cfg, clave, userId);
@@ -564,7 +574,7 @@ export async function pasarAereo(env, store, orderId, userId) {
     await addEvent(env, o.id, 'edicion', `No se pudo pasar a aéreo: ${error} (sigue con su guía ${o.guia} por tierra)`, userId).catch(() => {});
     return no(error);
   };
-  const x = { o, store, ...dat, ag, aereo: true };
+  const x = { o, store, ...dat, ag, aereo: true, soloAereo: true };
   // la nueva guardarCreada vuelve a anotar la clave: se quita la línea vieja y la foto de la guía anterior
   const limpiar = () => env.DB.prepare('UPDATE orders SET guia_estado = NULL, guia_foto = NULL, guia_foto_at = NULL, guia_qr = NULL, guia_anulada = ?, notas = ? WHERE id = ?')
     .bind(o.guia, String(o.notas || '').split('\n').filter((l) => !/^🔒 Clave de recojo:/.test(l.trim())).join('\n').trim() || null, o.id).run();
@@ -651,6 +661,10 @@ async function crearUna(env, x, s, cfg, clave, userId) {
   if (r.ok && d.guia) {
     if (dni) await addEvent(env, x.o.id, 'edicion', `Nombre para Shalom tomado de su DNI: ${dni.nombre}`, userId).catch(() => {});
     return guardarCreada(env, x.store, x.o, d, clave, x.doc, userId, x.aereo);
+  }
+  if (x.aereo && !x.soloAereo && noAereo(r.data)) {
+    await aTierra(env, x, userId);
+    return crearUna(env, x, s, cfg, clave, userId);
   }
   if (x.aereo && noAereo(r.data)) return { ok: false, error: SIN_AEREO };
   return { ok: false, error: shpError(r) };

@@ -377,7 +377,8 @@ async function registrar(xs, sinPreguntar = false) {
     }
   }
   E.reg = null;
-  const msg = [ok.length ? `✅ ${ok.length} registrada${ok.length === 1 ? '' : 's'} en Shalom` : '', fila.length ? `⏳ ${fila.length} en fila (el sistema las crea solo)` : '', mal.length ? `⚠️ ${mal.length} no se pudo: revisa «No se registró hoy»` : ''].filter(Boolean).join(' · ');
+  const tierra = ok.filter((y) => y.cayo_tierra).length;
+  const msg = [ok.length ? `✅ ${ok.length} registrada${ok.length === 1 ? '' : 's'} en Shalom${tierra ? ` (🚛 ${tierra} por tierra: su agencia no acepta aéreo)` : ''}` : '', fila.length ? `⏳ ${fila.length} en fila (el sistema las crea solo)` : '', mal.length ? `⚠️ ${mal.length} no se pudo: revisa «No se registró hoy»` : ''].filter(Boolean).join(' · ');
   H.toast(msg || 'Listo');
   await cargar(true);
 }
