@@ -990,18 +990,22 @@ const teNecesita = (c) => {
   if (c.shalom && /^(ok+|okey|okay|oki|gracias|muchas gracias|listo|perfecto|genial|ya|s[ií]|dale|de acuerdo|entendido|bendiciones|👍|👌|🙏|❤️|😊|🥰|🙌|✅|💕)[\s.!👍🙏❤️😊🥰🙌✨💕]*$/i.test(String(c.last_preview || '').trim())) return false;
   return !c.labels.some((id) => /✅\s*(LIMA|PROVINCIA)/i.test(labelById(id)?.name || ''));
 };
-// 🔑 Pide su clave (7 dic): guía en camino o en agencia, mandó su captura o pidió la clave y el equipo todavía no le escribió.
-// Va arriba de todo, en amarillo, hasta que alguien del equipo le responda.
+// 🔑 Pide su clave: su pedido está en la agencia, la pidió (o mandó su captura) y todavía no se le da. (27 dic, Jordan) Sigue
+// marcada aunque le conteste el bot o el equipo; sale solo cuando se le da la clave o recoge. Lo calcula el servidor.
 const porResolver = (c) => !!(c && c.resolver_at);
-const pideClave = (c) => !!(c && c.clave_at && c.clave_at > (c.clave_dada_at || 0) && !['ase', 'cel'].includes(c.last_sender) && Date.now() - c.clave_at < 7 * 864e5);
+const pideClave = (c) => !!(c && c.pide_clave_at);
 // Se le dio la clave (botón o escrita a mano): se quita al toque de 🔑 y del aviso flotante (el servidor ya lo guardó)
 function claveDadaLocal(chatId, text) {
   const c = S.chats.get(chatId);
   const s = String(text || '');
-  if (!/\bclaves?\b/i.test(s) && !(c?.clave_recojo && s.includes(String(c.clave_recojo)))) return;
-  if (c) c.clave_dada_at = Date.now();
+  // «Cuando abones te paso la clave» no es darla: tiene que ir con sus 4 números
+  if (!(/\bclaves?\b/i.test(s) && /\b\d{4}\b/.test(s)) && !(c?.clave_recojo && s.includes(String(c.clave_recojo)))) return;
+  if (c) {
+    c.clave_dada_at = Date.now();
+    c.pide_clave_at = null;
+  }
   if (S.claveLista) {
-    S.claveLista = S.claveLista.map((x) => (x.chat_id === chatId ? { ...x, pide_clave: false } : x));
+    S.claveLista = S.claveLista.map((x) => (x.chat_id === chatId ? { ...x, pide_clave: false, clave_avisa: false } : x));
     pintarClaves(S.claveLista);
   }
 }
@@ -1024,7 +1028,7 @@ const hace = (t) => {
 const RES_TXT = { clave_mal: '🔑 La clave no funciona', otra_persona: '👥 Que recoja otra persona', sede: '🔁 Cambio de agencia o dirección', mal: '⚠️ Llegó mal o incompleto', no_llego: '📦 No le llegó', cambio: '👕 Cambio de talla o color', cancelar: '❌ Quiere cancelar o devolver', reclamo: '😡 Reclamo o queja', persona: '🙋 Pide hablar con una persona', asesora: '🙋 Necesita una asesora' };
 const resTxt = (k) => RES_TXT[k] || RES_TXT.asesora;
 // Orden: 🆘 Por resolver → 🔑 Pide su clave → 🙋 Te necesita → 📌 Por agendar → el resto por fecha
-const prio = (c) => (porResolver(c) ? 4 : pideClave(c) ? 3 : teNecesita(c) ? 2 : porAgendar(c) ? 1 : 0);
+const prio = (c) => (porResolver(c) ? 4 : pideClave(c) && !['ase', 'cel'].includes(c.last_sender) ? 3 : teNecesita(c) ? 2 : porAgendar(c) ? 1 : 0);
 function visibleChats() {
   return [...S.chats.values()].filter(matchChat).sort((a, b) => (prio(b) - prio(a)) || (sortKey(b) - sortKey(a)));
 }
@@ -1142,7 +1146,7 @@ function renderItems() {
     const si = !!x.dijo_si && !done;
     const chips = [
       res ? `<span class="resb" title="${esc(x.resolver_txt || '')}">🆘 ${esc(resTxt(x.resolver_motivo))} · ${hace(x.resolver_at)}</span>` : '',
-      key ? `<span class="keyb">🔑 Pide su clave · ${hace(x.clave_at)}</span>` : '',
+      key ? `<span class="keyb">🔑 Pide su clave · ${hace(x.pide_clave_at)}</span>` : '',
       x.shalom && !key ? `<span class="shb">${SHALOM_TXT[x.shalom] || '🚚 Shalom'}</span>` : '',
       !x.shalom && !key && S.filter === 'provincia' && provDe(x) ? `<span class="shb">${PROV_TXT[provDe(x)]}</span>` : '',
       need ? `<span class="needb">🙋 Te necesita · ${hace(x.last_inbound_at || x.last_msg_at || x.created_at)}</span>` : '',
@@ -3596,8 +3600,8 @@ function claveLuego() {
 function pintarClaves(lista) {
   const luego = claveLuego();
   const t = Date.now();
-  const cuando = (x) => (x.pide_clave ? x.clave_at : x.pago_at) || 0;
-  const L = lista.filter((x) => (x.pide_clave || x.pago_antes) && !(luego[x.chat_id] > t) && x.chat_id !== S.openId).sort((a, b) => cuando(b) - cuando(a));
+  const cuando = (x) => (x.clave_avisa ? x.clave_at : x.pago_at) || 0;
+  const L = lista.filter((x) => (x.clave_avisa || x.pago_antes) && !(luego[x.chat_id] > t) && x.chat_id !== S.openId).sort((a, b) => cuando(b) - cuando(a));
   let box = document.getElementById('claveAlert');
   if (!L.length) return box?.remove();
   if (!box) {
@@ -3628,7 +3632,7 @@ function pintarClaves(lista) {
     const m = Math.max(1, Math.round((t - (cuando(x) || t)) / 60e3));
     return m < 60 ? `hace ${m} min` : `hace ${Math.round(m / 60)} h`;
   };
-  box.innerHTML = `${L.slice(0, 3).map((x) => `<div class="cacard"><div class="catxt">${x.pide_clave ? `<b>🔑 ${esc(x.chat_name || x.nombre || fmtPhone(x.wa_id || ''))}</b> pide su clave` : `<b>💸 ${esc(x.chat_name || x.nombre || fmtPhone(x.wa_id || ''))}</b> mandó su pago · su pedido aún va en camino`}<small>${esc(tienda(x.store_id))} · ${hace(x)}</small></div><div class="cabtns"><button class="iconbtn btn-solid" data-ca="abrir" data-chat="${x.chat_id}">Abrir chat</button><button class="iconbtn sm" data-ca="luego" data-chat="${x.chat_id}" title="Esconder 10 minutos">Luego</button></div></div>`).join('')}${L.length > 3 ? `<div class="camore">y ${L.length - 3} más en Provincia</div>` : ''}`;
+  box.innerHTML = `${L.slice(0, 3).map((x) => `<div class="cacard"><div class="catxt">${x.clave_avisa ? `<b>🔑 ${esc(x.chat_name || x.nombre || fmtPhone(x.wa_id || ''))}</b> pide su clave` : `<b>💸 ${esc(x.chat_name || x.nombre || fmtPhone(x.wa_id || ''))}</b> mandó su pago · su pedido aún va en camino`}<small>${esc(tienda(x.store_id))} · ${hace(x)}</small></div><div class="cabtns"><button class="iconbtn btn-solid" data-ca="abrir" data-chat="${x.chat_id}">Abrir chat</button><button class="iconbtn sm" data-ca="luego" data-chat="${x.chat_id}" title="Esconder 10 minutos">Luego</button></div></div>`).join('')}${L.length > 3 ? `<div class="camore">y ${L.length - 3} más en Provincia</div>` : ''}`;
 }
 async function revisarClaves() {
   if (!S.me || !S.me.stores.some((s) => ['dueno', 'asesora', 'tienda'].includes(s.role))) return;
@@ -3637,17 +3641,17 @@ async function revisarClaves() {
   const lista = cobranzasLista();
   S.claveLista = lista;
   // 🔑 pide su clave · 💸 mandó su pago (aunque su pedido todavía vaya en camino)
-  const ahora = lista.filter((x) => x.pide_clave || x.pago_antes).map((x) => `${x.chat_id}:${x.pide_clave ? x.clave_at : 'p' + x.pago_at}`);
+  const ahora = lista.filter((x) => x.clave_avisa || x.pago_antes).map((x) => `${x.chat_id}:${x.clave_avisa ? x.clave_at : 'p' + x.pago_at}`);
   const nuevas = claveVistas ? ahora.filter((k) => !claveVistas.has(k)) : [];
   claveVistas = new Set(ahora);
   pintarClaves(lista);
   if (nuevas.length) {
     ding();
-    const x = lista.find((y) => `${y.chat_id}:${y.pide_clave ? y.clave_at : 'p' + y.pago_at}` === nuevas[0]);
+    const x = lista.find((y) => `${y.chat_id}:${y.clave_avisa ? y.clave_at : 'p' + y.pago_at}` === nuevas[0]);
     if (document.hidden && x && 'Notification' in window && Notification.permission === 'granted') {
       try {
         const reg = await navigator.serviceWorker?.getRegistration();
-        const title = x.pide_clave ? `🔑 ${x.chat_name || x.nombre || 'Una clienta'} pide su clave` : `💸 ${x.chat_name || x.nombre || 'Una clienta'} mandó su pago`;
+        const title = x.clave_avisa ? `🔑 ${x.chat_name || x.nombre || 'Una clienta'} pide su clave` : `💸 ${x.chat_name || x.nombre || 'Una clienta'} mandó su pago`;
         const opt = { body: nuevas.length > 1 ? `y ${nuevas.length - 1} más · Provincia` : 'Toca para abrir Control Total', tag: 'scrm-clave', icon: '/icon-192.png' };
         if (reg) reg.showNotification(title, opt);
         else new Notification(title, opt);

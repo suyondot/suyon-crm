@@ -32,7 +32,7 @@ import { loadPlan } from './billing.js';
 import { mailReady, sendCode, checkCode, sendReset, sendInvite } from './correo.js';
 import { signupInfo, connectSignup, coexSync, parseCoex } from './signup.js';
 import { cfgEfectivo, claveDelDia } from './crearguias.js';
-import { provVigente, PROV_DESDE, claveEntregada } from './cobranza.js';
+import { provVigente, PROV_DESDE, claveEntregada, clavePendienteSql, pideClaveAtSql } from './cobranza.js';
 import { addEvent } from './orders.js';
 import { guiaDeChat, cambiarClave, iniciarGestion, confirmarGestion, estadoGestion } from './autogestion.js';
 import { shpInstanceFor } from './shalompro.js';
@@ -1079,6 +1079,7 @@ async function conClave(env, st, rows) {
 
 const CHAT_COLS = `id, store_id, wa_id, name, profile_name, handler, unread, last_msg_at, last_preview, last_dir, last_inbound_at,
   ad_id, ad_headline, ad_source_url, referral_at, first_reply_at, notes, created_at, updated_at, bot_flow_id, bot_node, bot_wait, bot_paused, bot_vars, listo_at, pin_visto, clave_at, clave_dada_at, resolver_at, resolver_motivo, resolver_txt,
+  ${pideClaveAtSql('chats')} AS pide_clave_at,
   (SELECT o.status FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') AND ${provVigente('o')} ORDER BY o.id DESC LIMIT 1) AS shalom,
   (SELECT o.status FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar', 'recogido', 'no_recogido') AND ${provVigente('o')} ORDER BY o.id DESC LIMIT 1) AS prov,
   (SELECT o.created_at FROM orders o WHERE o.chat_id = chats.id AND o.modo = 'agencia' AND o.status IN ('validado', 'enviado', 'en_camino', 'en_agencia', 'falta_abonar') AND ${provVigente('o')} ORDER BY o.id DESC LIMIT 1) AS prov_desde,
@@ -1167,16 +1168,18 @@ api.get('/stores/:id/chats', async (c) => {
     // el bot en pausa llenaban el cupo y los 🟡 por terminar de agendar no aparecían (14 dic, Jean Sirena)
     const base = `SELECT ${CHAT_COLS} FROM chats WHERE store_id = ? AND sim = 0 AND COALESCE(last_msg_at, created_at) > ?`;
     const ord = 'ORDER BY COALESCE(last_msg_at, created_at) DESC';
-    const [g1, g2, g3, g4] = await Promise.all([
+    const [g1, g2, g3, g4, g5] = await Promise.all([
       db.prepare(`${base} AND id IN (SELECT chat_id FROM orders WHERE store_id = ? AND chat_id IS NOT NULL AND status IN ('nuevo', 'por_pagar')) ${ord} LIMIT 150`)
         .bind(st.id, t - 7 * 864e5, st.id).all(),
-      db.prepare(`${base} AND ((listo_at > COALESCE(pin_visto, 0) AND listo_at > ?) OR (clave_at > ? AND clave_at > COALESCE(clave_dada_at, 0))) ${ord} LIMIT 100`)
-        .bind(st.id, t - 7 * 864e5, t - 3 * 864e5, t - 3 * 864e5).all(),
+      db.prepare(`${base} AND listo_at > COALESCE(pin_visto, 0) AND listo_at > ? ${ord} LIMIT 100`)
+        .bind(st.id, t - 7 * 864e5, t - 3 * 864e5).all(),
       db.prepare(`${base} AND bot_paused = 1 ${ord} LIMIT 60`).bind(st.id, t - 3 * 864e5).all(),
       // 🆘 Por resolver: todas (sin importar la fecha) hasta que alguien las resuelva
       db.prepare(`SELECT ${CHAT_COLS} FROM chats WHERE store_id = ? AND sim = 0 AND resolver_at IS NOT NULL ORDER BY resolver_at DESC LIMIT 150`).bind(st.id).all(),
+      // 🔑 Piden su clave: todas (sin importar la fecha) hasta que se les dé
+      db.prepare(`SELECT ${CHAT_COLS} FROM chats WHERE store_id = ? AND sim = 0 AND id IN (SELECT o.chat_id FROM orders o JOIN chats c ON c.id = o.chat_id WHERE o.store_id = ? AND ${clavePendienteSql('c')}) LIMIT 200`).bind(st.id, st.id).all(),
     ]);
-    const pin = [...g4.results, ...g1.results, ...g2.results, ...g3.results];
+    const pin = [...g4.results, ...g5.results, ...g1.results, ...g2.results, ...g3.results];
     for (const x of pin) if (!have.has(x.id)) {
       have.add(x.id);
       results.push(x);

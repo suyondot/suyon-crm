@@ -23,6 +23,16 @@ export const provVigente = (a = 'o') => {
 
 // «¿Ya llegó?», «¿dónde está mi pedido?», «¿cuándo llega?»… (pedido de Jordan, 10 dic)
 export const PREGUNTA_ESTADO = /(ya\s+lleg[oó]|cu[aá]ndo\s+(me\s+)?llega|cu[aá]ndo\s+sale|a[uú]n\s+no\s+(me\s+)?llega|todav[ií]a\s+no\s+(me\s+)?llega|no\s+(me\s+)?ha\s+llegado|no\s+llega|d[oó]nde\s+(est[aá]|va|se\s+encuentra)\s+mi\s+(pedido|paquete|encomienda)|estado\s+de\s+mi\s+(pedido|paquete|env[ií]o)|ya\s+(sali[oó]|enviaron|lo\s+enviaron|est[aá]\s+en\s+(la\s+)?agencia)|seguimiento|rastreo|lleg[oó]\s+mi\s+(pedido|paquete)|mi\s+pedido\s*\?)/i;
+// (27 dic, Jordan) Pide su clave = sigue en 🔑 «Piden su clave» HASTA que se le dé, aunque le conteste el bot o el equipo.
+// clave_at = lista para dársela (pagó o la IA avisó; frena los recordatorios) · clave_pide_at = la pidió, haya pagado o no.
+// Cuenta desde que el pedido está en la agencia (si la pidió en camino, entra sola a la carpeta al llegar).
+export const PIDE_CLAVE = /\b(claves?|contrase[nñ]as?|c[oó]digo\s+(de|para)\s+(el\s+)?(recojo|recoger|recojer|retirar|retiro))\b/i;
+const EN_SEDE = ['en_agencia', 'falta_abonar'];
+const PIDE_AT = (c) => `MAX(COALESCE(${c}.clave_at, 0), COALESCE(${c}.clave_pide_at, 0))`;
+// Condición SQL (tabla de pedidos `o`, chats `c`): pedido en la agencia y clave pedida que todavía no se le dio
+export const clavePendienteSql = (c, o = 'o') =>
+  `${o}.modo = 'agencia' AND ${o}.status IN ('en_agencia', 'falta_abonar') AND ${provVigente(o)} AND ${PIDE_AT(c)} > MAX(COALESCE(${c}.clave_dada_at, 0), COALESCE(${o}.enviado_at, 0))`;
+export const pideClaveAtSql = (c) => `(SELECT ${PIDE_AT(c)} FROM orders o WHERE o.chat_id = ${c}.id AND ${clavePendienteSql(c)} LIMIT 1)`;
 const ANTES = ['enviado', 'en_camino']; // guía hecha, todavía no llega a la agencia
 
 // ¿La foto o el PDF es la captura de un pago (Yape, Plin, banco, depósito) o es otra cosa (sus prendas, su paquete, una
@@ -128,7 +138,7 @@ export async function cobranzaInbound(env, store, chat, { type, body, msgId }) {
   let captura = type === 'image' || type === 'document';
   const txt = String(body || '').trim();
   const esTexto = (type === 'text' || type === 'audio' || type === 'button' || type === 'interactive') && !!txt;
-  const clave = esTexto && /\bclaves?\b/i.test(txt);
+  const clave = esTexto && PIDE_CLAVE.test(txt);
   // «OK», «gracias», 👍 a la guía: abre la ventana de 24 h (los avisos que siguen salen gratis) y no necesita respuesta
   const okSolo = type === 'sticker' || (esTexto && TRIVIAL.test(txt));
   const dia = !captura && !clave && esTexto ? fechaDicha(body, store.timezone || 'America/Lima') : null;
@@ -137,7 +147,8 @@ export async function cobranzaInbound(env, store, chat, { type, body, msgId }) {
   if (!captura && !okSolo && !pregunta && !dia) return false;
   const ST = ['validado', ...EN_CAMINO];
   const o = await env.DB.prepare(
-    `SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND status IN (${ST.map(() => '?').join(', ')}) AND ${provVigente('')} ORDER BY id DESC LIMIT 1`
+    `SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND status IN (${ST.map(() => '?').join(', ')}) AND ${provVigente('')}
+     ORDER BY ${clave ? "status IN ('en_agencia', 'falta_abonar') DESC, " : ''}id DESC LIMIT 1` // la clave es del pedido que ya llegó, no de una compra nueva
   ).bind(chat.id, ...ST).first();
   if (!o) return false;
   const t = now();
@@ -171,6 +182,10 @@ export async function cobranzaInbound(env, store, chat, { type, body, msgId }) {
     await env.DB.prepare('UPDATE chats SET bot_paused = 1, bot_wait = 0, unread = 0, updated_at = ? WHERE id = ?').bind(t, chat.id).run();
     await env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id).run();
     return true;
+  }
+  // Pidió su clave: queda en 🔑 hasta que se la den, responda quien responda (se guarda desde cuándo espera)
+  if (clave) {
+    await env.DB.prepare('UPDATE chats SET clave_pide_at = ? WHERE id = ? AND COALESCE(clave_pide_at, 0) <= MAX(COALESCE(clave_dada_at, 0), ?)').bind(t, chat.id, o.enviado_at || 0).run();
   }
   // ¿Es de verdad la captura de un pago? (se mira primero: un pago siempre se avisa al equipo, aunque ya tenga su clave)
   let tipo = null;
@@ -305,7 +320,7 @@ export async function listaCobranzas(env, stores) {
   const { results } = await env.DB.prepare(
     `SELECT o.id, o.number, o.store_id, o.chat_id, o.nombre, o.celular, o.dni, o.sede, o.ciudad, o.status, o.status_at, o.enviado_at, o.created_at,
             o.total, o.adelanto, o.guia, o.guia_codigo, o.guia_estado, o.courier, o.clave, o.guia_at, o.aviso_espera,
-            c.name AS chat_name, c.wa_id, c.last_msg_at, c.last_preview, c.last_dir, c.unread, c.clave_at, c.clave_dada_at, c.pago_at, c.resolver_at, c.resolver_motivo, c.resolver_txt,
+            c.name AS chat_name, c.wa_id, c.last_msg_at, c.last_preview, c.last_dir, c.unread, c.clave_at, c.clave_pide_at, c.clave_dada_at, c.pago_at, c.resolver_at, c.resolver_motivo, c.resolver_txt,
             (SELECT m.sender FROM messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_sender,
             (SELECT MIN(j.run_at) FROM order_jobs j WHERE j.order_id = o.id AND j.kind = 'cobro_dia' AND j.done_at IS NULL AND j.canceled_at IS NULL) AS recoge_at
      FROM orders o LEFT JOIN chats c ON c.id = o.chat_id
@@ -313,20 +328,32 @@ export async function listaCobranzas(env, stores) {
        AND (o.status IN (${st}, 'validado') OR (o.status IN ('recogido', 'no_recogido') AND o.status_at > ?)) AND ${provVigente('o')}
      ORDER BY o.id DESC LIMIT 3000`
   ).bind(...ids, ...EN_CAMINO, now() - 15 * 864e5).all();
-  return results.map((x) => ({
+  return results.map(({ clave_pide_at, ...x }) => {
+    const saldo = Math.max(0, (x.total || 0) - (x.adelanto || 0));
+    const dada = Math.max(x.clave_dada_at || 0, x.enviado_at || 0);
+    const at = Math.max(x.clave_at || 0, clave_pide_at || 0);
+    const pide = EN_SEDE.includes(x.status) && at > dada;
+    return {
     ...x,
-    saldo: Math.max(0, (x.total || 0) - (x.adelanto || 0)),
-    pide_clave: EN_CAMINO.includes(x.status) && !!(x.clave_at && x.clave_at > (x.clave_dada_at || 0) && !['ase', 'cel'].includes(x.last_sender) && now() - x.clave_at < 7 * 864e5),
+    saldo,
+    clave_at: at || null,
+    // Sigue en la carpeta hasta que se le dé la clave (o recoja), aunque el bot o el equipo ya le haya contestado
+    pide_clave: pide,
+    // ¿Se le puede dar? Pagado completo o ya mandó la captura del saldo
+    clave_pagado: pide && (saldo <= 0 || !!(x.pago_at && x.pago_at > (x.enviado_at || 0))),
+    // Aviso flotante: solo las listas para darles la clave y a las que el equipo todavía no les escribe
+    clave_avisa: pide && (x.clave_at || 0) > dada && !['ase', 'cel'].includes(x.last_sender),
     // 💸 Mandó la captura de su pago con el pedido todavía en camino: se avisa hasta que alguien del equipo le escriba
     pago_antes: ['enviado', 'en_camino'].includes(x.status) && !!(x.pago_at && x.pago_at > (x.enviado_at || 0) && !['ase', 'cel'].includes(x.last_sender) && now() - x.pago_at < 4 * 864e5),
     // Guía creada desde Control Total y Shalom todavía no recibe el paquete (el aviso a la clienta espera)
     falta_dejar: !!x.aviso_espera,
     // 🔑✅ Ya se le dio la clave: pasa a su propia bandeja hasta que recoja (pedido de Jordan, 10 dic)
-    clave_dada: EN_CAMINO.includes(x.status) && !!(x.clave_dada_at && x.clave_dada_at > (x.enviado_at || 0) && !(x.clave_at > x.clave_dada_at && !['ase', 'cel'].includes(x.last_sender))),
+    clave_dada: EN_CAMINO.includes(x.status) && !!(x.clave_dada_at && x.clave_dada_at > (x.enviado_at || 0) && !pide),
     // …y volvió a escribir después (¿ya recogió?, ¿una queja?)
     // (17 dic) Con la clave dada, solo «escribió» si es una de las 3 quejas (🆘)
     escribio: !!(x.clave_dada_at && x.resolver_at && x.resolver_at > x.clave_dada_at),
-  }));
+    };
+  });
 }
 
 // 🔑 La clave ya se entregó (pedido de Jordan, 9 dic): cuando alguien del equipo le manda un mensaje con la palabra «clave»

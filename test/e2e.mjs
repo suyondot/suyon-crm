@@ -1891,6 +1891,22 @@ try {
     const { templateFrom, TEXTO_EN_AGENCIA } = await import('../src/automations.js');
     const tf = templateFrom({ text: TEXTO_EN_AGENCIA }, {});
     assert.ok(!/antes de ir|⏰/.test(tf.body) && /\{\{1\}\}/.test(tf.body), 'la plantilla no lleva la nota ⏰: ' + tf.body);
+    // (27 dic) La pidió en camino: al llegar entra sola a 🔑 «Piden su clave» y no sale aunque el equipo le escriba otra cosa
+    const enCarpeta = async () => (await call('GET', '/api/cobranzas')).lista.find((x) => x.chat_id === ch.id);
+    const enLista = async () => (await call('GET', `/api/stores/${store.id}/chats`)).chats.find((x) => x.id === ch.id)?.pide_clave_at;
+    assert.equal((await enCarpeta()).pide_clave, true, 'al llegar entra a la carpeta');
+    await call('POST', `/api/chats/${ch.id}/messages`, { text: 'Cuando abones te paso la clave, linda' });
+    assert.equal((await enCarpeta()).pide_clave, true, 'el equipo contestó sin darle la clave: sigue');
+    assert.equal((await enCarpeta()).clave_avisa, false, 'sin aviso flotante');
+    // La vuelve a pedir y contesta el bot: sigue en la carpeta (también en Chats)
+    const nBot = toWa().length;
+    await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SHcl2', timestamp: ts(), type: 'text', text: { body: 'Me pasa la clave por favor' } }] }));
+    await until(async () => {
+      await call('POST', '/__test/jobs');
+      return toWa().length > nBot;
+    });
+    assert.equal((await enCarpeta()).pide_clave, true, 'contestó el bot: sigue');
+    assert.ok(await enLista(), 'y en Chats');
     // Manda la captura del saldo: el bot no da la clave, dice que la asesora se la manda y queda 🔑 arriba
     await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH2', timestamp: ts(), type: 'image', image: { id: 'MEDIA_IMG1', mime_type: 'image/jpeg' } }] }));
     const rep = await until(async () => toWa().find((x) => /te mandará la clave enseguida/.test(x.body.text?.body || '')));
@@ -1931,6 +1947,7 @@ try {
     await call('POST', `/api/chats/${ch.id}/messages`, { text: '🔑 Tu clave para recoger tu pedido en la agencia es: *1234*' });
     const cb3 = await call('GET', '/api/cobranzas');
     assert.equal(cb3.lista.find((x) => x.chat_id === ch.id)?.pide_clave, false, 'tras darle la clave');
+    assert.ok(!(await enLista()), 'sale también de Chats');
     await hook(md({ contacts: [{ profile: { name: 'Lucía Shalom' }, wa_id: WA }], messages: [{ from: WA, id: 'wamid.SH4', timestamp: ts(), type: 'image', image: { id: 'MEDIA_PRENDA', mime_type: 'image/jpeg' } }] }));
     // (17 dic) Con la clave dada el chat no se vuelve a abrir: su foto queda leída, sin 🔑 ni 💸
     await until(async () => (await call('GET', `/api/stores/${store.id}/chats?filter=shalom`)).chats.find((x) => x.id === ch.id && x.last_dir === 'in' && x.unread === 0));
@@ -1955,6 +1972,30 @@ try {
     assert.ok(fc && fc.estado === 'enviado' && fc.proceso && ['camino', 'agencia', 'abonar'].includes(fc.etapa) && typeof fc.saldo === 'number', JSON.stringify(ctl).slice(0, 600));
     await call('PATCH', `/api/stores/${store.id}/autos/enviado`, { on: false });
     await call('PATCH', `/api/stores/${store.id}/autos/en_agencia`, { on: false });
+    assert.equal((await call('DELETE', `/api/pedidos/${p.id}`)).ok, true);
+  });
+  await step('🔑 Piden su clave: sin pagar y contestada por el bot, sigue en la carpeta hasta que se le da', async () => {
+    const WA = '51916660001';
+    const toWa = () => calls.filter((x) => x.path === `${PHONE_ID}/messages` && x.body.to === WA);
+    const dice = (id, body) => hook(md({ contacts: [{ profile: { name: 'Nora Clave' }, wa_id: WA }], messages: [{ from: WA, id, timestamp: ts(), type: 'text', text: { body } }] }));
+    await dice('wamid.CK1', 'hola');
+    const ch = await until(async () => (await call('GET', `/api/stores/${store.id}/chats?q=916660001`)).chats[0]);
+    const p = (await call('POST', `/api/stores/${store.id}/pedidos`, { chat_id: ch.id, modo: 'agencia', nombre: 'Nora Clave Ríos', celular: '916660001', dni: '45678922', ciudad: 'Trujillo', sede: 'TRUJILLO AV ESPAÑA', items: [{ talla: 'M', color: 'Negro', cantidad: 2 }], adelanto: 30, forzar: true })).pedido;
+    for (const status of ['validado', 'enviado', 'en_agencia']) await call('PATCH', `/api/pedidos/${p.id}`, { status });
+    const fila = async () => (await call('GET', '/api/cobranzas')).lista.find((x) => x.chat_id === ch.id);
+    assert.equal((await fila()).pide_clave, false, 'todavía no la pide');
+    const n = toWa().length;
+    await dice('wamid.CK2', 'Buenas, me pasa mi clave para recoger');
+    await until(async () => {
+      await call('POST', '/__test/jobs');
+      return toWa().slice(n).some((x) => /abonar/.test(x.body.text?.body || ''));
+    });
+    const f = await fila();
+    assert.ok(f.pide_clave && !f.clave_pagado && !f.clave_avisa, JSON.stringify(f));
+    // Se le da: recién ahí sale
+    await call('POST', `/api/chats/${ch.id}/messages`, { text: 'Tu clave para recoger es 1234' });
+    assert.equal((await fila()).pide_clave, false);
+    assert.equal((await fila()).clave_dada, true);
     assert.equal((await call('DELETE', `/api/pedidos/${p.id}`)).ok, true);
   });
   await step('Guía por WhatsApp: pedir que escriba antes de que se cierre la ventana y mandar la foto de la guía', async () => {

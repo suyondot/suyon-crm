@@ -10,7 +10,7 @@ export function initCobranzas(ctx) {
 const CB = { data: null, f: 'todo', tienda: 0, q: '', up: null, subiendo: false, sig: '', cg: null, modo: 'bandeja', ct: null, ctf: 'todo', ctday: '', ctr: 'desde', ctd: '2026-12-06', cth: '', pick: false, pd: null, pde: 'pendiente', pdN: 0 };
 export function resetCobranzas() {}
 // Firma de la lista: si no cambió nada, no se redibuja (así no salta la pantalla)
-const firma = (d) => d.lista.map((x) => `${x.id}.${x.status}.${x.unread}.${x.last_msg_at}.${x.pide_clave ? 1 : 0}${x.clave_dada ? 1 : 0}.${x.guia_codigo || ''}.${x.resolver_at || 0}.${x.pago_antes ? 1 : 0}`).join('|');
+const firma = (d) => d.lista.map((x) => `${x.id}.${x.status}.${x.unread}.${x.last_msg_at}.${x.pide_clave ? 1 : 0}${x.clave_pagado ? 1 : 0}${x.clave_dada ? 1 : 0}.${x.guia_codigo || ''}.${x.resolver_at || 0}.${x.pago_antes ? 1 : 0}`).join('|');
 const e = (s) => H.esc(s ?? '');
 const DAY = 864e5;
 const RESM = { clave_mal: '🔑 La clave no funciona', otra_persona: '👥 Que recoja otra persona', sede: '🔁 Cambio de agencia o dirección', mal: '⚠️ Llegó mal o incompleto', no_llego: '📦 No le llegó', cambio: '👕 Cambio de talla o color', cancelar: '❌ Quiere cancelar o devolver', reclamo: '😡 Reclamo o queja', persona: '🙋 Pide hablar con una persona', asesora: '🙋 Necesita una asesora' };
@@ -668,7 +668,8 @@ function porClienta(l) {
   const seen = new Map();
   for (const x of l) {
     const k = x.chat_id ? `c${x.chat_id}` : `o${x.id}`;
-    if (!seen.has(k)) seen.set(k, x);
+    // Con dos pedidos manda el que espera su clave (no la compra nueva)
+    if (!seen.has(k) || (x.pide_clave && !seen.get(k).pide_clave)) seen.set(k, x);
   }
   return [...seen.values()];
 }
@@ -1113,7 +1114,7 @@ function draw(content) {
         <span class="cobmid">
           <span class="cobtop"><b>${e(nombre)}</b>${d.tiendas.length > 1 ? `<span class="cobst" style="--c:${e(t?.color || '#888')}">${e(t?.name || '')}</span>` : ''}</span>
           <span class="coblm">${x.last_preview ? `${x.last_dir === 'out' ? 'Tú: ' : ''}${e(String(x.last_preview).slice(0, 90))}` : `${e(x.sede || x.ciudad || '')}`}</span>
-          <span class="cobinfo">${x.pago_antes ? `<span class="keyb">💸 Mandó su pago · ${hace(x.pago_at)}</span>` : ''}${x.resolver_at ? `<span class="resb" title="${e(x.resolver_txt || '')}">🆘 ${e(RESM[x.resolver_motivo] || RESM.asesora)}</span>` : ''}<span class="cobpill" style="--c:${col}">${stx}${x.pide_clave ? ` · ${hace(x.clave_at)}` : dd != null ? ` · ${dd === 0 ? 'hoy' : `${dd} día${dd === 1 ? '' : 's'}`}` : ''}</span>${x.falta_dejar ? '<span class="needb">📦 Falta que Shalom reciba el paquete</span>' : ''}${x.recoge_at ? `<span class="shb">📅 Recoge ${new Date(x.recoge_at).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric' })}</span>` : ''}${dd >= 7 && !x.recoge_at ? '<span class="needb">📞 Llamar</span>' : ''}${s === 'dada' ? `<span class="${x.escribio ? 'needb' : 'shb'}">${x.escribio ? '💬 Escribió después de la clave' : `🔑 Clave dada hace ${hace(x.clave_dada_at)}`}</span>` : ''}${x.guia_codigo ? `<span class="cobcode">${e(x.guia_codigo)}</span>` : ''}${x.clave_recojo ? `<span class="cobcode">🔒 ${e(x.clave_recojo)}</span>` : ''}</span>
+          <span class="cobinfo">${x.pago_antes ? `<span class="keyb">💸 Mandó su pago · ${hace(x.pago_at)}</span>` : ''}${x.resolver_at ? `<span class="resb" title="${e(x.resolver_txt || '')}">🆘 ${e(RESM[x.resolver_motivo] || RESM.asesora)}</span>` : ''}<span class="cobpill" style="--c:${col}">${stx}${x.pide_clave ? ` · ${hace(x.clave_at)}` : dd != null ? ` · ${dd === 0 ? 'hoy' : `${dd} día${dd === 1 ? '' : 's'}`}` : ''}</span>${x.pide_clave ? (x.clave_pagado ? `<span class="shb">${x.saldo ? '💸 Mandó su pago · revísalo y pásale la clave' : '✅ Pagado · pásale la clave'}</span>` : `<span class="needb">💰 Falta que pague ${soles(x.saldo)}</span>`) : ''}${x.falta_dejar ? '<span class="needb">📦 Falta que Shalom reciba el paquete</span>' : ''}${x.recoge_at ? `<span class="shb">📅 Recoge ${new Date(x.recoge_at).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric' })}</span>` : ''}${dd >= 7 && !x.recoge_at ? '<span class="needb">📞 Llamar</span>' : ''}${s === 'dada' ? `<span class="${x.escribio ? 'needb' : 'shb'}">${x.escribio ? '💬 Escribió después de la clave' : `🔑 Clave dada hace ${hace(x.clave_dada_at)}`}</span>` : ''}${x.guia_codigo ? `<span class="cobcode">${e(x.guia_codigo)}</span>` : ''}${x.clave_recojo ? `<span class="cobcode">🔒 ${e(x.clave_recojo)}</span>` : ''}</span>
         </span>
         <span class="cobend"><small>${hora(x.last_msg_at)}</small>${x.unread ? `<span class="unread">${x.unread}</span>` : ''}<b class="${x.saldo ? '' : 'gpos'}">${x.saldo ? soles(x.saldo) : 'Pagado'}</b></span>
       </button>`;

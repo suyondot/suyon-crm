@@ -1318,6 +1318,15 @@ export const MIGRATIONS = [
       "UPDATE orders SET guia_aerea = 1 WHERE guia_ose IS NOT NULL AND id IN (SELECT order_id FROM order_events WHERE detail LIKE '%por AÉREO%' AND detail LIKE 'Guía creada%')",
     ],
   },
+  {
+    id: 88,
+    name: 'chats: cuándo pidió su clave (sigue en «Piden su clave» hasta que se le dé)',
+    sql: [
+      'ALTER TABLE chats ADD COLUMN clave_pide_at INTEGER',
+      `UPDATE chats SET clave_pide_at = (SELECT MAX(m.created_at) FROM messages m WHERE m.chat_id = chats.id AND m.direction = 'in' AND LOWER(COALESCE(m.transcript, m.body, '')) LIKE '%clave%')
+       WHERE id IN (SELECT chat_id FROM orders WHERE chat_id IS NOT NULL AND modo = 'agencia' AND status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar'))`,
+    ],
+  },
 ];
 
 let ready = null;
