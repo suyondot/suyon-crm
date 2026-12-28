@@ -2,6 +2,7 @@
 // en la etiquetera (PDF de 76 × 100 mm, el formato que se probó en la 4BARCODE / RedPOS), escanear con el celular para
 // marcar ✅ Salió / ❌ Falta stock / 🚫 Canceló / 📅 Reprogramado, y control por día de qué salió y qué no.
 // Lima: los dueños marcan Entregado / No entregado / Reprogramado.
+import { CAMARA_HTML, abrirVideoQR, lectorQR } from './camara.js';
 import { initEmpaque, renderEmpaque, refrescarEmpaque, cerrarEscaner as cerrarEmpaque } from './empaque.js';
 import { initLima, renderEmpaqueLima, refrescarEmpaqueLima, elegirMotivo, avisoResultado } from './lima.js';
 let H;
@@ -700,7 +701,7 @@ async function abrirScanner(content) {
   ov.className = 'despscanov';
   ov.innerHTML = `<div class="despscanbox">
       <div class="desphead"><b>📷 Escanear etiqueta</b><button class="iconbtn sm" data-sx>Cerrar</button></div>
-      <video playsinline muted></video>
+      ${CAMARA_HTML}
       <div class="despmanual"><input placeholder="O escribe el código (ej. M9EPXB)" maxlength="12"><button class="iconbtn sm" data-sman>Buscar</button></div>
       <div class="despres"></div>
     </div>`;
@@ -734,44 +735,29 @@ async function abrirScanner(content) {
   ov.querySelector('.despmanual input').onkeydown = (ev) => {
     if (ev.key === 'Enter') buscar(ev.target.value);
   };
+  let cam;
   try {
-    D.scan.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
-    video.srcObject = D.scan.stream;
-    await video.play();
+    cam = await abrirVideoQR(video);
   } catch {
+    if (D.scan?.video !== video) return;
     res.innerHTML = '<div class="cobup">No se pudo abrir la cámara. Da permiso de cámara a esta página, o escribe el código de la etiqueta.</div>';
     return;
   }
-  let det = null;
-  if ('BarcodeDetector' in window) {
-    try {
-      det = new window.BarcodeDetector({ formats: ['qr_code'] });
-    } catch {
-      det = null;
-    }
-  }
-  if (!det) await cargarJS('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js', 'jsQR').catch(() => {});
-  const cv = document.createElement('canvas');
-  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  // La cerraron mientras abría
+  if (D.scan?.video !== video) return cam.stream.getTracks().forEach((t) => t.stop());
+  D.scan.stream = cam.stream;
+  const mirar = await lectorQR();
   const loop = async () => {
     if (!D.scan || D.scan.video !== video) return;
-    if (!D.scan.pausa && video.readyState >= 2) {
-      let code = '';
-      try {
-        if (det) code = (await det.detect(video))[0]?.rawValue || '';
-        else if (window.jsQR) {
-          cv.width = video.videoWidth;
-          cv.height = video.videoHeight;
-          ctx.drawImage(video, 0, 0);
-          code = window.jsQR(ctx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height)?.data || '';
-        }
-      } catch {}
+    if (!D.scan.pausa) {
+      const code = await mirar(video, cam).catch(() => '');
+      if (!D.scan || D.scan.video !== video) return;
       if (code && code !== D.scan.ultimo) {
         D.scan.ultimo = code;
         await buscar(code);
       }
     }
-    setTimeout(loop, 250);
+    setTimeout(loop, 120);
   };
   loop();
 }

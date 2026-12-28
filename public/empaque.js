@@ -3,6 +3,7 @@
 // 2) El tablero del día se arma solo: impresas, empacadas, las que faltan (con su motivo).
 // 3) «🚚 Registrar en Shalom» crea las guías SOLO de lo empacado (lo que no tiene stock no se registra).
 // 4) «⚠️ No se registró hoy»: cada problema con su motivo, para arreglarlo ahí (DNI, celular, nombre, agencia) y «💬 Abrir chat».
+import { CAMARA_HTML, abrirVideoQR, lectorQR } from './camara.js';
 let H;
 export function initEmpaque(ctx) {
   H = ctx;
@@ -398,17 +399,6 @@ function pito(bien = true) {
   } catch {}
   if (navigator.vibrate) navigator.vibrate(bien ? 60 : [80, 60, 80]);
 }
-function cargarJS(url, global) {
-  if (window[global]) return Promise.resolve();
-  return new Promise((ok, ko) => {
-    const s = document.createElement('script');
-    s.src = url;
-    s.onload = ok;
-    s.onerror = () => ko(new Error('No se pudo cargar el lector.'));
-    document.head.appendChild(s);
-  });
-}
-
 async function borrarEmpacados(btn) {
   if (!confirm('¿Borrar todos los empacados de este día que todavía no tienen guía? Tendrás que volver a escanearlos. Los que ya se registraron en Shalom no se tocan.')) return;
   btn.disabled = true;
@@ -467,7 +457,7 @@ async function abrirEscaner(modo = 'emp') {
   ov.innerHTML = `<div class="despscanbox empscan">
       <div class="desphead"><b>${reg ? '🚚 Cámara 2 · Registrar en Shalom' : '📦 Cámara 1 · Solo empacar'}</b><button class="iconbtn sm" data-sx>Listo, cerrar</button></div>
       <div class="empcont">${reg ? '' : `📦 Empacados Shalom: <b>${E.cnt?.empShalom || 0}</b> · de ${E.data?.cuenta?.impresas || 0} impresas`}</div>
-      <video playsinline muted></video>
+      ${CAMARA_HTML}
       <div class="despmanual"><input placeholder="O escribe el código (ej. M9EPXB)" maxlength="12"><button class="iconbtn sm" data-sman>Marcar</button></div>
       <div class="empult"></div>
       ${reg ? `<div class="emplista"></div><button class="btn-solid iconbtn" data-eregl disabled>🚚 Registrar en Shalom</button>` : ''}
@@ -499,39 +489,26 @@ async function abrirEscaner(modo = 'emp') {
       ev.target.value = '';
     }
   };
+  let cam;
   try {
-    E.scan.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
-    video.srcObject = E.scan.stream;
-    await video.play();
+    cam = await abrirVideoQR(video);
   } catch {
+    if (E.scan?.video !== video) return;
     ov.querySelector('.empult').innerHTML = '<div class="cobup">No se pudo abrir la cámara. Da permiso de cámara, o escribe el código de la etiqueta.</div>';
     return;
   }
-  let det = null;
-  if ('BarcodeDetector' in window) {
-    try {
-      det = new window.BarcodeDetector({ formats: ['qr_code'] });
-    } catch {}
-  }
-  if (!det) await cargarJS('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js', 'jsQR').catch(() => {});
-  const cv = document.createElement('canvas');
-  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  // La cerraron mientras abría
+  if (E.scan?.video !== video) return cam.stream.getTracks().forEach((t) => t.stop());
+  E.scan.stream = cam.stream;
+  const mirar = await lectorQR();
   const loop = async () => {
     if (!E.scan || E.scan.video !== video) return;
-    if (!E.scan.ocupado && video.readyState >= 2) {
-      let code = '';
-      try {
-        if (det) code = (await det.detect(video))[0]?.rawValue || '';
-        else if (window.jsQR) {
-          cv.width = video.videoWidth;
-          cv.height = video.videoHeight;
-          ctx.drawImage(video, 0, 0);
-          code = window.jsQR(ctx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height)?.data || '';
-        }
-      } catch {}
+    if (!E.scan.ocupado) {
+      const code = await mirar(video, cam).catch(() => '');
+      if (!E.scan || E.scan.video !== video) return;
       if (code) await leido(code);
     }
-    setTimeout(loop, 200);
+    setTimeout(loop, 120);
   };
   loop();
 }

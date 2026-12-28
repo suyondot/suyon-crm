@@ -1844,6 +1844,14 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .despscanov{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:300;display:flex;align-items:center;justify-content:center;padding:10px}
 .despscanbox{background:var(--bg);border-radius:16px;padding:12px;width:min(520px,100%);max-height:96vh;overflow:auto}
 .despscanbox video{width:100%;border-radius:12px;background:#000;max-height:42vh;object-fit:cover}
+.qrcam{position:relative;overflow:hidden;border-radius:12px;background:#000;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+.qrcam video{display:block}
+.qrcam small{position:absolute;left:0;right:0;bottom:6px;text-align:center;color:#fff;font-size:12px;text-shadow:0 1px 3px #000;pointer-events:none}
+.qrguia,.qrfoco{position:absolute;transform:translate(-50%,-50%);pointer-events:none;border-radius:12px}
+.qrguia{left:50%;top:50%;height:62%;aspect-ratio:1;border:2px dashed rgba(255,255,255,.55)}
+.qrfoco{width:92px;height:92px;border:3px solid #FFD54A;opacity:0}
+.qrfoco.on{animation:qrfoco 1.6s ease-out}
+@keyframes qrfoco{0%{opacity:1;transform:translate(-50%,-50%) scale(1.5)}18%,75%{opacity:1;transform:translate(-50%,-50%) scale(1)}100%{opacity:0;transform:translate(-50%,-50%) scale(1)}}
 .despmanual{display:flex;gap:6px;margin:8px 0}.despmanual input{flex:1}
 .despcard{border:1px solid var(--line);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px;font-size:14px}
 .despemp{font-family:var(--f-mono);font-size:16px;font-weight:700}
@@ -1853,7 +1861,7 @@ tr.gday{cursor:pointer}tr.gday:hover td{background:color-mix(in srgb,var(--accen
 .despok{font-size:16px;font-weight:700;color:#2E9E5E;margin:6px 0}
 @media (max-width:700px){.despcards{grid-template-columns:repeat(3,1fr)}.desprow{flex-wrap:wrap}.despacts{max-width:none;justify-content:flex-start}}
 /* Despacho: al encontrar el pedido se esconde la cámara y arriba va la foto del producto */
-.despscanbox.found video,.despscanbox.found .despmanual{display:none}
+.despscanbox.found .qrcam,.despscanbox.found .despmanual{display:none}
 .despfoto{display:block;width:100%;padding:0;border:0;background:#fff;border-radius:12px;overflow:hidden;cursor:zoom-in}
 .despfoto img{display:block;width:100%;max-height:44vh;object-fit:contain;background:#fff}
 .despitems .despit{flex-wrap:nowrap}

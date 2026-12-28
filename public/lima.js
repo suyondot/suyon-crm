@@ -4,6 +4,7 @@
 // 2) «🛵 Motorizados» (solo dueños): los pedidos de hoy (desde el corte de ayer hasta el de hoy), se escanea cada paquete
 //    con el motorizado elegido, se ve qué lleva cada uno y cuánto cobra, se marca Entregado / No entregado / Reprogramado
 //    y sale la tasa de entrega de cada motorizado. Lo que no se empacó (sin stock) sale aparte para avisar a la clienta.
+import { CAMARA_HTML, abrirVideoQR, lectorQR } from './camara.js';
 let H;
 export function initLima(ctx) {
   H = ctx;
@@ -57,7 +58,7 @@ async function abrirCamara({ titulo, arriba = '', onCode, onClick, alCerrar }) {
   ov.innerHTML = `<div class="despscanbox empscan">
       <div class="desphead"><b>${titulo}</b><button class="iconbtn sm" data-sx>Listo, cerrar</button></div>
       <div class="limatop">${arriba}</div>
-      <video playsinline muted></video>
+      ${CAMARA_HTML}
       <div class="despmanual"><input placeholder="O escribe el código (ej. M9EPXB)" maxlength="12"><button class="iconbtn sm" data-sman>Marcar</button></div>
       <div class="empult"></div>
     </div>`;
@@ -94,39 +95,26 @@ async function abrirCamara({ titulo, arriba = '', onCode, onClick, alCerrar }) {
       ev.target.value = '';
     }
   };
+  let cam;
   try {
-    SC.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
-    video.srcObject = SC.stream;
-    await video.play();
+    cam = await abrirVideoQR(video);
   } catch {
+    if (SC?.video !== video) return;
     ov.querySelector('.empult').innerHTML = '<div class="cobup">No se pudo abrir la cámara. Da permiso de cámara, o escribe el código de la etiqueta.</div>';
     return;
   }
-  let det = null;
-  if ('BarcodeDetector' in window) {
-    try {
-      det = new window.BarcodeDetector({ formats: ['qr_code'] });
-    } catch {}
-  }
-  if (!det) await cargarJS('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js', 'jsQR').catch(() => {});
-  const cv = document.createElement('canvas');
-  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  // La cerraron mientras abría
+  if (SC?.video !== video) return cam.stream.getTracks().forEach((t) => t.stop());
+  SC.stream = cam.stream;
+  const mirar = await lectorQR();
   const loop = async () => {
     if (!SC || SC.video !== video) return;
-    if (!SC.ocupado && video.readyState >= 2) {
-      let code = '';
-      try {
-        if (det) code = (await det.detect(video))[0]?.rawValue || '';
-        else if (window.jsQR) {
-          cv.width = video.videoWidth;
-          cv.height = video.videoHeight;
-          ctx.drawImage(video, 0, 0);
-          code = window.jsQR(ctx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height)?.data || '';
-        }
-      } catch {}
+    if (!SC.ocupado) {
+      const code = await mirar(video, cam).catch(() => '');
+      if (!SC || SC.video !== video) return;
       if (code) await leer(code);
     }
-    setTimeout(loop, 200);
+    setTimeout(loop, 120);
   };
   loop();
 }
