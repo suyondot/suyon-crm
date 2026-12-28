@@ -2224,7 +2224,7 @@ const fechaCorta = (t, tz) => {
   return `${DIAS[p.dow]} ${p.d}/${String(p.mo).padStart(2, '0')}`;
 };
 
-function promptProvincia(o, ag, settings, { pagoAntes: pagado, claveDada, gestion = '' }) {
+export function promptProvincia(o, ag, settings, { pagoAntes: pagado, claveDada, gestion = '' }) {
   const x = shape(o);
   const tz = settings.timezone || DEFAULT_TZ;
   const courier = o.courier === 'olva' ? 'Olva' : 'Shalom';
@@ -2243,8 +2243,10 @@ function promptProvincia(o, ag, settings, { pagoAntes: pagado, claveDada, gestio
   } else {
     estado = `Ya recogió su pedido, pero le falta abonar el saldo de S/${saldo}.`;
   }
+  // (28 dic) Pagó más que el total (p. ej. dejó algo extra para el envío): el bot lo sabe y no le cobra ni le promete nada
+  const demas = Math.round((Number(x.adelanto || 0) - Number(x.total || 0)) * 100) / 100;
   const pagoTxt = saldo <= 0
-    ? 'Su pedido YA ESTÁ PAGADO completo: no debe nada.'
+    ? `Su pedido YA ESTÁ PAGADO completo: no debe nada.${demas > 0 && Number(x.total) > 0 ? ` En total pagó S/${x.adelanto}: S/${demas} MÁS que el total de su pedido (S/${x.total}). Tenlo presente: nunca le digas que debe algo ni que solo pagó el total. Si pregunta por esos S/${demas} (para qué son, si se los devuelven o si alcanza para el envío), confírmale que sí figuran en su pedido, no inventes para qué son ni prometas devolverlos, y pon "caso": "asesora".` : ''}`
     : pagado
     ? `Ya mandó la captura del pago del saldo (S/${saldo}): el equipo lo está revisando.`
     : `Al recoger paga el saldo de S/${saldo}${settings.pay_yape ? ` (lo puede pagar antes por Yape/Plin al ${settings.pay_yape}${settings.pay_titular ? ` a nombre de ${settings.pay_titular}` : ''} y mandar la captura por aquí)` : ''}.`;

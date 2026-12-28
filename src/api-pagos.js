@@ -271,7 +271,8 @@ r.post('/chats/:id/pago', async (c) => {
       pedido = { id: order.id, num: order.number, estado: order.status };
     } else pedido = { id: order.id, num: order.number, ya: true };
     if (monto) {
-      const adel = order.total && monto >= order.total ? order.total : monto;
+      // Si ya se anotó que pagó de más (más que el total), confirmar la captura no lo borra
+      const adel = order.total && monto >= order.total ? Math.max(order.total, Number(order.adelanto) || 0) : monto;
       await c.env.DB.prepare('UPDATE orders SET adelanto = ?, updated_at = ? WHERE id = ?').bind(adel, now(), order.id).run();
     }
     await addEvent(c.env, order.id, 'pago', `Pago validado${monto ? ` · S/${monto}` : ''}${nota ? ` · ${nota}` : ''}`, u.id);
