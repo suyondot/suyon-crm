@@ -1327,6 +1327,21 @@ export const MIGRATIONS = [
        WHERE id IN (SELECT chat_id FROM orders WHERE chat_id IS NOT NULL AND modo = 'agencia' AND status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar'))`,
     ],
   },
+  {
+    id: 89,
+    name: 'tienda11_sin_angelo',
+    // 28 dic 2026 (Jordan): Angelo se queda solo con Short Jean Stretch (10) y Salvia Vestido (4), las de su empresa.
+    // Sale de Falda Cargo (11) y, si no le queda otra tienda ahí, de la empresa de Jordan. El reparto por fecha se quita:
+    // si no, los pedidos de antes del 14 dic (los del vestido) no le saldrían a nadie en Provincia.
+    sql: [
+      `DELETE FROM member_stores WHERE store_id = 11 AND user_id = (SELECT id FROM users WHERE lower(email) = 'suyonangelo@gmail.com')`,
+      `DELETE FROM memberships WHERE role = 'tienda' AND user_id = (SELECT id FROM users WHERE lower(email) = 'suyonangelo@gmail.com')
+         AND company_id = (SELECT company_id FROM stores WHERE id = 11)
+         AND NOT EXISTS (SELECT 1 FROM member_stores ms JOIN stores s ON s.id = ms.store_id WHERE ms.user_id = memberships.user_id AND s.company_id = memberships.company_id)`,
+      `UPDATE users SET orden_tiendas = '[10,4]' WHERE lower(email) = 'suyonangelo@gmail.com'`,
+      `UPDATE stores SET reparto = NULL, rev = rev + 1 WHERE id = 11`,
+    ],
+  },
 ];
 
 let ready = null;
