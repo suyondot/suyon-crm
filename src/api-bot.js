@@ -431,6 +431,7 @@ const CALL_LABELS = ['YAPE PENDIENTE', 'LIMA PENDIENTE', 'ATENDER PENDIENTE'];
 
 r.get('/stores/:id/llamadas', async (c) => {
   const st = await storeFor(c, c.req.param('id'));
+  const t0 = inicioHoy(st);
   const { results } = await c.env.DB.prepare(
     `SELECT c.id, c.wa_id, c.name, c.profile_name, c.last_preview, c.last_msg_at, l.name AS label, cl.created_at AS since,
        (SELECT result FROM calls WHERE chat_id = c.id AND created_at >= cl.created_at ORDER BY id DESC LIMIT 1) AS last_result,
@@ -438,20 +439,26 @@ r.get('/stores/:id/llamadas', async (c) => {
        (SELECT u.name FROM calls x LEFT JOIN users u ON u.id = x.user_id WHERE x.chat_id = c.id AND x.created_at >= cl.created_at ORDER BY x.id DESC LIMIT 1) AS last_by,
        (SELECT COUNT(*) FROM calls WHERE chat_id = c.id AND created_at >= cl.created_at) AS tries
      FROM chats c JOIN chat_labels cl ON cl.chat_id = c.id JOIN labels l ON l.id = cl.label_id
-     WHERE c.store_id = ? AND c.sim = 0 AND l.name IN ('YAPE PENDIENTE', 'LIMA PENDIENTE', 'ATENDER PENDIENTE') ORDER BY cl.created_at DESC LIMIT 300`
-  ).bind(st.id).all();
+     WHERE c.store_id = ? AND c.sim = 0 AND l.name IN ('YAPE PENDIENTE', 'LIMA PENDIENTE', 'ATENDER PENDIENTE') AND cl.created_at >= ? ORDER BY cl.created_at DESC LIMIT 300`
+  ).bind(st.id, t0).all();
   return c.json({ t: now(), calls: results, meta: await metaLlamadas(c.env, st) });
 });
 
-// «Clientes por llamar para cerrar» (pedido de Jordan, 29 dic): las que hoy están a una llamada de cerrar
-// (YAPE/LIMA/ATENDER PENDIENTE puesta desde ayer, hora de la tienda) + las que ya se llamaron hoy.
-// Verde = se llamó hoy (cualquier resultado), rojo = falta llamar. Cuenta llamadas, no ventas.
-async function metaLlamadas(env, st) {
+// Solo lo de HOY (29 dic, pedido de Jordan): la franja de llamadas y «Clientes por llamar para cerrar»
+// muestran las etiquetas pendientes puestas hoy (hora de la tienda), nunca las de días pasados.
+function inicioHoy(st) {
   const tz = st.timezone || 'America/Lima';
   const [y, m, d] = localDay(now(), tz).split('-').map(Number);
   const g = Date.UTC(y, m - 1, d);
-  const t0 = g - tzOffset(g, tz);
-  const desde = t0 - 864e5;
+  return g - tzOffset(g, tz);
+}
+
+// «Clientes por llamar para cerrar» (pedido de Jordan, 29 dic): las que hoy están a una llamada de cerrar
+// (YAPE/LIMA/ATENDER PENDIENTE puesta HOY, hora de la tienda) + las que ya se llamaron hoy.
+// Verde = se llamó hoy (cualquier resultado), rojo = falta llamar. Cuenta llamadas, no ventas.
+async function metaLlamadas(env, st) {
+  const t0 = inicioHoy(st);
+  const desde = t0;
   const db = env.DB;
   const [{ results: pend }, { results: hechas }] = await Promise.all([
     db.prepare(`SELECT DISTINCT cl.chat_id FROM chat_labels cl JOIN labels l ON l.id = cl.label_id JOIN chats c ON c.id = cl.chat_id

@@ -2067,7 +2067,7 @@ function renderCierrebar() {
   const quien = Object.entries(m.por || {}).sort((a, b) => b[1] - a[1]).map(([n, k]) => `${esc(n)} ${k}`).join(' · ');
   el.innerHTML = `<button class="cierrebar ${falta ? '' : 'ok'}" data-calltoggle title="Toca para ver la lista y marcar cada llamada">
     <span class="cz-t">📞 <b>Clientes por llamar para cerrar</b></span>
-    <span class="cz-n"><b class="g">${m.llamadas}</b> de ${m.total} llamadas${falta ? ` · <b class="r">faltan ${falta}</b>` : ' · ✅ todas'}</span>
+    <span class="cz-n"><b class="g">${m.llamadas}</b> de ${m.total} de hoy${falta ? ` · <b class="r">faltan ${falta}</b>` : ' · ✅ todas'}</span>
     <span class="cz-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>
     ${quien ? `<span class="cz-q">Hoy llamaron: ${quien}</span>` : ''}
   </button>`;
