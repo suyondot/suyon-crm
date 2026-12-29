@@ -2737,6 +2737,27 @@ try {
     const after = await chatOf('51911111112');
     assert.ok(after.labels.includes(labels.find((l) => l.name === '✅ LIMA').id));
     assert.equal((await call('POST', `/api/chats/${c.id}/llamada`, { result: 'raro' })).status, 400);
+    // ⏱ Mi equipo: latido, horario y el día de cada persona
+    assert.equal((await call('POST', '/api/me/latido', { store_id: store.id })).ok, true);
+    const me = await call('GET', '/api/me');
+    const coId = me.companies[0].id;
+    const team = await call('GET', `/api/companies/${coId}/team`);
+    const otra = team.members.find((m) => m.id !== me.user.id);
+    if (otra) {
+      assert.equal((await call('PUT', '/api/equipo/horarios', { company_id: coId, user_id: otra.id, entra: '7:00', sale: '15:00', descansos: [{ nombre: 'Desayuno', de: '09:00', a: '09:30' }] })).ok, true);
+      assert.equal((await call('PUT', '/api/equipo/horarios', { company_id: coId, user_id: otra.id, entra: 'x', sale: '15:00' })).status, 400);
+    }
+    const pr = await call('GET', '/api/equipo/productividad');
+    assert.ok(Array.isArray(pr.personas) && pr.t0 > 0);
+    const { analizar } = await import('../src/productividad.js');
+    const t0 = Date.UTC(2026, 11, 29, 5);
+    const at = (h, m) => t0 + (h * 60 + m) * 60e3;
+    const a = analizar([{ k: 'msg', t: at(7, 12) }, { k: 'abre', c: 5, t: at(7, 30) }, { k: 'msg', c: 5, t: at(7, 45) }, { k: 'msg', c: 9, t: at(8, 30) }],
+      { entra: '07:00', sale: '15:00', descansos: [{ nombre: 'Desayuno', de: '09:00', a: '09:30' }] }, t0, at(16, 0));
+    assert.equal(a.tarde, 12);
+    assert.ok(a.huecos.some((g) => g.tipo === 'chat' && g.min === 15), 'abrir y actuar en el chat = en chat');
+    assert.ok(a.huecos.some((g) => g.tipo === 'muerto' && g.min === 45), 'de 7:45 a 8:30 sin acciones');
+    assert.equal(a.huecos.find((g) => g.final).min, 360, 'hasta las 15:00 menos el desayuno');
   });
   await step('Reportes: mensajes, ventas, Lima/provincia, tallas, colores y anuncios', async () => {
     const { colorsOf, tallaOf } = await import('../src/api-reportes.js');

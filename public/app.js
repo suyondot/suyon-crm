@@ -14,6 +14,7 @@ import { completarProvincia, completarAgendar } from './completar.js';
 import { gestionarGuia } from './autogestion.js';
 import { initDespacho, renderDespacho, cerrarScanner } from './despacho.js';
 import { renderMotos } from './lima.js';
+import { initEquipo, renderEquipo } from './equipo.js';
 import { initAsistente, renderAsistente, resetAsistente, rubroPicker } from './asistente.js';
 import { initCarritos, renderCarritos, resetCarritos } from './carritos.js';
 import { initPagos, renderPagos, resetPagos } from './pagos.js';
@@ -634,6 +635,8 @@ function navItems() {
   if (S.me.stores.some((s) => ['dueno', 'asesora', 'tienda', 'despacho', 'despacho_prov'].includes(s.role))) items.push(['despacho', 'Despacho', ICON.box, 0]);
   // 🛵 Motorizados de Lima (16 dic): solo el dueño (Jordan, Angelo)
   if (S.me.stores.some((s) => s.role === 'dueno') || S.me.user.is_admin) items.push(['motos', 'Motorizados', ICON.truck, 0]);
+  // ⏱ Mi equipo (29 dic): solo el dueño de la empresa ve cómo trabaja cada persona
+  if (S.me.companies.some((c) => c.role === 'dueno') || S.me.user.is_admin) items.push(['equipo', 'Mi equipo', ICON.users, 0]);
   if (store() && canChats()) items.push(['avisos', 'Avisos', ICON.bell, S.avisos[S.storeId] || 0]);
   if (owner() || (!S.me.stores.length && S.me.companies.some((c) => c.role === 'dueno'))) items.push(['config', 'Configuración', ICON.gear, 0]);
   else items.push(['config', 'Mi cuenta', ICON.user, 0]);
@@ -731,6 +734,7 @@ function render() {
   else if (S.view === 'cobranzas') renderCobranzas(content);
   else if (S.view === 'despacho') renderDespacho(content);
   else if (S.view === 'motos') renderMotos(content);
+  else if (S.view === 'equipo') renderEquipo(content);
   else if (S.view === 'carritos') renderCarritos(content);
   else if (S.view === 'pagos') renderPagos(content);
   else if (S.view === 'panel' && S.me.user.is_admin) renderPanel(content);
@@ -3620,6 +3624,16 @@ const openProv = async (storeId, chatId, estado) => {
 };
 initCobranzas({ api, esc, toast, S, sinTildes, setCount: setCobCount, openIn: openProv });
 initDespacho({ api, esc, toast, S, openIn: openProv, puedeChat: () => !soloDespacho(), modal, closeModal });
+initEquipo({ api, esc, toast, S, modal, closeModal });
+
+/* ---------- ⏱ Latido: la app está abierta y la persona la está usando (para «Mi equipo») ---------- */
+// Cada minuto, solo si la pantalla está a la vista y tocó/movió/escribió en los últimos 90 s. No guarda nada de lo que hace.
+let tocoAt = Date.now();
+for (const ev of ['pointerdown', 'keydown', 'mousemove', 'wheel', 'touchstart']) addEventListener(ev, () => (tocoAt = Date.now()), { passive: true, capture: true });
+setInterval(() => {
+  if (document.hidden || !S.me || Date.now() - tocoAt > 90e3) return;
+  api('POST', '/me/latido', { store_id: S.storeId || null }).catch(() => {});
+}, 60e3);
 
 /* ---------- 🔑 Aviso flotante: clienta pide su clave (todas tus tiendas) ---------- */
 // (9 dic, Jordan) Queda abajo a la derecha en cualquier pantalla hasta que alguien le escriba o se abra su chat;

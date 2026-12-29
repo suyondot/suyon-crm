@@ -1,4 +1,5 @@
 // API de la app web
+import productividadApi, { anotarLuego } from './productividad.js';
 import { marcarResolver, resolver, quitarAvisoVenta } from './resolver.js';
 import { autoCapi, capiStep } from './capi.js';
 import { Hono } from 'hono';
@@ -1298,6 +1299,7 @@ api.patch('/chats/:id', async (c) => {
 // Marca como leído y avisa a WhatsApp (doble check azul para la clienta)
 api.post('/chats/:id/read', async (c) => {
   const { chat, store } = await chatFor(c, c.req.param('id'));
+  anotarLuego(c, (await requireUser(c)).id, 'abre', { store_id: store.id, chat_id: chat.id });
   // Abrir el chat lo baja de «📌 Por agendar» a su lugar normal (en todos los equipos)
   if (chat.listo_at && chat.listo_at > (chat.pin_visto || 0)) {
     await c.env.DB.prepare('UPDATE chats SET pin_visto = ?, updated_at = ? WHERE id = ?').bind(now(), now(), chat.id).run();
@@ -1971,5 +1973,6 @@ api.route('/', carritosApi);
 api.route('/', respuestasApi);
 api.route('/', pagosApi);
 api.route('/', gastoApi);
+api.route('/', productividadApi);
 
 export default api;

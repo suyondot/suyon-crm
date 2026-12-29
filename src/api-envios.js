@@ -18,6 +18,7 @@ import { shpInstanceFor, shpKeyFor, shpCall, shpFile } from './shalompro.js';
 import { leerBoleta, cruzarOlva } from './olva-boleta.js';
 import { planillaKey, scriptSheet, asignarPedido } from './planilla-sheet.js';
 import { guardarPend, resolverPend, marcarPend, listaPend } from './guias-pend.js';
+import { anotarLuego } from './productividad.js';
 import { tableroProv, empacar, quitarEmpacados, paraRegistrar } from './empaque-prov.js';
 import { loteLima, tasaMotos, listaMotos, guardarMoto, asignarMoto, quitarMoto, marcarResultado, empaqueLima, buscarLima, impresasLima } from './motorizados.js';
 import { listaRecup, recupManual, avisarLlamada } from './recuperar.js';
@@ -503,6 +504,7 @@ r.post('/despacho/etiquetas', async (c) => {
   const b = await body(c);
   const pedidos = await prepararEtiquetas(c.env, stores, Array.isArray(b.pedidos) ? b.pedidos : []);
   if (!pedidos.length) fail(400, 'Elige al menos un pedido.');
+  anotarLuego(c, (await requireUser(c)).id, 'imprime', { n: pedidos.length });
   return c.json({ pedidos });
 });
 r.get('/despacho/qr/:code', async (c) => {
@@ -517,6 +519,7 @@ r.post('/despacho/marcar', async (c) => {
   const { stores } = await tiendasDespacho(c);
   const res = await marcarDespacho(c.env, stores, await body(c), u.id);
   if (res.error) fail(400, res.error);
+  anotarLuego(c, u.id, 'desp');
   return c.json(res);
 });
 // 📦 Empaque de provincia (15 dic): escanear = empacado; tablero del día; registrar en Shalom SOLO lo empacado
@@ -527,6 +530,7 @@ r.post('/despacho/empacar', async (c) => {
   const b = await body(c);
   const res = await empacar(c.env, stores, b.code, u.id, /^\d{4}-\d{2}-\d{2}$/.test(b.dia || '') ? b.dia : hoyLima());
   if (res.error) fail(404, res.error);
+  anotarLuego(c, u.id, 'empaca', { store_id: res.store_id || res.pedido?.store_id || null });
   return c.json(res);
 });
 r.get('/despacho/tablero', async (c) => {
@@ -552,11 +556,12 @@ r.post('/despacho/quitar-empacados', async (c) => {
 // 🚚 Cámara de registrar: cada QR escaneado se registra en Shalom al toque (solo Shalom, ni Lima ni Olva)
 // Cámara 2: solo revisa el paquete y lo junta en la lista; se registra al final con el botón
 r.post('/despacho/registrar-qr', async (c) => {
-  await requireUser(c);
+  const uq = await requireUser(c);
   const todas = await tiendasGuias(c);
   const b = await body(c);
   const p = await paraRegistrar(c.env, todas, b.code);
   if (p.error) fail(404, p.error);
+  anotarLuego(c, uq.id, 'empaca');
   return c.json(p);
 });
 r.post('/despacho/registrar', async (c) => {

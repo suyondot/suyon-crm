@@ -1340,6 +1340,16 @@ export const MIGRATIONS = [
          AND NOT EXISTS (SELECT 1 FROM member_stores ms JOIN stores s ON s.id = ms.store_id WHERE ms.user_id = memberships.user_id AND s.company_id = memberships.company_id)`,
       `UPDATE users SET orden_tiendas = '[10,4]' WHERE lower(email) = 'suyonangelo@gmail.com'`,
       `UPDATE stores SET reparto = NULL, rev = rev + 1 WHERE id = 11`,
+    ]
+  },
+  {
+    id: 90,
+    name: 'actividad_equipo',
+    // 29 dic 2026 (Jordan): ⏱ Mi equipo. Acciones que no quedaban guardadas: abrir un chat, pasar un QR, imprimir
+    // etiquetas y el «latido» (app abierta y moviendo el mouse). Lo demás sale de messages, calls, chat_labels, order_events.
+    sql: [
+      `CREATE TABLE IF NOT EXISTS actividad (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, store_id INTEGER, chat_id INTEGER, kind TEXT NOT NULL, n INTEGER, at INTEGER NOT NULL)`,
+      `CREATE INDEX IF NOT EXISTS actividad_user ON actividad (user_id, at)`,
     ],
   },
 ];
