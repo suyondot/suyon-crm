@@ -258,9 +258,17 @@ function drawEL() {
 }
 function escanearEmpaque() {
   const d = EL.data || { filas: [] };
+  // (29 dic, Jordan) «1 de 70, 2 de 70…»: cuenta sobre las etiquetas de Lima impresas ese día
+  const otros = new Set();
   const cuenta = () => {
-    const n = (d.filas || []).filter((x) => x.desp === 'salio').length;
-    return `📦 Empacados Lima: <b>${n}</b> de ${(d.filas || []).length}`;
+    const imp = d.impresas || [];
+    if (!imp.length) {
+      const n = (d.filas || []).filter((x) => x.desp === 'salio').length;
+      return `📦 Empacados Lima: <b>${n}</b> de ${(d.filas || []).length}`;
+    }
+    const n = imp.filter((x) => x.desp === 'salio').length;
+    const falta = imp.filter((x) => !x.desp).length;
+    return `📦 <b>${n}</b> de <b>${imp.length}</b> impresas hoy${falta ? ` · faltan ${falta}` : ' · ✅ todas'}${otros.size ? ` · +${otros.size} de otros días` : ''}`;
   };
   abrirCamara({
     titulo: '📦 Empacar Lima',
@@ -282,7 +290,10 @@ function escanearEmpaque() {
           nota(ov, `<div class="empok ${p.lima ? '' : 'lima'}">✅ Empacado · ${quien}${p.lima ? '' : ' · ⚠️ es de PROVINCIA'}</div>${r.ojo ? `<div class="empok ya">${e(r.ojo)}</div>` : ''}`);
           const f = (d.filas || []).find((x) => x.order_id === p.order_id);
           if (f) f.desp = 'salio';
-          if (r.cuenta && p.lima) ov.querySelector('.empcont').innerHTML = `📦 Empacados Lima hoy: <b>${r.cuenta.empacadas}</b>`;
+          const fi = (d.impresas || []).find((x) => x.order_id === p.order_id);
+          if (fi) fi.desp = 'salio';
+          else if (p.lima) otros.add(p.order_id);
+          ov.querySelector('.empcont').innerHTML = cuenta();
         }
       } catch (er) {
         pito(false);
