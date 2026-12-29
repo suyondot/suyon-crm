@@ -3889,6 +3889,12 @@ try {
         let t2 = await call('GET', `/api/motos/tablero?dia=${dia}`);
         assert.equal(t2.filas.find((x) => x.order_id === lid).moto, 'Víctor');
         assert.equal(t2.tasa.find((x) => x.nombre === 'Víctor').pendientes, 1);
+        // ↩️ Retorno: pasar el QR del paquete que volvió = no entregado en el viaje de ese día + volvió al almacén
+        const rt = await call('POST', '/api/despacho/retorno', { code: qrL, motivo: 'rechazo' });
+        assert.ok(rt.ok && rt.marcado && rt.moto === 'Víctor' && rt.dia === dia, JSON.stringify(rt));
+        assert.equal((await call('GET', `/api/pedidos/${lid}`)).pedido.status, 'rechazado');
+        assert.equal((await call('POST', '/api/despacho/retorno', { code: qrL })).ya, true, 'no se registra dos veces');
+        assert.ok(!(await call('GET', `/api/motos/tablero?dia=${dia}`)).retornos.some((x) => x.order_id === lid), 'ya volvió');
         await call('POST', '/api/motos/resultado', { order_id: lid, store_id: sid, estado: 'no_entregado', nota: 'No contestó', dia });
         assert.equal((await call('GET', `/api/pedidos/${lid}`)).pedido.status, 'rechazado');
         t2 = await call('GET', `/api/motos/tablero?dia=${dia}`);

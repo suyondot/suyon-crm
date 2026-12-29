@@ -1352,6 +1352,16 @@ export const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS actividad_user ON actividad (user_id, at)`,
     ],
   },
+  {
+    id: 91,
+    name: 'retorno_lima',
+    // 29 dic 2026 (Jordan): los motorizados traen los paquetes que no entregaron al día siguiente o a los 2 días.
+    // Se pasa su QR en «↩️ Retornos» = no entregado + volvió al almacén.
+    sql: [
+      `ALTER TABLE orders ADD COLUMN retorno_at INTEGER`,
+      `ALTER TABLE orders ADD COLUMN retorno_by INTEGER`,
+    ],
+  },
 ];
 
 let ready = null;

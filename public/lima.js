@@ -231,7 +231,7 @@ function drawEL() {
       <div><b>${falta.length}</b><span>⏳ Faltan empacar</span></div>
       <div class="bad"><b>${no.length}</b><span>❌ No salen</span></div>
     </div>
-    <div class="despprint"><button class="iconbtn btn-solid despscan" data-lemp>📷 Escanear paquetes empacados (Lima)</button>
+    <div class="despprint"><button class="iconbtn btn-solid despscan" data-lemp>📷 Escanear paquetes empacados (Lima)</button><button class="iconbtn despscan" data-lret>↩️ Retornos: paquetes que volvieron</button>
       <small>Si un pedido no se puede armar (no hay stock, canceló), márcalo abajo en «Faltan empacar»: así el dueño lo ve y se le avisa a la clienta.</small></div>
     ${falta.length ? `<div class="despsep">⏳ Faltan empacar (${falta.length})</div><div class="desplist">${falta.map((x) => filaEmp(x, `<button class="iconbtn sm" data-lno="stock" ${k(x)}>❌ Falta stock</button><button class="iconbtn sm" data-lno="cancelo" ${k(x)}>🚫 Canceló</button><button class="iconbtn sm" data-lno="reprog" ${k(x)}>📅 Reprogramado</button>`)).join('')}</div>` : ''}
     ${no.length ? `<div class="despsep">❌ No salen (${no.length})</div><div class="desplist">${no.map((x) => filaEmp(x, `<button class="iconbtn sm" data-lno="" ${k(x)}>↺ Quitar marca</button>`)).join('')}</div>` : ''}
@@ -241,6 +241,7 @@ function drawEL() {
     const t = ev.target.closest('button');
     if (!t) return;
     if (t.hasAttribute('data-lemp')) return escanearEmpaque();
+    if (t.hasAttribute('data-lret')) return escanearRetornos(() => cargarEL(true));
     if (t.dataset.lno != null && t.dataset.o) {
       const estado = t.dataset.lno;
       let nota2 = '';
@@ -303,6 +304,58 @@ function escanearEmpaque() {
   });
 }
 
+/* ---------- ↩️ Retornos: paquetes que el motorizado trajo de vuelta ---------- */
+// (29 dic, Jordan) Traen lo no entregado al día siguiente o a los 2 días: se pasa su QR y queda «no entregado»
+// en el viaje de ese día + «volvió al almacén». Si ya lo habían marcado no entregado, solo se anota que volvió.
+const MOT_RET = [['no_contesto', '📵 No contestó'], ['rechazo', '🚫 Rechazó'], ['otro_dia', '📅 Pidió otro día'], ['otro', '✏️ Otro']];
+function escanearRetornos(alCerrar) {
+  let mot = 'no_contesto';
+  let n = 0;
+  const chips = () => MOT_RET.map(([k, t]) => `<button class="chip ${k === mot ? 'on' : ''}" data-rmot="${k}">${t}</button>`).join('');
+  abrirCamara({
+    titulo: '↩️ Retornos de Lima',
+    arriba: `<div class="empcont">¿Por qué volvió? (si no lo sabes, deja «No contestó»)</div><div class="limachips">${chips()}</div><div class="empcont" data-rcount>Pasa el QR de cada paquete que volvió.</div>`,
+    alCerrar,
+    onClick: (t, ov) => {
+      if (!t.dataset.rmot) return;
+      mot = t.dataset.rmot;
+      ov.querySelector('.limachips').innerHTML = chips();
+    },
+    onCode: async (code, ov) => {
+      try {
+        const r = await H.api('POST', '/despacho/retorno', { code, motivo: mot });
+        const p = r.pedido || {};
+        const quien = `<b>#${p.number} ${e(p.nombre)} ${e(p.apellido || '')}</b> <span>${e(p.distrito || '')} · ${e(p.tienda || '')}</span>`;
+        if (r.error || r.aviso) {
+          pito(false);
+          nota(ov, `<div class="empok mal">⚠️ ${quien} · ${e(r.error || r.aviso)}</div>`);
+        } else if (r.ya) {
+          pito(false);
+          nota(ov, `<div class="empok ya">↺ ${quien} · ya se había registrado que volvió (${e(fh(r.retorno_at))})</div>`);
+        } else {
+          pito(true);
+          n++;
+          const txt = r.marcado ? `✖ No entregado · ${e(r.motivo)}${mot === 'no_contesto' || mot === 'otro_dia' ? ' · el bot le escribe para reagendar' : ''}` : `ya estaba como no entregado (${e(r.motivo)})`;
+          nota(ov, `<div class="empok">↩️ Volvió · ${quien}${r.moto ? ` · lo trajo <b>${e(r.moto)}</b>${r.dia ? ` (salió ${e(nomDia(r.dia).toLowerCase())})` : ''}` : ''}<br><small>${txt}</small></div>`);
+          ov.querySelector('[data-rcount]').innerHTML = `↩️ Retornos registrados ahora: <b>${n}</b>`;
+        }
+      } catch (er) {
+        pito(false);
+        nota(ov, `<div class="empok mal">⚠️ ${e(er.message)}</div>`);
+      }
+    },
+  });
+}
+// Lo que salió, no se entregó y todavía no volvió al almacén, por motorizado
+function retornosHtml(xs) {
+  if (!xs.length) return '';
+  const g = {};
+  for (const x of xs) (g[x.moto || 'Sin motorizado'] = g[x.moto || 'Sin motorizado'] || []).push(x);
+  return `<details class="limtanda" open><summary><b style="color:#c0392b">↩️ ${xs.length} paquete${xs.length === 1 ? '' : 's'} no entregado${xs.length === 1 ? '' : 's'} que falta${xs.length === 1 ? '' : 'n'} volver al almacén</b> · ${Object.entries(g).map(([m, ys]) => `${e(m)}: ${ys.length}`).join(' · ')}</summary>
+    <small class="muted">Cuando el motorizado los traiga, toca «↩️ Retornos» y pasa su QR.</small>
+    <div class="desplist">${xs.map((x) => `<div class="desprow bad"><div class="despinfo"><b>#${x.number} ${e(x.nombre)} ${e(x.apellido)}</b><span>${e(x.distrito || '—')} · <span class="despprend">${e(x.pedido)}</span></span><small class="muted">🛵 ${e(x.moto || '—')} · salió ${e(nomDia(x.dia_salio).toLowerCase())}${x.motivo_txt ? ` · ${e(x.motivo_txt)}` : ''} · ${e(x.tienda)}</small></div></div>`).join('')}</div></details>`;
+}
+
 /* ---------- 2) 🛵 Motorizados (solo dueños) ---------- */
 const M = { lq: '', busca: [], dia: '', data: null, sel: null, dias: 7, timer: null, firma: '', abiertos: new Set(), content: null, vista: 'planilla' };
 const vistaKey = 'scrm:moto-vista';
@@ -326,7 +379,7 @@ export async function renderMotos(content) {
 async function cargarM(forzar) {
   try {
     const d = await H.api('GET', `/motos/tablero?dia=${M.dia}&dias=${M.dias}`);
-    const firma = JSON.stringify([d.filas.map((x) => [x.order_id, x.desp, x.moto_id, x.resultado, x.status, x.moto_aviso_at, x.recup]), d.motos, d.tasa, (d.recup || []).map((x) => [x.order_id, x.recup, x.respondio, x.entrega]), (d.impresas || []).map((x) => [x.order_id, x.desp, x.moto_id])]);
+    const firma = JSON.stringify([d.filas.map((x) => [x.order_id, x.desp, x.moto_id, x.resultado, x.status, x.moto_aviso_at, x.recup]), d.motos, d.tasa, (d.recup || []).map((x) => [x.order_id, x.recup, x.respondio, x.entrega]), (d.impresas || []).map((x) => [x.order_id, x.desp, x.moto_id]), (d.retornos || []).map((x) => x.order_id)]);
     if (!forzar && firma === M.firma) return;
     M.firma = firma;
     M.data = d;
@@ -396,11 +449,12 @@ function drawM() {
   const tasa = (d.tasa || []).map((t) => `<tr><td><b>${e(t.nombre)}</b>${t.activo ? '' : ' <small class="muted">(inactivo)</small>'}</td><td>${t.llevo}</td><td style="color:#2E9E5E">${t.entregados}</td><td style="color:#c0392b">${t.no_entregados}</td><td style="color:#c78a0a">${t.reprogramados}</td><td>${t.pendientes}</td>
     <td><b style="color:${t.tasa == null ? 'inherit' : t.tasa >= 85 ? '#2E9E5E' : t.tasa >= 70 ? '#c78a0a' : '#c0392b'}">${t.tasa == null ? '—' : `${t.tasa}%`}</b></td><td>${sol(t.cobrado)}</td></tr>`).join('');
   const cabeza = `
-    <div class="desphead"><b>Pedidos de Lima del ${e(nomDia(M.dia).toLowerCase() === 'hoy' ? 'día de hoy' : nomDia(M.dia))}</b><span class="desphbtns"><button class="iconbtn sm" data-mxls>⬇️ Descargar Excel</button><button class="iconbtn sm" data-msheet>🔗 Google Sheets</button><button class="iconbtn sm" data-mmotos>⚙️ Motorizados</button></span></div>
+    <div class="desphead"><b>Pedidos de Lima del ${e(nomDia(M.dia).toLowerCase() === 'hoy' ? 'día de hoy' : nomDia(M.dia))}</b><span class="desphbtns"><button class="iconbtn sm" data-mret>↩️ Retornos</button><button class="iconbtn sm" data-mxls>⬇️ Descargar Excel</button><button class="iconbtn sm" data-msheet>🔗 Google Sheets</button><button class="iconbtn sm" data-mmotos>⚙️ Motorizados</button></span></div>
     <div class="despdays">${dias.map((k) => `<button class="despday ${k === M.dia ? 'on' : ''}" data-mdia="${k}"><b>${nomDia(k)}</b></button>`).join('')}</div>
     <div class="seg despvista"><button data-mvista="planilla" aria-pressed="${M.vista === 'planilla'}">📋 Planilla del día</button><button data-mvista="entregas" aria-pressed="${M.vista !== 'planilla'}">🛵 Entregas y recuperar</button></div>`;
-  if (M.vista === 'planilla') box.innerHTML = cabeza + planilla(d);
-  else box.innerHTML = cabeza + `
+  const ret = retornosHtml(d.retornos || []);
+  if (M.vista === 'planilla') box.innerHTML = cabeza + ret + planilla(d);
+  else box.innerHTML = cabeza + ret + `
     <div class="empexpl">${ventana(d)}</div>
     <div class="despcards">
       <div><b>${xs.length}</b><span>Pedidos de hoy</span></div>
@@ -488,6 +542,7 @@ function drawM() {
       } catch {}
       return drawM();
     }
+    if (t.hasAttribute('data-mret')) return escanearRetornos(() => cargarM(true));
     if (t.hasAttribute('data-mxls')) return descargarExcel(t);
     if (t.hasAttribute('data-msheet')) return conectarSheet();
     if (t.hasAttribute('data-mpick')) return escanearElegir();

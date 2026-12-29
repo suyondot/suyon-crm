@@ -20,7 +20,7 @@ import { planillaKey, scriptSheet, asignarPedido } from './planilla-sheet.js';
 import { guardarPend, resolverPend, marcarPend, listaPend } from './guias-pend.js';
 import { anotarLuego } from './productividad.js';
 import { tableroProv, empacar, quitarEmpacados, paraRegistrar } from './empaque-prov.js';
-import { loteLima, tasaMotos, listaMotos, guardarMoto, asignarMoto, quitarMoto, marcarResultado, empaqueLima, buscarLima, impresasLima } from './motorizados.js';
+import { loteLima, tasaMotos, listaMotos, guardarMoto, asignarMoto, quitarMoto, marcarResultado, empaqueLima, buscarLima, impresasLima, retornoQR, porRetornar } from './motorizados.js';
 import { listaRecup, recupManual, avisarLlamada } from './recuperar.js';
 import { buscarDespacho, listarDespacho, porImprimir, prepararEtiquetas, pedidoPorQR, marcarDespacho, diasDespacho, listaFotos, guardarFoto } from './despacho.js';
 import { envCfg, cleanEnvCfg, saveEnvCfg, addForms, crossGuide, linkGuide, candidatosGuia, readGuides, findPicked, importArtifact, compact, ENVIO_COLS } from './envios.js';
@@ -677,8 +677,8 @@ r.get('/motos/tablero', async (c) => {
   const hasta = dia;
   const desde = localDay(Date.parse(`${dia}T12:00:00-05:00`) - (Number(c.req.query('dias')) || 7) * 864e5 + 864e5, 'America/Lima');
   const [lote, motos, tasa, impresas] = await Promise.all([loteLima(c.env, stores, dia), listaMotos(c.env, stores, true), tasaMotos(c.env, stores, desde, hasta), impresasLima(c.env, stores, dia)]);
-  const recup = await listaRecup(c.env, stores);
-  return c.json({ ...lote, motos, tasa, tasa_desde: desde, recup, impresas });
+  const [recup, retornos] = await Promise.all([listaRecup(c.env, stores), porRetornar(c.env, stores)]);
+  return c.json({ ...lote, motos, tasa, tasa_desde: desde, recup, impresas, retornos });
 });
 // 📋 Planilla de Lima en Google Sheets: enlace secreto de la empresa + el Apps Script para pegar en la hoja
 async function sheetResp(c, renovar) {
@@ -743,6 +743,20 @@ r.post('/motos/resultado', async (c) => {
   const res = await marcarResultado(c.env, stores, await body(c), u.id);
   if (res.error) fail(400, res.error);
   return c.json(res);
+});
+// ↩️ Retornos: pasar el QR del paquete que el motorizado trajo de vuelta (lo hace también la de despacho)
+r.post('/despacho/retorno', async (c) => {
+  const u = await requireUser(c);
+  const { stores } = await tiendasDespacho(c);
+  const res = await retornoQR(c.env, stores, await body(c), u.id);
+  if (res.error && !res.pedido) fail(404, res.error);
+  anotarLuego(c, u.id, 'desp');
+  return c.json(res);
+});
+r.get('/despacho/retornos', async (c) => {
+  await requireUser(c);
+  const { stores } = await tiendasDespacho(c);
+  return c.json({ retornos: await porRetornar(c.env, stores) });
 });
 // Empaque de Lima (lo ve también la de despacho): el lote del día con lo empacado y lo que falta
 r.get('/despacho/lima-empaque', async (c) => {

@@ -409,3 +409,50 @@ export async function empaqueLima(env, stores, dia) {
 }
 
 export { fechaHora };
+
+
+// ↩️ Retornos (29 dic 2026, pedido de Jordan): el motorizado trae los paquetes que no entregó (al día siguiente o a
+// los 2 días). Se pasa su QR: queda «no entregado» en el viaje de ese día (con su motivo: no contestó → el bot le
+// escribe para reagendar; rechazó → se cierra) y se anota que el paquete volvió al almacén.
+export const RETORNO_DESDE = '2026-12-28';
+export async function retornoQR(env, stores, { code, motivo, nota }, userId) {
+  const qr = limpiarQR(code);
+  if (qr.length < 4) return { error: 'Ese código no es de una etiqueta.' };
+  const ids = stores.map((s) => s.id);
+  if (!ids.length) return { error: 'No tienes tiendas.' };
+  const o = await env.DB.prepare(`SELECT * FROM orders WHERE qr = ? AND store_id IN (${ph(ids)})`).bind(qr, ...ids).first();
+  if (!o) return { error: `El código ${qr} no es de un pedido de tus tiendas.` };
+  const st = stores.find((s) => s.id === o.store_id);
+  const pedido = filaLima(o, st);
+  if (o.modo !== 'lima') return { pedido, aviso: 'Es de PROVINCIA: no va con motorizado.' };
+  const v = await env.DB.prepare('SELECT v.*, m.nombre AS moto FROM moto_viajes v LEFT JOIN motorizados m ON m.id = v.moto_id WHERE v.order_id = ? ORDER BY v.dia DESC, v.id DESC LIMIT 1').bind(o.id).first();
+  if (o.retorno_at && (!v || o.retorno_at >= v.created_at)) return { pedido, ya: true, retorno_at: o.retorno_at, moto: v?.moto || null };
+  if (o.status === 'entregado') return { pedido, aviso: `Figura ✔ ENTREGADO${v?.moto ? ` por ${v.moto}` : ''}. Si de verdad volvió, revísalo con el motorizado y cámbialo en Motorizados (↺ Deshacer).` };
+  const mot = MOTIVOS_NE[motivo] ? motivo : 'no_contesto';
+  const yaMarcado = (v && ['no_entregado', 'reprogramado'].includes(v.resultado)) || ['rechazado', 'reprogramado', 'cancelado'].includes(o.status);
+  let r = {};
+  if (!yaMarcado) {
+    r = await marcarResultado(env, stores, { store_id: o.store_id, order_id: o.id, dia: v?.dia || localDay(now(), TZ), estado: mot === 'otro_dia' ? 'reprogramado' : 'no_entregado', motivo: mot, nota }, userId);
+    if (r.error) return { pedido, error: r.error };
+  }
+  const t = now();
+  await env.DB.prepare('UPDATE orders SET retorno_at = ?, retorno_by = ?, updated_at = ? WHERE id = ?').bind(t, userId || null, t, o.id).run();
+  await addEvent(env, o.id, 'edicion', `↩️ El paquete volvió al almacén (QR)${v?.moto ? ` · lo trajo ${v.moto}` : ''}${yaMarcado ? '' : ` · ${MOTIVOS_NE[mot]}`}`, userId).catch(() => {});
+  return { ok: true, pedido, moto: v?.moto || null, dia: v?.dia || null, marcado: !yaMarcado, motivo: yaMarcado ? (v?.nota || 'ya estaba como no entregado') : MOTIVOS_NE[mot], ...r };
+}
+
+// Paquetes que salieron, no se entregaron y todavía no volvieron al almacén (por motorizado)
+export async function porRetornar(env, stores) {
+  const ids = stores.map((s) => s.id);
+  if (!ids.length) return [];
+  const byId = Object.fromEntries(stores.map((s) => [s.id, s]));
+  const { results } = await env.DB.prepare(
+    `SELECT o.*, v.dia AS v_dia, v.nota AS v_nota, v.resultado AS v_res, m.nombre AS v_moto, v.moto_id AS v_moto_id
+       FROM moto_viajes v JOIN orders o ON o.id = v.order_id LEFT JOIN motorizados m ON m.id = v.moto_id
+      WHERE v.store_id IN (${ph(ids)}) AND v.dia >= ? AND v.resultado IN ('no_entregado', 'reprogramado')
+        AND o.status != 'entregado' AND (o.retorno_at IS NULL OR o.retorno_at < v.created_at)
+        AND NOT EXISTS (SELECT 1 FROM moto_viajes v2 WHERE v2.order_id = v.order_id AND v2.dia > v.dia)
+      ORDER BY v.dia, o.id LIMIT 300`
+  ).bind(...ids, RETORNO_DESDE).all();
+  return results.map((o) => ({ ...filaLima(o, byId[o.store_id]), dia_salio: o.v_dia, moto: o.v_moto || '', moto_id: o.v_moto_id, motivo_txt: o.v_nota || '' }));
+}
