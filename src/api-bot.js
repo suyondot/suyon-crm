@@ -444,6 +444,32 @@ r.get('/stores/:id/llamadas', async (c) => {
   return c.json({ t: now(), calls: results, meta: await metaLlamadas(c.env, st) });
 });
 
+// Total de HOY por llamar en todas las tiendas de quien entra (29 dic, pedido de Jordan): para el
+// «(y N en todas tus tiendas)» del saludo. Dueño: «Mis tiendas» elegidas o las suyas; equipo: las que le dieron.
+r.get('/llamadas-total', async (c) => {
+  const { loadAccess } = await import('./auth.js');
+  const { recordar } = await import('./dbwrap.js');
+  const { stores, user } = await loadAccess(c);
+  let el = null;
+  try { el = JSON.parse(user?.mis_tiendas || 'null'); } catch {}
+  let tiendas = stores.filter((s) => !s.company_blocked && !['despacho', 'despacho_prov'].includes(s.role));
+  if (Array.isArray(el) && el.length) tiendas = tiendas.filter((s) => el.includes(s.id) || s.role !== 'dueno');
+  else tiendas = tiendas.filter((s) => s.role !== 'dueno' || !s.ia_ajena);
+  const data = await recordar(`llt:${user?.id}`, 30, async () => {
+    const out = [];
+    for (let i = 0; i < tiendas.length; i += 4) {
+      out.push(...await Promise.all(tiendas.slice(i, i + 4).map(async (st) => {
+        const m = await metaLlamadas(c.env, st);
+        return { id: st.id, total: m.total, llamadas: m.llamadas };
+      })));
+    }
+    return out;
+  });
+  const total = data.reduce((a, x) => a + x.total, 0);
+  const llamadas = data.reduce((a, x) => a + x.llamadas, 0);
+  return c.json({ total, llamadas, falta: total - llamadas, tiendas: data.filter((x) => x.total) });
+});
+
 // Solo lo de HOY (29 dic, pedido de Jordan): la franja de llamadas y «Clientes por llamar para cerrar»
 // muestran las etiquetas pendientes puestas hoy (hora de la tienda), nunca las de días pasados.
 function inicioHoy(st) {

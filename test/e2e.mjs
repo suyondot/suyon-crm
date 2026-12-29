@@ -2732,6 +2732,8 @@ try {
     r = await call('GET', `/api/stores/${store.id}/llamadas`);
     assert.ok(!r.calls.some((x) => x.id === c.id));
     assert.ok(r.meta.ids.includes(c.id), 'la que cerró sigue contando en las llamadas de hoy');
+    const tot = await call('GET', '/api/llamadas-total');
+    assert.ok(tot.total >= 1 && tot.llamadas >= 1 && tot.falta === tot.total - tot.llamadas);
     const after = await chatOf('51911111112');
     assert.ok(after.labels.includes(labels.find((l) => l.name === '✅ LIMA').id));
     assert.equal((await call('POST', `/api/chats/${c.id}/llamada`, { result: 'raro' })).status, 400);

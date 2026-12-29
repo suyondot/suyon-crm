@@ -2012,6 +2012,7 @@ async function loadCalls() {
     if (sid === S.storeId) {
       S.calls = r.calls;
       S.callsMeta = r.meta || null;
+      api('GET', '/llamadas-total').then((t) => { S.callsTotal = t; renderCierrebar(); }).catch(() => {});
       renderCallbar();
     }
   } catch {}
@@ -2070,7 +2071,9 @@ function renderCierrebar() {
   const yo = String(S.me?.user?.name || '').trim().split(/\s+/)[0] || '';
   const mias = (m.por || {})[yo || 'Equipo'] || 0;
   const saludo = `<div class="cz-hola">👋 <b>${esc(yo || 'Hola')}</b>, ${falta ? `hoy tienes <b class="r">${falta}</b> ${falta === 1 ? 'clienta' : 'clientas'} por llamar en <b>${esc(storeLabel(store()))}</b>` : `ya llamaste a todas las de hoy en <b>${esc(storeLabel(store()))}</b> 🎉`}${mias ? ` · tú llevas <b class="g">${mias}</b>` : ''}</div>`;
-  el.innerHTML = `${saludo}<button class="cierrebar ${falta ? '' : 'ok'}" data-calltoggle title="Toca para ver la lista y marcar cada llamada">
+  const tt = S.callsTotal;
+  const todas = tt && (tt.tiendas || []).length > 1 ? `<div class="cz-todas">(${tt.falta ? `son <b>${tt.falta}</b> por llamar hoy en todas tus tiendas` : 'hoy ya no queda nadie por llamar en ninguna de tus tiendas'})</div>` : '';
+  el.innerHTML = `${saludo}${todas}<button class="cierrebar ${falta ? '' : 'ok'}" data-calltoggle title="Toca para ver la lista y marcar cada llamada">
     <span class="cz-t">📞 <b>Clientes por llamar para cerrar</b></span>
     <span class="cz-n"><b class="g">${m.llamadas}</b> de ${m.total} de hoy${falta ? ` · <b class="r">faltan ${falta}</b>` : ' · ✅ todas'}</span>
     <span class="cz-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>
