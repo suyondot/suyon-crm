@@ -1053,7 +1053,7 @@ function renderListHead() {
   const list = $('#list');
   if (!list) return;
   const all = [...S.chats.values()];
-  list.innerHTML = `${storeBanner()}${S.fromProv && S.filter === 'provincia' ? '<div class="provbacks"><button class="provback" data-nav="cobranzas">← Volver a Provincia</button><button class="provback mine" data-filter="todos">💬 Mis chats</button></div>' : ''}<div id="resbar">${resBar(all)}</div><div id="cierrebar"></div><div id="kpibar"></div><div id="wabar"></div><div id="callbar"></div><div class="list-head">
+  list.innerHTML = `${storeBanner()}${S.fromProv && S.filter === 'provincia' ? '<div class="provbacks"><button class="provback" data-nav="cobranzas">← Volver a Provincia</button><button class="provback mine" data-filter="todos">💬 Mis chats</button></div>' : ''}<div id="resbar">${resBar(all)}</div><div id="kpibar"></div><div id="wabar"></div><div id="callbar"></div><div class="list-head">
       <div class="searchrow">
         <div class="search"><span aria-hidden="true">⌕</span><input id="q" type="search" placeholder="Buscar nombre o número" value="${esc(S.q)}" aria-label="Buscar chats" autocomplete="off"></div>
         <button class="filterbtn ${S.tagf.length ? 'on' : ''}" data-act="tagmenu" aria-expanded="${S.tagMenu}">${ICON.filter}Etiqueta${S.tagf.length ? ` · ${S.tagf.length}` : ''}</button>
@@ -1304,10 +1304,12 @@ function renderConv() {
   if (!conv) return;
   const c = S.chats.get(S.openId);
   if (!c) {
-    conv.innerHTML = `<div class="empty" style="height:100%"><b>Elige un chat</b><span>${S.chats.size ? 'Los más recientes salen arriba.' : ''}</span></div>`;
+    conv.innerHTML = `<div id="cierrebar"></div><div class="empty" style="flex:1"><b>Elige un chat</b><span>${S.chats.size ? 'Los más recientes salen arriba.' : ''}</span></div>`;
+    renderCierrebar();
     return;
   }
-  conv.innerHTML = `<div class="conv-head" id="convhead"></div><div class="msgs" id="msgs"></div><div id="replyslot"></div><div id="tagbar"></div><div id="composer"></div>`;
+  conv.innerHTML = `<div id="cierrebar"></div><div class="conv-head" id="convhead"></div><div class="msgs" id="msgs"></div><div id="replyslot"></div><div id="tagbar"></div><div id="composer"></div>`;
+  renderCierrebar();
   renderConvHead();
   const box = $('#msgs');
   box.addEventListener('load', onMediaLoad, true);
