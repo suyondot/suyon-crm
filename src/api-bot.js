@@ -1,7 +1,7 @@
 // API de Bot Suyon AI (Configuración → Herramientas) y de Avisos
 import { Hono } from 'hono';
 import { iaInfoOf } from './billetera.js';
-import { now, fail, clip, windowOpen, localDay } from './util.js';
+import { now, fail, clip, windowOpen, localDay, tzOffset } from './util.js';
 import { storeFor, chatFor, requireUser } from './auth.js';
 import { mediaKey } from './webhook.js';
 import { kindForMime, SEND_RULES } from './whatsapp.js';
@@ -440,8 +440,37 @@ r.get('/stores/:id/llamadas', async (c) => {
      FROM chats c JOIN chat_labels cl ON cl.chat_id = c.id JOIN labels l ON l.id = cl.label_id
      WHERE c.store_id = ? AND c.sim = 0 AND l.name IN ('YAPE PENDIENTE', 'LIMA PENDIENTE', 'ATENDER PENDIENTE') ORDER BY cl.created_at DESC LIMIT 300`
   ).bind(st.id).all();
-  return c.json({ t: now(), calls: results });
+  return c.json({ t: now(), calls: results, meta: await metaLlamadas(c.env, st) });
 });
+
+// «Clientes por llamar para cerrar» (pedido de Jordan, 29 dic): las que hoy están a una llamada de cerrar
+// (YAPE/LIMA/ATENDER PENDIENTE puesta desde ayer, hora de la tienda) + las que ya se llamaron hoy.
+// Verde = se llamó hoy (cualquier resultado), rojo = falta llamar. Cuenta llamadas, no ventas.
+async function metaLlamadas(env, st) {
+  const tz = st.timezone || 'America/Lima';
+  const [y, m, d] = localDay(now(), tz).split('-').map(Number);
+  const g = Date.UTC(y, m - 1, d);
+  const t0 = g - tzOffset(g, tz);
+  const desde = t0 - 864e5;
+  const db = env.DB;
+  const [{ results: pend }, { results: hechas }] = await Promise.all([
+    db.prepare(`SELECT DISTINCT cl.chat_id FROM chat_labels cl JOIN labels l ON l.id = cl.label_id JOIN chats c ON c.id = cl.chat_id
+      WHERE l.store_id = ? AND c.sim = 0 AND l.name IN ('YAPE PENDIENTE', 'LIMA PENDIENTE', 'ATENDER PENDIENTE') AND cl.created_at >= ?`).bind(st.id, desde).all(),
+    db.prepare(`SELECT x.chat_id, x.user_id, u.name FROM calls x LEFT JOIN users u ON u.id = x.user_id
+      WHERE x.store_id = ? AND x.created_at >= ? ORDER BY x.id`).bind(st.id, t0).all(),
+  ]);
+  const todas = new Set(pend.map((r) => r.chat_id));
+  const llamadas = new Set();
+  const porQuien = {};
+  for (const h of hechas) {
+    todas.add(h.chat_id);
+    if (llamadas.has(h.chat_id)) continue;
+    llamadas.add(h.chat_id);
+    const n = (h.name || 'Equipo').split(' ')[0];
+    porQuien[n] = (porQuien[n] || 0) + 1;
+  }
+  return { total: todas.size, llamadas: llamadas.size, llamadas_ids: [...llamadas], ids: [...todas], por: porQuien, desde };
+}
 
 r.post('/chats/:id/llamada', async (c) => {
   const { chat, store } = await chatFor(c, c.req.param('id'));

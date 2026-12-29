@@ -2720,13 +2720,18 @@ try {
     let r = await call('GET', `/api/stores/${store.id}/llamadas`);
     const row = r.calls.find((x) => x.id === c.id && x.label === 'LIMA PENDIENTE');
     assert.ok(row && !row.last_result && row.tries === 0);
+    // «Clientes por llamar para cerrar»: está en el total del día y todavía no se le llamó
+    assert.ok(r.meta.ids.includes(c.id) && !r.meta.llamadas_ids.includes(c.id));
+    const antes = r.meta.llamadas;
     await call('POST', `/api/chats/${c.id}/llamada`, { result: 'no_contesto', label: 'LIMA PENDIENTE' });
     r = await call('GET', `/api/stores/${store.id}/llamadas`);
+    assert.ok(r.meta.llamadas_ids.includes(c.id) && r.meta.llamadas === antes + 1 && r.meta.total >= r.meta.llamadas);
     assert.equal(r.calls.find((x) => x.id === c.id).last_result, 'no_contesto');
     assert.equal(r.calls.find((x) => x.id === c.id).tries, 1);
     await call('POST', `/api/chats/${c.id}/llamada`, { result: 'cerro', label: 'LIMA PENDIENTE' });
     r = await call('GET', `/api/stores/${store.id}/llamadas`);
     assert.ok(!r.calls.some((x) => x.id === c.id));
+    assert.ok(r.meta.ids.includes(c.id), 'la que cerró sigue contando en las llamadas de hoy');
     const after = await chatOf('51911111112');
     assert.ok(after.labels.includes(labels.find((l) => l.name === '✅ LIMA').id));
     assert.equal((await call('POST', `/api/chats/${c.id}/llamada`, { result: 'raro' })).status, 400);

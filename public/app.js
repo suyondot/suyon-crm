@@ -1053,7 +1053,7 @@ function renderListHead() {
   const list = $('#list');
   if (!list) return;
   const all = [...S.chats.values()];
-  list.innerHTML = `${storeBanner()}${S.fromProv && S.filter === 'provincia' ? '<div class="provbacks"><button class="provback" data-nav="cobranzas">← Volver a Provincia</button><button class="provback mine" data-filter="todos">💬 Mis chats</button></div>' : ''}<div id="resbar">${resBar(all)}</div><div id="kpibar"></div><div id="wabar"></div><div id="callbar"></div><div class="list-head">
+  list.innerHTML = `${storeBanner()}${S.fromProv && S.filter === 'provincia' ? '<div class="provbacks"><button class="provback" data-nav="cobranzas">← Volver a Provincia</button><button class="provback mine" data-filter="todos">💬 Mis chats</button></div>' : ''}<div id="resbar">${resBar(all)}</div><div id="cierrebar"></div><div id="kpibar"></div><div id="wabar"></div><div id="callbar"></div><div class="list-head">
       <div class="searchrow">
         <div class="search"><span aria-hidden="true">⌕</span><input id="q" type="search" placeholder="Buscar nombre o número" value="${esc(S.q)}" aria-label="Buscar chats" autocomplete="off"></div>
         <button class="filterbtn ${S.tagf.length ? 'on' : ''}" data-act="tagmenu" aria-expanded="${S.tagMenu}">${ICON.filter}Etiqueta${S.tagf.length ? ` · ${S.tagf.length}` : ''}</button>
@@ -2009,6 +2009,7 @@ async function loadCalls() {
     const r = await api('GET', `/stores/${sid}/llamadas`);
     if (sid === S.storeId) {
       S.calls = r.calls;
+      S.callsMeta = r.meta || null;
       renderCallbar();
     }
   } catch {}
@@ -2054,7 +2055,26 @@ function renderWabar() {
   };
 }
 
+// «Clientes por llamar para cerrar» (pedido de Jordan, 29 dic): una línea arriba con las de hoy.
+// Verde = ya se le llamó hoy (cualquier resultado), rojo = falta llamar. Mide llamadas, no ventas.
+function renderCierrebar() {
+  const el = $('#cierrebar');
+  if (!el) return;
+  const m = S.callsMeta;
+  if (!m || !m.total) return (el.innerHTML = '');
+  const pct = Math.round((m.llamadas / m.total) * 100);
+  const falta = m.total - m.llamadas;
+  const quien = Object.entries(m.por || {}).sort((a, b) => b[1] - a[1]).map(([n, k]) => `${esc(n)} ${k}`).join(' · ');
+  el.innerHTML = `<button class="cierrebar ${falta ? '' : 'ok'}" data-calltoggle title="Toca para ver la lista y marcar cada llamada">
+    <span class="cz-t">📞 <b>Clientes por llamar para cerrar</b></span>
+    <span class="cz-n"><b class="g">${m.llamadas}</b> de ${m.total} llamadas${falta ? ` · <b class="r">faltan ${falta}</b>` : ' · ✅ todas'}</span>
+    <span class="cz-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>
+    ${quien ? `<span class="cz-q">Hoy llamaron: ${quien}</span>` : ''}
+  </button>`;
+}
+
 function renderCallbar() {
+  renderCierrebar();
   const el = $('#callbar');
   if (!el) return;
   const t0 = startOfToday();
@@ -2104,6 +2124,14 @@ document.addEventListener('click', async (e) => {
   try {
     await api('POST', `/chats/${id}/llamada`, { result, label });
     if (row) Object.assign(row, { last_result: result, last_at: Date.now(), last_by: S.me.user.name, tries: (row.tries || 0) + 1 });
+    const cm = S.callsMeta;
+    if (cm && !cm.llamadas_ids.includes(Number(id))) {
+      cm.llamadas_ids.push(Number(id));
+      cm.llamadas++;
+      if (!cm.ids.includes(Number(id))) (cm.ids.push(Number(id)), cm.total++);
+      const n = (S.me.user.name || 'Equipo').split(' ')[0];
+      cm.por = { ...(cm.por || {}), [n]: ((cm.por || {})[n] || 0) + 1 };
+    }
     if (result === 'cerro') S.calls = S.calls.filter((c) => c !== row);
     renderCallbar();
     toast(`Llamada guardada: ${CALL_RES[result][0]}`);

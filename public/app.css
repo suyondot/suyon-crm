@@ -2283,3 +2283,15 @@ input[type=checkbox],input[type=radio]{accent-color:var(--gold-line)}
 .msgmenu .danger{color:#e5645a}
 .m .bub.borrado{font-style:italic;color:var(--muted);background:transparent;border:1px dashed var(--line)}
 .bub.borrado .linkb{border:0;background:none;color:inherit;text-decoration:underline;font-size:12px;padding:4px 6px}
+
+/* «Clientes por llamar para cerrar» (29 dic): verde = llamadas hechas hoy, rojo = faltan */
+.cierrebar{display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;width:calc(100% - 16px);margin:6px 8px 0;padding:8px 10px;border-radius:10px;border:1px solid color-mix(in srgb,#e5484d 45%,var(--line));background:color-mix(in srgb,#e5484d 8%,var(--surface));color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.cierrebar.ok{border-color:color-mix(in srgb,#2fb36d 50%,var(--line));background:color-mix(in srgb,#2fb36d 10%,var(--surface))}
+.cierrebar .cz-t{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cierrebar .cz-n{font-size:12px;white-space:nowrap}
+.cierrebar .cz-n .g{color:#2fb36d}.cierrebar .cz-n .r{color:#e5484d}
+.cierrebar .cz-bar{grid-column:1/-1;height:7px;border-radius:99px;background:#e5484d;overflow:hidden}
+.cierrebar .cz-bar i{display:block;height:100%;background:#2fb36d;border-radius:99px;transition:width .4s var(--ease)}
+.cierrebar .cz-q{grid-column:1/-1;font-size:11px;color:var(--muted)}
+.cb-row{border-left:3px solid #e5484d}
+.cb-row.done{opacity:1;border-left-color:#2fb36d;background:color-mix(in srgb,#2fb36d 9%,transparent)}
