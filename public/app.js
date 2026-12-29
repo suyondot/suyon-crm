@@ -2069,7 +2069,7 @@ function renderCierrebar() {
   const quien = Object.entries(m.por || {}).sort((a, b) => b[1] - a[1]).map(([n, k]) => `${esc(n)} ${k}`).join(' · ');
   const yo = String(S.me?.user?.name || '').trim().split(/\s+/)[0] || '';
   const mias = (m.por || {})[yo || 'Equipo'] || 0;
-  const saludo = `<div class="cz-hola">👋 <b>${esc(yo || 'Hola')}</b>, ${falta ? `hoy tienes <b class="r">${falta}</b> ${falta === 1 ? 'clienta' : 'clientas'} por llamar` : 'ya llamaste a todas las de hoy 🎉'}${mias ? ` · tú llevas <b class="g">${mias}</b>` : ''}</div>`;
+  const saludo = `<div class="cz-hola">👋 <b>${esc(yo || 'Hola')}</b>, ${falta ? `hoy tienes <b class="r">${falta}</b> ${falta === 1 ? 'clienta' : 'clientas'} por llamar en <b>${esc(storeLabel(store()))}</b>` : `ya llamaste a todas las de hoy en <b>${esc(storeLabel(store()))}</b> 🎉`}${mias ? ` · tú llevas <b class="g">${mias}</b>` : ''}</div>`;
   el.innerHTML = `${saludo}<button class="cierrebar ${falta ? '' : 'ok'}" data-calltoggle title="Toca para ver la lista y marcar cada llamada">
     <span class="cz-t">📞 <b>Clientes por llamar para cerrar</b></span>
     <span class="cz-n"><b class="g">${m.llamadas}</b> de ${m.total} de hoy${falta ? ` · <b class="r">faltan ${falta}</b>` : ' · ✅ todas'}</span>
