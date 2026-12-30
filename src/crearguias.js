@@ -703,9 +703,9 @@ async function crearUna(env, x, s, cfg, clave, userId) {
     instanceId: s.instanceId, origen: cfg.origen.ter_id, destino: x.aereo ? destinoDe(x) : x.ag.ter_id, ...(x.aereo ? { aereo: 1 } : {}), content: cfg.contenido, cantidad: 1,
     documento: x.doc, ...nm, phone: Number(x.cel), clave, declaracion_jurada: cfg.declaracion,
   });
-  // Shalom pide nombres + apellido paterno + materno. Si el pedido trae solo un apellido, el nombre completo sale del DNI (RENIEC vía Shalom).
+  // Shalom pide nombres + apellido paterno + materno. Si el pedido trae solo un apellido, el nombre completo sale del DNI o carnet (RENIEC/Factiliza; Shalom solo DNI).
   const porDni = async () => {
-    if (!/^\d{8}$/.test(x.doc)) return null;
+    if (!/^\d{8,12}$/.test(x.doc)) return null; // DNI de 8 o carnet de extranjería (Factiliza los dos)
     const d = await nombreDeDni(env, x.store.company_id, x.doc).catch(() => null);
     const nm = d?.nombre ? partirNombre(d.nombre) : null;
     return nm?.lastname ? { nm, nombre: d.nombre } : null;
