@@ -1074,7 +1074,7 @@ function grupos(L) {
   const h0 = hoy0();
   const t = Date.now();
   const q = H.sinTildes(CB.q);
-  const G = { clave: [], quejas: [], llamar: [], camino: [], guia: [], hecho: { clave: [], quejas: [], llamar: [] } };
+  const G = { clave: [], quejas: [], llamar: [], camino: [], guia: [], guiaViejos: [], hecho: { clave: [], quejas: [], llamar: [] } };
   for (const x of L) {
     if (CB.tienda && x.store_id !== CB.tienda) continue;
     if (q && !H.sinTildes(`${x.nombre} ${x.chat_name} ${x.celular} ${x.dni} ${x.sede} ${x.guia_codigo} ${x.guia}`).includes(q)) continue;
@@ -1082,7 +1082,9 @@ function grupos(L) {
     const llamoHoy = x.llamada_at >= h0;
     if (x.resuelto_at >= h0 && !x.resolver_at) G.hecho.quejas.push(x);
     if (x.clave_dada_at >= h0 && !x.pide_clave && (ag || x.status === 'recogido')) G.hecho.clave.push(x);
-    if (x.resolver_at) G.quejas.push(x);
+    // Ya recogió (o no recogió): su queja vieja no cuenta; solo si se quejó después de recoger
+    if (x.resolver_at && (!cerrado(x) || x.resolver_at > (x.status_at || 0))) G.quejas.push(x);
+    else if (cerrado(x)) continue;
     else if (x.pide_clave) G.clave.push(x);
     else if (ag && !x.clave_dada && dias(x.status_at) >= 5) {
       const espera = x.recoge_at && x.recoge_at > t;
@@ -1090,7 +1092,7 @@ function grupos(L) {
       if (llamoHoy) G.hecho.llamar.push(x);
       if (!espera && !nc && x.llamada_res !== 'no_quiere') G.llamar.push(x);
     } else if (['enviado', 'en_camino'].includes(x.status) && !x.aviso_espera && dias(x.enviado_at || x.status_at) >= 3 && !/destino|reparto/i.test(x.guia_estado || '')) G.camino.push(x);
-    else if (x.status === 'validado' && dias(x.status_at) >= 2) G.guia.push(x);
+    else if (x.status === 'validado' && dias(x.status_at) >= 2) (dias(x.status_at) > 10 ? G.guiaViejos.push(x) : G.guia.push(x));
   }
   const antiguo = (k) => (a, b) => (a[k] || 0) - (b[k] || 0);
   G.clave.sort((a, b) => b.clave_pagado - a.clave_pagado || antiguo('clave_at')(a, b));
@@ -1105,7 +1107,7 @@ const PH = [
   ['quejas', 'RESOLVER', '#F0803C', 'Quejas y problemas', () => 'Clave incorrecta, otra persona recoge, cambio de agencia, no llegó'],
   ['llamar', 'LLAMAR', '#E5A50A', 'En agencia 5+ días sin pagar', (G) => `${G.llamar.filter((x) => !x.last_msg_at || dias(x.last_msg_at) >= 3).length} no escriben hace 3+ días`],
   ['camino', 'AUTOMÁTICO', '#3E8BE0', 'Retrasados en camino', () => 'El sistema les avisa sola la demora. No cuenta para ti.'],
-  ['guia', 'REVISIÓN INTERNA', '#8E6FD8', 'Sin guía 2+ días', () => '¿Falló el registro, salió sin subir la guía o no se empacó?'],
+  ['guia', 'REVISIÓN INTERNA', '#8E6FD8', 'Sin guía 2+ días', (G) => `¿Falló el registro, salió sin subir la guía o no se empacó?${G.guiaViejos.length ? ` · ${G.guiaViejos.length} más viejos de 10 días (al final)` : ''}`],
 ];
 function hacerHtml(d, G) {
   const pend = G.clave.length + G.quejas.length + G.llamar.length;
@@ -1194,7 +1196,7 @@ function filaHacer(x, k, tname, d, hecho) {
 }
 function listaHacer(d, G, tname) {
   const k = CB.hf;
-  const pend = G[k] || [];
+  const pend = k === 'guia' ? [...G.guia, ...G.guiaViejos] : G[k] || [];
   const hechos = (G.hecho[k] || []).filter((x) => !pend.includes(x));
   const head = {
     clave: ['Piden su clave', 'Primero las que ya pagaron. Al enviarle la clave se quita de aquí.'],
