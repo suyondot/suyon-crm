@@ -490,7 +490,7 @@ async function metaLlamadas(env, st) {
     db.prepare(`SELECT DISTINCT cl.chat_id FROM chat_labels cl JOIN labels l ON l.id = cl.label_id JOIN chats c ON c.id = cl.chat_id
       WHERE l.store_id = ? AND c.sim = 0 AND l.name IN ('YAPE PENDIENTE', 'LIMA PENDIENTE', 'ATENDER PENDIENTE') AND cl.created_at >= ?`).bind(st.id, desde).all(),
     db.prepare(`SELECT x.chat_id, x.user_id, u.name FROM calls x LEFT JOIN users u ON u.id = x.user_id
-      WHERE x.store_id = ? AND x.created_at >= ? ORDER BY x.id`).bind(st.id, t0).all(),
+      WHERE x.store_id = ? AND x.created_at >= ? AND COALESCE(x.label, '') <> 'PROVINCIA' ORDER BY x.id`).bind(st.id, t0).all(),
   ]);
   const todas = new Set(pend.map((r) => r.chat_id));
   const llamadas = new Set();
@@ -509,9 +509,28 @@ r.post('/chats/:id/llamada', async (c) => {
   const { chat, store } = await chatFor(c, c.req.param('id'));
   const u = await requireUser(c);
   const b = await body(c);
+  const db = c.env.DB;
+  // 📞 Provincia (30 dic): clientas con su pedido en la agencia que no recogen. Resultado: va el día X · no contestó · ya no quiere
+  if (b.label === 'PROVINCIA') {
+    if (!['va_dia', 'no_contesto', 'no_quiere'].includes(b.result)) fail(400, 'Elige el resultado de la llamada.');
+    const o = await db.prepare("SELECT * FROM orders WHERE chat_id = ? AND modo = 'agencia' AND status IN ('enviado', 'en_camino', 'en_agencia', 'falta_abonar') ORDER BY id DESC LIMIT 1").bind(chat.id).first();
+    if (!o) fail(404, 'Esta clienta no tiene un pedido de provincia en camino o en la agencia.');
+    if (b.result === 'va_dia' && !/^\d{4}-\d{2}-\d{2}$/.test(String(b.dia || ''))) fail(400, 'Elige el día que va a recoger.');
+    await db.prepare('INSERT INTO calls (store_id, chat_id, label, result, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(store.id, chat.id, 'PROVINCIA', b.result, u.id, now()).run();
+    const quien = String(u.name || 'El equipo').split(' ')[0];
+    if (b.result === 'va_dia') {
+      const { anotarDia } = await import('./cobranza.js');
+      await anotarDia(c.env, store, chat, o, b.dia);
+    } else {
+      await db.prepare("INSERT INTO order_events (order_id, kind, detail, user_id, created_at) VALUES (?, 'nota', ?, ?, ?)")
+        .bind(o.id, b.result === 'no_quiere' ? `📞 ${quien} la llamó: ya no quiere su pedido` : `📞 ${quien} la llamó: no contestó`, u.id, now()).run();
+    }
+    await db.prepare('UPDATE chats SET updated_at = ? WHERE id = ?').bind(now(), chat.id).run();
+    await bump(c.env, store.id);
+    return c.json({ ok: true });
+  }
   if (!['cerro', 'lo_piensa', 'no_contesto'].includes(b.result)) fail(400, 'Elige el resultado de la llamada.');
   const label = CALL_LABELS.includes(b.label) ? b.label : null;
-  const db = c.env.DB;
   await db.prepare('INSERT INTO calls (store_id, chat_id, label, result, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
     .bind(store.id, chat.id, label, b.result, u.id, now()).run();
   if (b.result === 'cerro') {

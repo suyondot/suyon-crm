@@ -2311,3 +2311,43 @@ input[type=checkbox],input[type=radio]{accent-color:var(--gold-line)}
 .cz-todas{margin:2px 12px 0;font-size:13.5px;color:var(--muted)}
 .cz-todas b{color:var(--ink)}
 .list .cz-todas{display:none}
+
+/* 📋 Provincia · Para hacer hoy (30 dic) */
+.phfranja{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px 18px;display:grid;gap:8px;margin:6px 0 12px}
+.phhola{font-size:14px;color:var(--muted)}
+.phnum{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 10px}
+.phnum>b{font-size:30px;font-weight:800}
+.phnum>span{font-size:20px;font-weight:600;color:var(--muted)}
+.phnum em{font-style:normal;font-size:14px;color:var(--muted)}
+.phnum strong{color:var(--fg)}
+.phnum strong.bad{color:var(--bad,#E5484D)}
+.phnum strong.ok{color:#2E9E5E}
+.phbar{height:12px;border-radius:99px;overflow:hidden;background:color-mix(in srgb,var(--bad,#E5484D) 45%,var(--surface))}
+.phbar i{display:block;height:100%;background:#2E9E5E;transition:width .3s}
+.phhoy{font-size:12.5px;color:var(--muted)}
+.phcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:12px}
+.phcard{font:inherit;text-align:left;color:var(--fg);cursor:pointer;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:13px 14px;display:flex;flex-direction:column;gap:6px;min-height:132px}
+.phcard[aria-pressed="true"]{border:2px solid var(--c);background:color-mix(in srgb,var(--c) 9%,var(--surface))}
+.phtag{font-size:11px;font-weight:800;letter-spacing:.04em;color:var(--c)}
+.phtit{font-size:14px;font-weight:700;line-height:1.25}
+.phn b{font-size:28px;font-weight:800}
+.phn small{font-size:13px;color:var(--muted);margin-left:4px}
+.phsub{font-size:12px;color:var(--muted);line-height:1.35}
+.phlist{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:10px}
+.phlhead{display:grid;gap:2px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.phlhead b{font-size:15px}
+.phlhead span{font-size:12px;color:var(--muted)}
+.phrow{display:grid;grid-template-columns:42px minmax(0,1fr) 72px 84px auto;gap:12px;align-items:center;padding:11px 16px;border-bottom:1px solid var(--line);cursor:pointer}
+.phrow:last-child{border-bottom:0}
+.phrow:hover{background:color-mix(in srgb,var(--fg) 4%,transparent)}
+.phrow.done{background:color-mix(in srgb,#2E9E5E 9%,var(--surface))}
+.phrow .av{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;font-size:14px}
+.phmid{display:grid;gap:2px;min-width:0}
+.phinfo{font-size:12px;color:var(--fg);opacity:.85}
+.phdd,.phsaldo{display:grid;gap:1px}
+.phdd b,.phsaldo b{font-size:15px}
+.phdd small,.phsaldo small{font-size:11px;color:var(--muted)}
+.phbtns{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;max-width:360px}
+.phbtns .danger{color:var(--bad,#E5484D)}
+.phdias{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:12px}
+@media (max-width:760px){.phrow{grid-template-columns:38px minmax(0,1fr) auto;}.phrow .phdd{display:none}.phbtns{grid-column:1/-1;justify-content:flex-start;max-width:none}.phrow .av{width:38px;height:38px}}

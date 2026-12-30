@@ -192,3 +192,53 @@ export async function pedirVentanas(env) {
   }
   return n;
 }
+
+// 🚚 Retrasados en camino (30 dic, pedido de Jordan): a los 3 días en tránsito el sistema le escribe solo, una vez,
+// para que no se preocupe ni reclame, y le pide un «ok» para que la ventana de 24 h siga abierta (así el aviso
+// «Llegó a la agencia» sale gratis). Solo con la ventana abierta (gratis); de 9 a. m. a 8 p. m.; hasta 2 por número por vuelta.
+export async function avisarDemoras(env) {
+  const t = now();
+  const { results } = await env.DB.prepare(
+    `SELECT o.id AS oid, o.number, o.nombre, o.courier, o.store_id, o.sede, o.ciudad, o.guia_estado, c.*
+     FROM orders o JOIN chats c ON c.id = o.chat_id
+     WHERE o.modo = 'agencia' AND o.status IN ('enviado', 'en_camino') AND o.guia IS NOT NULL AND o.demora_at IS NULL
+       AND o.aviso_espera IS NULL AND c.sim = 0 AND COALESCE(o.enviado_at, o.status_at) BETWEEN ? AND ?
+       AND COALESCE(o.enviado_at, o.status_at) >= ${PROV_DESDE.guias}
+     ORDER BY COALESCE(o.enviado_at, o.status_at) LIMIT 200`
+  ).bind(t - 15 * 864e5, t - 3 * 864e5).all();
+  const stores = new Map();
+  const salio = new Map();
+  let n = 0;
+  for (const r of results) {
+    if (/destino|reparto|entregad|devuel/i.test(r.guia_estado || '')) continue;
+    if (!stores.has(r.store_id)) stores.set(r.store_id, await env.DB.prepare('SELECT * FROM stores WHERE id = ?').bind(r.store_id).first());
+    const store = stores.get(r.store_id);
+    if (!store || store.status !== 'activo' || (salio.get(store.id) || 0) >= 2) continue;
+    const h = localParts(t, store.timezone || 'America/Lima').h;
+    if ((h < 9 || h >= 20) && !env.TEST_MODE) continue;
+    const chat = { ...r, id: r.id };
+    if (!windowOpen(chat) || windowEnd(chat) - t < 10 * 60e3) continue;
+    const claim = await env.DB.prepare('UPDATE orders SET demora_at = ? WHERE id = ? AND demora_at IS NULL').bind(t, r.oid).run();
+    if (!claim.meta.changes) continue;
+    const first = primerNombre(r, chat);
+    const destino = sedeCorta(r.sede || '') || titulo(r.ciudad || '');
+    const text = `Hola${first ? ` ${first}` : ''} 😊 Tu pedido #${r.number} sigue en camino${destino ? ` a ${destino}` : ''} por ${courierDe(r)} 🚚\nEstá demorando un poquito más de lo normal, pero ya está en ruta. Apenas llegue a tu agencia te aviso por aquí 💕\n👉 Respóndeme *ok* para tenerte al tanto 🙌`;
+    try {
+      const wamid = await sendText(env, store, chat.wa_id, text);
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO messages (chat_id, store_id, wamid, direction, sender, type, body, status, extra, created_at, updated_at) VALUES (?, ?, ?, 'out', 'bot', 'text', ?, 'sent', ?, ?, ?)`
+        ).bind(chat.id, store.id, wamid || null, text, JSON.stringify({ auto: 'demora', order: r.oid }), t, t),
+        env.DB.prepare("UPDATE chats SET last_msg_at = ?, last_preview = ?, last_dir = 'out', nudge_at = ?, updated_at = ? WHERE id = ?").bind(t, clip(text.split('\n')[0], 120), t, t, chat.id),
+        env.DB.prepare("INSERT INTO order_events (order_id, kind, detail, created_at) VALUES (?, 'mensaje', ?, ?)").bind(r.oid, '🚚 Se le avisó sola que su pedido viene con demora (3+ días en camino)', t),
+        env.DB.prepare('UPDATE stores SET rev = rev + 1 WHERE id = ?').bind(store.id),
+      ]);
+      n++;
+      salio.set(store.id, (salio.get(store.id) || 0) + 1);
+    } catch (e) {
+      await env.DB.prepare('UPDATE orders SET demora_at = NULL WHERE id = ?').bind(r.oid).run().catch(() => {});
+      console.error('demora', e);
+    }
+  }
+  return n;
+}

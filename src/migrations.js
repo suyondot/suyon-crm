@@ -1362,6 +1362,11 @@ export const MIGRATIONS = [
       `ALTER TABLE orders ADD COLUMN retorno_by INTEGER`,
     ],
   },
+  {
+    id: 92,
+    name: 'provincia_demora',
+    sql: [`ALTER TABLE orders ADD COLUMN demora_at INTEGER`],
+  },
 ];
 
 let ready = null;

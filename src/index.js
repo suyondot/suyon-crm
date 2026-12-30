@@ -13,7 +13,7 @@ import { runJobs, cleanJobs, rescatarTrabados, olvidarPruebasIA } from './bot.js
 import { runOrderJobs, syncPendientes, renovarPlantillas } from './automations.js';
 import { trackDue, recibidasPorShalom } from './rastreo.js';
 import { mostradorAuto, noDejadas, tocaRevisar, tocaMostrador, tocaNoDejadas } from './mostrador.js';
-import { pedirVentanas } from './guias.js';
+import { pedirVentanas, avisarDemoras } from './guias.js';
 import { handleShopify } from './shopify.js';
 import { handlePagoIn } from './api-pagos.js';
 import { tokenReminders } from './signup.js';
@@ -109,6 +109,7 @@ app.post('/__test/jobs', async (c) => {
   const fila = await guiasEnFila(c.env);
   await trackDue(c.env);
   const ventanas = await pedirVentanas(c.env);
+  const demoras = c.req.query('demoras') ? await avisarDemoras(c.env) : undefined;
   const chatGuias = await guiasPorChat(c.env);
   if (c.req.query('reprobar')) olvidarPruebasIA();
   const rescate = c.req.query('rescate') ? await rescatarTrabados(c.env) : undefined;
@@ -117,7 +118,7 @@ app.post('/__test/jobs', async (c) => {
     for (const q of AVISO_ANTES_DE_IR) await c.env.DB.prepare(q).run();
     renovadas = await renovarPlantillas(c.env);
   }
-  return c.json({ ok: true, renovadas, ventanas, fila, chatGuias, rescate });
+  return c.json({ ok: true, renovadas, ventanas, demoras, fila, chatGuias, rescate });
 });
 
 app.get('/__test/order-jobs/:id', async (c) => {
@@ -246,6 +247,8 @@ export default {
       }
       // Provincia esperando su guía con la ventana por cerrarse: «escríbeme algo para mandarte tu guía» (uno por número cada 2 min)
       if (min % 2 === 0) await pedirVentanas(env).catch((e) => console.error('ventanas', e));
+      // 🚚 Retrasados en camino (3+ días): se le avisa sola la demora, una vez
+      if (min % 10 === 4) await avisarDemoras(env).catch((e) => console.error('demoras', e));
       // Fotos de guías que el equipo manda por el chat: la guía física manda (no se envía dos veces)
       if (min % 2 === 1) await guiasPorChat(env).catch((e) => console.error('guias por chat', e));
       // Chats que quedaron en «Estamos validando» porque la IA se cayó: vuelven solos al bot cuando la IA responde

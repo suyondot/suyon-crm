@@ -266,7 +266,7 @@ export async function cobranzaInbound(env, store, chat, { type, body, msgId }) {
 
 // «Lo recojo el sábado» (pedido de Jordan): se anota ese día, no se le recuerda antes y ese día a las 10 a.m.
 // le llega el recordatorio para recoger. Se le responde una vez: «Anotado…».
-async function anotarDia(env, store, chat, o, dia) {
+export async function anotarDia(env, store, chat, o, dia) {
   const tz = store.timezone || 'America/Lima';
   const t = now();
   const [y, m, d] = dia.split('-').map(Number);
@@ -320,15 +320,18 @@ export async function listaCobranzas(env, stores) {
   const { results } = await env.DB.prepare(
     `SELECT o.id, o.number, o.store_id, o.chat_id, o.nombre, o.celular, o.dni, o.sede, o.ciudad, o.status, o.status_at, o.enviado_at, o.created_at,
             o.total, o.adelanto, o.guia, o.guia_codigo, o.guia_estado, o.courier, o.clave, o.guia_at, o.aviso_espera,
+            o.guia_error, o.etiqueta_at, o.desp, o.desp_at, o.demora_at, c.resuelto_at,
             c.name AS chat_name, c.wa_id, c.last_msg_at, c.last_preview, c.last_dir, c.unread, c.clave_at, c.clave_pide_at, c.clave_dada_at, c.pago_at, c.resolver_at, c.resolver_motivo, c.resolver_txt,
             (SELECT m.sender FROM messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_sender,
-            (SELECT MIN(j.run_at) FROM order_jobs j WHERE j.order_id = o.id AND j.kind = 'cobro_dia' AND j.done_at IS NULL AND j.canceled_at IS NULL) AS recoge_at
+            (SELECT MIN(j.run_at) FROM order_jobs j WHERE j.order_id = o.id AND j.kind = 'cobro_dia' AND j.done_at IS NULL AND j.canceled_at IS NULL) AS recoge_at,
+            (SELECT k.result || '|' || k.created_at || '|' || COALESCE(u.name, '') FROM calls k LEFT JOIN users u ON u.id = k.user_id WHERE k.chat_id = c.id AND k.label = 'PROVINCIA' ORDER BY k.id DESC LIMIT 1) AS llamada
      FROM orders o LEFT JOIN chats c ON c.id = o.chat_id
      WHERE o.store_id IN (${q}) AND o.modo = 'agencia'
        AND (o.status IN (${st}, 'validado') OR (o.status IN ('recogido', 'no_recogido') AND o.status_at > ?)) AND ${provVigente('o')}
      ORDER BY o.id DESC LIMIT 3000`
   ).bind(...ids, ...EN_CAMINO, now() - 15 * 864e5).all();
-  return results.map(({ clave_pide_at, ...x }) => {
+  return results.map(({ clave_pide_at, llamada, ...x }) => {
+    const [llamada_res, llamada_at, llamada_por] = String(llamada || '').split('|');
     const saldo = Math.max(0, (x.total || 0) - (x.adelanto || 0));
     const dada = Math.max(x.clave_dada_at || 0, x.enviado_at || 0);
     const at = Math.max(x.clave_at || 0, clave_pide_at || 0);
@@ -336,6 +339,7 @@ export async function listaCobranzas(env, stores) {
     return {
     ...x,
     saldo,
+    llamada_res: llamada_res || null, llamada_at: Number(llamada_at) || null, llamada_por: (llamada_por || '').split(' ')[0] || null,
     clave_at: at || null,
     // Sigue en la carpeta hasta que se le dé la clave (o recoja), aunque el bot o el equipo ya le haya contestado
     pide_clave: pide,

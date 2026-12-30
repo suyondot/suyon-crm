@@ -188,7 +188,7 @@ async function armarCobranzas(c, user, stores) {
     const t = x.enviado_at || x.guia_at;
     x.clave_recojo = x.guia ? x.clave || (t && x.courier !== 'olva' ? claveDelDia(cfgs.get(coDe[x.store_id])?.claves, t) : null) || null : null;
   }
-  return { lista, tiendas: mias.map((s) => ({ id: s.id, name: s.name, color: s.color })), t: Date.now() };
+  return { lista, tiendas: mias.map((s) => ({ id: s.id, name: s.name, color: s.color })), t: Date.now(), yo: String(user.name || '').split(' ')[0], interno: !!user.is_admin || mias.some((s) => ['dueno', 'tienda'].includes(s.role)) };
 }
 
 r.get('/stores/:id/envios', async (c) => {

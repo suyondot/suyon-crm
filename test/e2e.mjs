@@ -1921,6 +1921,14 @@ try {
     assert.equal(cb.lista[0].chat_id, ch.id, JSON.stringify(cb.lista[0]));
     assert.equal(cb.lista[0].pide_clave, true);
     assert.ok(cb.lista[0].saldo > 0);
+    assert.equal(typeof cb.interno, 'boolean');
+    // 📞 Para hacer hoy: llamada de provincia con su resultado (no cuenta en la franja de llamadas de ventas)
+    await call('POST', `/api/chats/${ch.id}/llamada`, { label: 'PROVINCIA', result: 'no_contesto' });
+    const cbl = (await call('GET', '/api/cobranzas')).lista.find((x) => x.chat_id === ch.id);
+    assert.equal(cbl.llamada_res, 'no_contesto');
+    assert.ok(cbl.llamada_at > 0 && cbl.llamada_por, JSON.stringify(cbl));
+    assert.equal((await call('POST', `/api/chats/${ch.id}/llamada`, { label: 'PROVINCIA', result: 'va_dia' })).status, 400);
+    assert.equal(typeof (await call('POST', '/__test/jobs?demoras=1')).demoras, 'number', 'aviso de demora corre');
     // 🟢 Provincia en Chats: la clienta sale con su estado (prov) y el filtro la encuentra
     const pv = await call('GET', `/api/stores/${store.id}/chats?filter=provincia`);
     const pvc = pv.chats.find((x) => x.id === ch.id);

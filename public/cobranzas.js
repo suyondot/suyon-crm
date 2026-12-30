@@ -7,10 +7,10 @@ let H;
 export function initCobranzas(ctx) {
   H = ctx;
 }
-const CB = { data: null, f: 'todo', tienda: 0, q: '', up: null, subiendo: false, sig: '', cg: null, modo: 'bandeja', ct: null, ctf: 'todo', ctday: '', ctr: 'desde', ctd: '2026-12-06', cth: '', pick: false, pd: null, pde: 'pendiente', pdN: 0 };
+const CB = { data: null, f: 'todo', tienda: 0, q: '', up: null, subiendo: false, sig: '', cg: null, modo: 'hacer', hf: 'clave', phdia: 0, ct: null, ctf: 'todo', ctday: '', ctr: 'desde', ctd: '2026-12-06', cth: '', pick: false, pd: null, pde: 'pendiente', pdN: 0 };
 export function resetCobranzas() {}
 // Firma de la lista: si no cambió nada, no se redibuja (así no salta la pantalla)
-const firma = (d) => d.lista.map((x) => `${x.id}.${x.status}.${x.unread}.${x.last_msg_at}.${x.pide_clave ? 1 : 0}${x.clave_pagado ? 1 : 0}${x.clave_dada ? 1 : 0}.${x.guia_codigo || ''}.${x.resolver_at || 0}.${x.pago_antes ? 1 : 0}`).join('|');
+const firma = (d) => d.lista.map((x) => `${x.id}.${x.status}.${x.unread}.${x.last_msg_at}.${x.pide_clave ? 1 : 0}${x.clave_pagado ? 1 : 0}${x.clave_dada ? 1 : 0}.${x.guia_codigo || ''}.${x.resolver_at || 0}.${x.pago_antes ? 1 : 0}.${x.llamada_at || 0}.${x.resuelto_at || 0}.${x.demora_at || 0}.${x.clave_dada_at || 0}`).join('|');
 const e = (s) => H.esc(s ?? '');
 const DAY = 864e5;
 const RESM = { clave_mal: '🔑 La clave no funciona', otra_persona: '👥 Que recoja otra persona', sede: '🔁 Cambio de agencia o dirección', mal: '⚠️ Llegó mal o incompleto', no_llego: '📦 No le llegó', cambio: '👕 Cambio de talla o color', cancelar: '❌ Quiere cancelar o devolver', reclamo: '😡 Reclamo o queja', persona: '🙋 Pide hablar con una persona', asesora: '🙋 Necesita una asesora' };
@@ -688,7 +688,7 @@ function filtrar(l, f = CB.f) {
   });
 }
 
-const modoBar = () => `<div class="seg cobmodo" role="tablist"><button data-cobmodo="bandeja" aria-pressed="${CB.modo === 'bandeja'}">📥 Bandeja</button><button data-cobmodo="control" aria-pressed="${CB.modo === 'control'}">📋 Control de guías</button><button data-cobmodo="pend" aria-pressed="${CB.modo === 'pend'}">⚠️ Guías por resolver${CB.pdN ? ` <span class="n pdn">${CB.pdN}</span>` : ''}</button></div>`;
+const modoBar = () => `<div class="seg cobmodo" role="tablist"><button data-cobmodo="hacer" aria-pressed="${CB.modo === 'hacer'}">📋 Para hacer hoy${CB.pendN ? ` <span class="n pdn">${CB.pendN}</span>` : ''}</button><button data-cobmodo="bandeja" aria-pressed="${CB.modo === 'bandeja'}">👁 Seguimiento</button><button data-cobmodo="control" aria-pressed="${CB.modo === 'control'}">📋 Control de guías</button><button data-cobmodo="pend" aria-pressed="${CB.modo === 'pend'}">⚠️ Guías por resolver${CB.pdN ? ` <span class="n pdn">${CB.pdN}</span>` : ''}</button></div>`;
 
 /* ---------- ⚠️ Guías por resolver: las que no se cruzaron solas, guardadas hasta resolverlas (con su historial) ---------- */
 async function contarPend(content) {
@@ -1060,6 +1060,201 @@ function drawControl(content) {
     if (row && !ev.target.closest('input,select')) H.openIn(Number(row.dataset.ctstore), Number(row.dataset.ctchat), 'provincia');
   };
 }
+/* ---------- 📋 Para hacer hoy (30 dic, pedido de Jordan): lo que le toca a la asesora con provincia, en casilleros ----------
+   🔑 Piden su clave · 🆘 Quejas y problemas · 📞 En agencia 5+ días sin pagar (llamar) · 🚚 Retrasados en camino (el
+   sistema les avisa solo) · 📝 Sin guía 2+ días (revisión interna: solo dueño). Arriba la franja: cuántas van y cuántas faltan. */
+const EN_AG = ['en_agencia', 'falta_abonar'];
+const hoy0 = () => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+const NOCONT_H = 4; // «No contestó»: a las 4 h vuelve a salir para llamarla otra vez (en otro turno a veces contesta)
+function grupos(L) {
+  const h0 = hoy0();
+  const t = Date.now();
+  const q = H.sinTildes(CB.q);
+  const G = { clave: [], quejas: [], llamar: [], camino: [], guia: [], hecho: { clave: [], quejas: [], llamar: [] } };
+  for (const x of L) {
+    if (CB.tienda && x.store_id !== CB.tienda) continue;
+    if (q && !H.sinTildes(`${x.nombre} ${x.chat_name} ${x.celular} ${x.dni} ${x.sede} ${x.guia_codigo} ${x.guia}`).includes(q)) continue;
+    const ag = EN_AG.includes(x.status);
+    const llamoHoy = x.llamada_at >= h0;
+    if (x.resuelto_at >= h0 && !x.resolver_at) G.hecho.quejas.push(x);
+    if (x.clave_dada_at >= h0 && !x.pide_clave && (ag || x.status === 'recogido')) G.hecho.clave.push(x);
+    if (x.resolver_at) G.quejas.push(x);
+    else if (x.pide_clave) G.clave.push(x);
+    else if (ag && !x.clave_dada && dias(x.status_at) >= 5) {
+      const espera = x.recoge_at && x.recoge_at > t;
+      const nc = x.llamada_res === 'no_contesto' && t - x.llamada_at < NOCONT_H * 36e5;
+      if (llamoHoy) G.hecho.llamar.push(x);
+      if (!espera && !nc && x.llamada_res !== 'no_quiere') G.llamar.push(x);
+    } else if (['enviado', 'en_camino'].includes(x.status) && !x.aviso_espera && dias(x.enviado_at || x.status_at) >= 3 && !/destino|reparto/i.test(x.guia_estado || '')) G.camino.push(x);
+    else if (x.status === 'validado' && dias(x.status_at) >= 2) G.guia.push(x);
+  }
+  const antiguo = (k) => (a, b) => (a[k] || 0) - (b[k] || 0);
+  G.clave.sort((a, b) => b.clave_pagado - a.clave_pagado || antiguo('clave_at')(a, b));
+  G.quejas.sort(antiguo('resolver_at'));
+  G.llamar.sort(antiguo('status_at'));
+  G.camino.sort((a, b) => (a.enviado_at || a.status_at) - (b.enviado_at || b.status_at));
+  G.guia.sort(antiguo('status_at'));
+  return G;
+}
+const PH = [
+  ['clave', 'URGENTE', '#E5484D', 'Piden su clave', (G) => `${G.clave.filter((x) => x.clave_pagado).length} ya pagaron: pásales su clave`],
+  ['quejas', 'RESOLVER', '#F0803C', 'Quejas y problemas', () => 'Clave incorrecta, otra persona recoge, cambio de agencia, no llegó'],
+  ['llamar', 'LLAMAR', '#E5A50A', 'En agencia 5+ días sin pagar', (G) => `${G.llamar.filter((x) => !x.last_msg_at || dias(x.last_msg_at) >= 3).length} no escriben hace 3+ días`],
+  ['camino', 'AUTOMÁTICO', '#3E8BE0', 'Retrasados en camino', () => 'El sistema les avisa sola la demora. No cuenta para ti.'],
+  ['guia', 'REVISIÓN INTERNA', '#8E6FD8', 'Sin guía 2+ días', () => '¿Falló el registro, salió sin subir la guía o no se empacó?'],
+];
+function hacerHtml(d, G) {
+  const pend = G.clave.length + G.quejas.length + G.llamar.length;
+  const hechas = new Set([...G.hecho.clave, ...G.hecho.quejas, ...G.hecho.llamar].map((x) => x.id)).size;
+  const total = pend + hechas;
+  const pct = total ? Math.round((hechas / total) * 100) : 100;
+  const cobrar = [...G.clave, ...G.llamar].reduce((s, x) => s + (x.saldo || 0), 0);
+  const por = {};
+  for (const x of G.hecho.llamar) if (x.llamada_por) por[x.llamada_por] = (por[x.llamada_por] || 0) + 1;
+  const casillas = PH.filter(([k]) => k !== 'guia' || d.interno);
+  if (!casillas.find(([k]) => k === CB.hf)) CB.hf = 'clave';
+  const monto = (k) => soles((G[k] || []).reduce((s, x) => s + (x.saldo || 0), 0));
+  return `<section class="phfranja" aria-label="Lo de hoy">
+      <div class="phhola">👋 ${d.yo ? `${e(d.yo)}, hoy` : 'Hoy'} tienes clientas de provincia por gestionar</div>
+      <div class="phnum"><b>${hechas}</b> <span>de ${total}</span> <em>gestionadas · ${pend ? `<strong class="bad">faltan ${pend}</strong>` : '<strong class="ok">¡todo al día!</strong>'}${cobrar ? ` · por cobrar <strong>${soles(cobrar)}</strong>` : ''}</em></div>
+      <div class="phbar" role="img" aria-label="${hechas} de ${total} gestionadas"><i style="width:${pct}%"></i></div>
+      <div class="phhoy">Hoy: ${G.hecho.clave.length} clave${G.hecho.clave.length === 1 ? '' : 's'} enviada${G.hecho.clave.length === 1 ? '' : 's'} · ${G.hecho.quejas.length} queja${G.hecho.quejas.length === 1 ? '' : 's'} resuelta${G.hecho.quejas.length === 1 ? '' : 's'} · ${G.hecho.llamar.length} llamada${G.hecho.llamar.length === 1 ? '' : 's'}${Object.keys(por).length ? ` (${Object.entries(por).map(([n, k]) => `${e(n)} ${k}`).join(', ')})` : ''}</div>
+    </section>
+    <div class="phcards">${casillas.map(([k, tag, col, tit, sub]) => `<button class="phcard" data-phf="${k}" aria-pressed="${CB.hf === k}" style="--c:${col}">
+        <span class="phtag">${tag}</span><span class="phtit">${tit}</span>
+        <span class="phn"><b>${G[k].length}</b> <small>${k === 'guia' ? '' : monto(k)}</small></span>
+        <span class="phsub">${e(sub(G))}</span></button>`).join('')}</div>`;
+}
+const fechaDia = (n) => {
+  const d = new Date();
+  d.setDate(d.getDate() + n);
+  return d;
+};
+const ymdLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function diasElegir(x) {
+  const opts = [];
+  for (let n = 0; opts.length < 6 && n < 9; n++) {
+    const d = fechaDia(n);
+    if (d.getDay() === 0) continue; // domingo no atienden las agencias para nosotros
+    opts.push([ymdLocal(d), n === 0 ? 'Hoy' : n === 1 ? 'Mañana' : d.toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric' })]);
+  }
+  return `<span class="phdias">¿Qué día va? ${opts.map(([v, l]) => `<button class="iconbtn sm" data-phdd="${x.chat_id}:${x.store_id}:${v}">${l}</button>`).join('')}<button class="iconbtn sm" data-phdia="0" aria-label="Cerrar">✕</button></span>`;
+}
+const motivoGuia = (x) => {
+  if (x.guia_error) return `⚠️ Shalom no la registró: ${String(x.guia_error).slice(0, 90)}`;
+  if (x.desp === 'stock') return '❌ Marcado: falta stock';
+  if (x.desp === 'cancelo') return '🚫 Marcado: canceló';
+  if (x.desp === 'reprog') return '📅 Marcado: reprogramado';
+  if (x.desp === 'salio' && x.courier === 'olva') return `📦 Empacado ${x.desp_at ? hora(x.desp_at) : ''} · Olva: falta subir la boleta`;
+  if (x.desp === 'salio') return `📦 Empacado ${x.desp_at ? hora(x.desp_at) : ''} · nadie lo registró en Shalom (¿salió con guía a mano sin subir?)`;
+  if (x.etiqueta_at) return `🏷️ Etiqueta impresa ${hora(x.etiqueta_at)} · nunca se empacó`;
+  return '🏷️ Nunca se imprimió su etiqueta';
+};
+function filaHacer(x, k, tname, d, hecho) {
+  const t = tname[x.store_id];
+  const nombre = x.nombre || x.chat_name || x.celular || 'Sin nombre';
+  const tel = String(x.celular || x.wa_id || '').replace(/\D/g, '');
+  const ndias = k === 'clave' ? hace(x.clave_at) : k === 'quejas' ? hace(x.resolver_at) : k === 'camino' ? `${dias(x.enviado_at || x.status_at)} d` : `${dias(x.status_at)} d`;
+  const lbl = { clave: 'esperando', quejas: 'esperando', llamar: 'en agencia', camino: 'en camino', guia: 'sin guía' }[k];
+  let info = '';
+  let btns = '';
+  if (k === 'clave') {
+    info = x.clave_pagado ? (x.saldo ? '💸 Mandó su pago · revísalo y pásale la clave' : '✅ Pagado · pásale la clave') : `💰 Pide su clave pero falta que pague ${soles(x.saldo)}`;
+    if (hecho) info = `🔑✅ Clave enviada ${hora(x.clave_dada_at)}`;
+    else if (x.clave_recojo && x.clave_pagado) btns = `<button class="iconbtn sm btn-solid" data-phclave="${x.chat_id}:${x.store_id}:${e(x.clave_recojo)}">📤 Enviar clave ${e(x.clave_recojo)}</button>`;
+  } else if (k === 'quejas') {
+    info = hecho ? '✅ Resuelta hoy' : `🆘 ${e(RESM[x.resolver_motivo] || RESM.asesora)}${x.resolver_txt ? ` · «${e(String(x.resolver_txt).slice(0, 80))}»` : ''}`;
+    if (!hecho) btns = `<button class="iconbtn sm btn-solid" data-phres="${x.chat_id}">✅ Ya lo resolví</button>`;
+  } else if (k === 'llamar') {
+    const ult = x.llamada_at ? `📞 ${e(x.llamada_por || 'Equipo')}: ${x.llamada_res === 'va_dia' ? 'va a recoger' : x.llamada_res === 'no_quiere' ? 'ya no quiere' : 'no contestó'} (${hora(x.llamada_at)})` : '';
+    info = `${x.last_msg_at ? `Última vez que escribió: hace ${hace(x.last_msg_at)}` : 'Nunca escribió'}${ult ? ` · ${ult}` : ''}${x.recoge_at ? ` · 📅 recoge ${new Date(x.recoge_at).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric' })}` : ''}`;
+    if (!hecho || x.llamada_res === 'no_contesto') {
+      btns = CB.phdia === x.chat_id
+        ? diasElegir(x)
+        : `${tel ? `<a class="iconbtn sm btn-solid" href="tel:+${tel}">📞 Llamar</a>` : ''}<button class="iconbtn sm" data-phdia="${x.chat_id}">📅 Va el día…</button><button class="iconbtn sm" data-phll="${x.chat_id}:${x.store_id}:no_contesto">📵 No contestó</button><button class="iconbtn sm danger" data-phll="${x.chat_id}:${x.store_id}:no_quiere">🚫 Ya no quiere</button>`;
+    }
+  } else if (k === 'camino') {
+    const dd = dias(x.enviado_at || x.status_at);
+    info = `${x.courier === 'olva' ? 'Olva' : 'Shalom'}: ${e(x.guia_estado || 'en camino')} · ${x.demora_at ? `✅ Avisada sola de la demora (${hora(x.demora_at)})` : '⏳ Se le avisará sola la demora apenas su chat esté abierto'}${dd >= 8 ? ' · ⚠️ 8+ días: reclama a Shalom' : ''}`;
+  } else {
+    info = motivoGuia(x);
+  }
+  return `<div class="phrow${hecho ? ' done' : ''}" ${x.chat_id ? `data-cobchat="${x.chat_id}" data-cobstore="${x.store_id}" data-cobst="provincia"` : ''}>
+      <span class="av" style="background:${AV[(x.chat_id || x.id) % AV.length]}">${e(iniciales(nombre))}</span>
+      <span class="phmid"><span class="cobtop"><b>${e(nombre)}</b>${d.tiendas.length > 1 ? `<span class="cobst" style="--c:${e(t?.color || '#888')}">${e(t?.name || '')} #${x.number}</span>` : ` <small>#${x.number}</small>`}</span>
+        <span class="coblm">${e(x.sede || x.ciudad || '')}</span><span class="phinfo">${info}</span></span>
+      <span class="phdd"><b>${ndias}</b><small>${lbl}</small></span>
+      <span class="phsaldo"><b>${x.saldo ? soles(x.saldo) : 'Pagado'}</b><small>${x.saldo ? 'por cobrar' : ''}</small></span>
+      <span class="phbtns">${btns}${x.chat_id ? `<button class="iconbtn sm" data-phabrir>💬 Chat</button>` : ''}</span>
+    </div>`;
+}
+function listaHacer(d, G, tname) {
+  const k = CB.hf;
+  const pend = G[k] || [];
+  const hechos = (G.hecho[k] || []).filter((x) => !pend.includes(x));
+  const head = {
+    clave: ['Piden su clave', 'Primero las que ya pagaron. Al enviarle la clave se quita de aquí.'],
+    quejas: ['Quejas y problemas', 'Cada una dice qué pasó. Cuando lo arregles, toca «Ya lo resolví».'],
+    llamar: ['En agencia 5+ días sin pagar', 'Llámalas de la más antigua a la más nueva y toca el resultado para que cuente. Las que no contestan vuelven a salir a las 4 horas.'],
+    camino: ['Retrasados en camino · automático', 'A los 3 días en tránsito el sistema le escribe sola (si su chat está abierto) para que no se preocupe y la ventana de 24 h no se cierre. Solo intervienes si pasan 8 días.'],
+    guia: ['Sin guía 2+ días · revisión interna', 'Agendados que no tienen guía. Cada uno dice dónde se quedó.'],
+  }[k];
+  return `<section class="phlist" aria-label="${e(head[0])}"><div class="phlhead"><b>${e(head[0])} · ${pend.length}</b><span>${e(head[1])}</span></div>
+    ${pend.length || hechos.length ? [...pend.slice(0, 300).map((x) => filaHacer(x, k, tname, d, false)), ...hechos.map((x) => filaHacer(x, k, tname, d, true))].join('') : '<div class="empty"><b>Nada aquí</b><span>Todo al día en este casillero.</span></div>'}</section>`;
+}
+async function recargar(content) {
+  CB.data = await H.api('GET', '/cobranzas');
+  CB.sig = firma(CB.data);
+  draw(content);
+}
+function clicHacer(content, ev) {
+  const f = ev.target.closest('[data-phf]');
+  if (f) return ((CB.hf = f.dataset.phf), (CB.phdia = 0), draw(content), true);
+  const di = ev.target.closest('[data-phdia]');
+  if (di) return ((CB.phdia = Number(di.dataset.phdia)), draw(content), true);
+  if (ev.target.closest('a[href^="tel:"]')) return true;
+  const ab = ev.target.closest('[data-phabrir]');
+  if (ab) {
+    const r = ab.closest('[data-cobchat]');
+    H.openIn(Number(r.dataset.cobstore), Number(r.dataset.cobchat), 'provincia');
+    return true;
+  }
+  const ll = ev.target.closest('[data-phll],[data-phdd]');
+  if (ll) {
+    const [chat, , a] = (ll.dataset.phll || ll.dataset.phdd).split(':');
+    const body = ll.dataset.phdd ? { label: 'PROVINCIA', result: 'va_dia', dia: a } : { label: 'PROVINCIA', result: a };
+    if (body.result === 'no_quiere' && !confirm('¿Segura que ya no quiere su pedido? Queda anotado en el pedido.')) return true;
+    ll.disabled = true;
+    H.api('POST', `/chats/${chat}/llamada`, body)
+      .then(() => ((CB.phdia = 0), H.toast(body.result === 'va_dia' ? '📅 Anotado: se le recuerda ese día' : 'Listo, quedó anotado'), recargar(content)))
+      .catch((er) => ((ll.disabled = false), H.toast(er.message)));
+    return true;
+  }
+  const cl = ev.target.closest('[data-phclave]');
+  if (cl) {
+    const [chat, , clave] = cl.dataset.phclave.split(':');
+    const text = `🔑 Tu clave para recoger tu pedido en la agencia es: *${clave}*\nLlévala junto con tu DNI 🪪\n\n📸 Cuando lo recojas, tómale una fotito a tu pedido y envíanosla por aquí para compartirla en nuestras redes 💕`;
+    cl.disabled = true;
+    H.api('POST', `/chats/${chat}/messages`, { text })
+      .then(() => (H.toast('🔑 Clave enviada'), recargar(content)))
+      .catch((er) => ((cl.disabled = false), H.toast(er.message)));
+    return true;
+  }
+  const rs = ev.target.closest('[data-phres]');
+  if (rs) {
+    rs.disabled = true;
+    H.api('POST', `/chats/${rs.dataset.phres}/resolver`, {})
+      .then(() => (H.toast('✅ Resuelto'), recargar(content)))
+      .catch((er) => ((rs.disabled = false), H.toast(er.message)));
+    return true;
+  }
+  return false;
+}
+
 function cambiarModo(content, modo) {
   if (CB.modo === modo) return;
   CB.modo = modo;
@@ -1079,8 +1274,25 @@ function draw(content) {
   const lista = filtrar(L).sort((a, b) => ((!!b.resolver_at) - (!!a.resolver_at)) || (b.pide_clave - a.pide_clave) || (b.pago_antes - a.pago_antes) || (b.escribio - a.escribio) || ((b.unread > 0) - (a.unread > 0)) || ((b.last_msg_at || 0) - (a.last_msg_at || 0)));
   const porCobrar = filtrar(L, 'todo').reduce((s, x) => s + (['en_agencia', 'falta_abonar'].includes(x.status) ? x.saldo : 0), 0);
   const chips = [['todo', 'En proceso'], ['res', '🆘 Quejas y problemas'], ['clave', '🔑 Piden su clave'], ['guia', '📝 Por enviar guía'], ['camino', '🚚 En camino'], ['agencia', '📦 En agencia'], ['abonar', '💰 Falta abonar'], ['siete', '📞 7+ días en agencia'], ['dada', '🔑✅ Clave enviada'], ['recogido', '✅ Recogieron'], ['no_recogido', '↩️ No recogieron']];
+  const G = grupos(L);
+  CB.pendN = G.clave.length + G.quejas.length + G.llamar.length;
+  const barra = `<div class="cobbar">
+      <div class="search"><span aria-hidden="true">⌕</span><input id="cobq" type="search" placeholder="Buscar nombre, celular, DNI, código" value="${e(CB.q)}" autocomplete="off"></div>
+      ${d.tiendas.length > 1 ? `<select id="cobt" aria-label="Tienda"><option value="0">Todas las tiendas</option>${d.tiendas.map((t) => `<option value="${t.id}" ${CB.tienda === t.id ? 'selected' : ''}>${e(t.name)}</option>`).join('')}</select>` : ''}
+    </div>`;
+  const manuales = `<div class="cobguias">
+      <label class="iconbtn btn-solid cobupbtn${CB.subiendo ? ' off' : ''}"><input type="file" id="cobfotos" accept="image/*,.zip,application/zip" multiple hidden ${CB.subiendo ? 'disabled' : ''}>📸 Subir fotos de guías hechas a mano</label>
+      <label class="iconbtn btn-solid cobupbtn${CB.ob?.cargando ? ' off' : ''}"><input type="file" id="cobolva" accept="image/*" hidden>🧾 Boleta de Olva</label>
+      <span>Las guías de Shalom se crean solas en Despacho al registrar lo empacado. Aquí solo subes las que se hicieron a mano en el mostrador (sueltas o la carpeta .zip de WhatsApp) y las boletas de Olva.</span>
+    </div>
+    ${panelOlva()}
+    ${panelSubida()}`;
+  if (CB.modo === 'hacer') {
+    content.innerHTML = `<div class="cobwrap">${modoBar()}${manuales}${hacerHtml(d, G, tname)}${barra}${listaHacer(d, G, tname)}</div>`;
+    return enlazar(content, L);
+  }
   content.innerHTML = `<div class="cobwrap">${modoBar()}
-    <p class="rsub" style="margin:8px 0 10px">Todas tus tiendas juntas, como una bandeja: las clientas de provincia desde que las agendas hasta que recogen. Toca una para abrir su chat y pasarle la clave.</p>
+    <p class="rsub" style="margin:8px 0 10px">Seguimiento de todas tus tiendas juntas: las clientas de provincia desde que las agendas hasta que recogen. Solo para mirar; el trabajo del día está en «Para hacer hoy».</p>
     <div class="cobtiles">
       ${cnt('res') ? `<button class="cobtile res" data-cobf="res"><b>${cnt('res')}</b><span>🆘 Quejas y problemas</span></button>` : ''}
       <button class="cobtile key" data-cobf="clave"><b>${cnt('clave')}</b><span>🔑 Piden su clave</span></button>
@@ -1089,19 +1301,8 @@ function draw(content) {
       <button class="cobtile" data-cobf="dada"><b>${cnt('dada')}</b><span>🔑✅ Clave enviada${filtrar(L, 'dada').filter((x) => x.escribio).length ? ` · <em style="color:#c0392b;font-style:normal">💬 ${filtrar(L, 'dada').filter((x) => x.escribio).length} escribieron</em>` : ''}</span></button>
       <div class="cobtile"><b>${soles(porCobrar)}</b><span>Por cobrar en agencia</span></div>
     </div>
-    <div class="cobguias">
-      <label class="iconbtn btn-solid cobupbtn${CB.subiendo ? ' off' : ''}"><input type="file" id="cobfotos" accept="image/*,.zip,application/zip" multiple hidden ${CB.subiendo ? 'disabled' : ''}>📸 Subir fotos de guías</label>
-      <button class="iconbtn btn-solid" data-cgopen ${CB.cg?.creando ? 'disabled' : ''}>🚚 Crear guías en Shalom</button>
-      <label class="iconbtn btn-solid cobupbtn${CB.ob?.cargando ? ' off' : ''}"><input type="file" id="cobolva" accept="image/*" hidden>🧾 Boleta de Olva</label>
-      <span>Crea las guías de los pedidos agendados en tu cuenta de Shalom Pro (o sube las fotos de las que hiciste a mano: sueltas o la carpeta .zip que baja WhatsApp): pasan a 🚚 En camino y a ella le llega el aviso.</span>
-    </div>
-    ${panelCrear()}
-    ${panelOlva()}
-    ${panelSubida()}
-    <div class="cobbar">
-      <div class="search"><span aria-hidden="true">⌕</span><input id="cobq" type="search" placeholder="Buscar nombre, celular, DNI, código" value="${e(CB.q)}" autocomplete="off"></div>
-      ${d.tiendas.length > 1 ? `<select id="cobt" aria-label="Tienda"><option value="0">Todas las tiendas</option>${d.tiendas.map((t) => `<option value="${t.id}" ${CB.tienda === t.id ? 'selected' : ''}>${e(t.name)}</option>`).join('')}</select>` : ''}
-    </div>
+    ${manuales}
+    ${barra}
     <div class="chips" style="margin:8px 0 10px">${chips.map(([k, l]) => `<button class="chip${k === 'clave' ? ' keychip' : ''}" data-cobf="${k}" aria-pressed="${CB.f === k}">${l} <span class="n">${cnt(k) || ''}</span></button>`).join('')}</div>
     <div class="cobinbox">${lista.length ? lista.slice(0, 500).map((x) => {
       const t = tname[x.store_id];
@@ -1119,6 +1320,10 @@ function draw(content) {
         <span class="cobend"><small>${hora(x.last_msg_at)}</small>${x.unread ? `<span class="unread">${x.unread}</span>` : ''}<b class="${x.saldo ? '' : 'gpos'}">${x.saldo ? soles(x.saldo) : 'Pagado'}</b></span>
       </button>`;
     }).join('') : '<div class="empty"><b>Nada aquí</b><span>Cuando agendes con ✅ PROVINCIA o registres guías en Envíos, las clientas aparecen aquí solas.</span></div>'}</div></div>`;
+  enlazar(content, L);
+}
+
+function enlazar(content, L) {
   const q = content.querySelector('#cobq');
   let deb;
   q.oninput = () => {
@@ -1175,6 +1380,7 @@ function draw(content) {
     return guardarArreglo(content, Number(id));
   };
   content.onclick = (ev) => {
+    if (clicHacer(content, ev)) return;
     if (ev.target.closest('[data-obx]')) return ((CB.ob = null), draw(content));
     if (ev.target.closest('[data-obenviar]')) {
       const cl = CB.ob?.clave || '';
