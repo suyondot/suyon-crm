@@ -77,7 +77,7 @@ export function seccionDiasEsp(s, t, tz, provCorte = 14) {
     if (x.prov_corte_h != null) partes.push(`provincia sale ese día si se agenda antes de ${hora(x.prov_corte_h)}`);
     if (x.agencia_cerrada) partes.push('las agencias Shalom están CERRADAS (no se puede recoger)');
     else if (x.agencia_hasta != null) partes.push(`las agencias Shalom atienden para recoger solo hasta ${hora(x.agencia_hasta)}`);
-    return `- ${fechaLarga(x.dia)}${x.nota ? ` (${x.nota})` : ''}: ${partes.join('; ')}.`;
+    return `- ${fechaLarga(x.dia)}${x.nota ? ` (${x.nota})` : ''}: ${partes.join('; ').replace(/\.$/, '')}.`;
   });
   const lima = textoDia(entregaAdd(t, tz, s), t, tz);
   const prov = textoDia(provinciaAdd(t, tz, s, provCorte), t, tz);
