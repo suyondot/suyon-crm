@@ -29,7 +29,7 @@ export function entregaAdd(t, tz, s = {}) {
   };
   const e0 = espDe(s, localDay(t, tz));
   const corte = Number(e0?.corte_h ?? s.corte_h ?? 13);
-  let add = ok(0) && p.h < corte ? 0 : 1;
+  let add = ok(0) && p.h + p.m / 60 < corte ? 0 : 1;
   while (add < 10 && !ok(add)) add++;
   return add;
 }
@@ -40,7 +40,7 @@ export function provinciaAdd(t, tz, s = {}, corteBase = 14) {
   const ok = (add) => (p.dow + add) % 7 !== 0 && !cerrado(s, localDay(t + add * DAY, tz));
   const e0 = espDe(s, localDay(t, tz));
   const corte = Number(e0?.prov_corte_h ?? corteBase ?? 14);
-  let add = ok(0) && p.h < corte ? 0 : 1;
+  let add = ok(0) && p.h + p.m / 60 < corte ? 0 : 1;
   while (add < 10 && !ok(add)) add++;
   return add;
 }
@@ -83,14 +83,23 @@ export function seccionDiasEsp(s, t, tz, provCorte = 14) {
   const prov = textoDia(provinciaAdd(t, tz, s, provCorte), t, tz);
   return `\n\n## DÍAS ESPECIALES (fiestas; esto manda sobre tu guía)\n${lineas.join('\n')}\nSi una clienta de Lima confirma AHORA, su pedido llega ${lima}, ${String(horarioDia(s, t, tz)).replace(/\.+$/, '')}. Si una clienta de provincia confirma AHORA (con su adelanto), su pedido sale por la agencia ${prov}. Si te pregunta por qué, dile con cariño que son las fiestas 🎄.`;
 }
-const hora = (h) => { const n = Number(h); const x = n === 12 ? '12 del mediodía' : n < 12 ? `${n} a. m.` : `${n - 12} p. m.`; return (n === 1 || n === 13 ? 'la ' : 'las ') + x; };
+// 30 dic: acepta medias horas (10.5 = «las 10:30 a. m.»)
+const hora = (h) => {
+  const v = Number(h);
+  const n = Math.floor(v);
+  const mm = Math.round((v - n) * 60);
+  const hh = n === 12 || n === 0 ? 12 : n % 12;
+  const x = n === 12 && !mm ? '12 del mediodía' : `${hh}${mm ? `:${String(mm).padStart(2, '0')}` : ''} ${n < 12 ? 'a. m.' : 'p. m.'}`;
+  return (hh === 1 ? 'la ' : 'las ') + x;
+};
 
 // ¿Se puede recoger en la agencia a esta hora? (día con agencias cerradas o pasada su hora de atención → no)
 export function agenciaAbierta(s, t, tz) {
   const e = espDe(s, localDay(t, tz));
   if (!e) return true;
   if (e.agencia_cerrada) return false;
-  if (e.agencia_hasta != null && localParts(t, tz).h >= Number(e.agencia_hasta)) return false;
+  const lp = localParts(t, tz);
+  if (e.agencia_hasta != null && lp.h + lp.m / 60 >= Number(e.agencia_hasta)) return false;
   return true;
 }
 // Texto para el aviso de recojo en fiestas: «Hoy jueves 24 la agencia atiende solo hasta las 4 p. m. y mañana está cerrada (abre el sábado 26).»
@@ -111,5 +120,5 @@ export function avisoAgencia(s, t, tz) {
     const abre = localDay(t + add * DAY, tz);
     partes.push(`${add === 2 ? 'mañana' : 'los próximos días'} está cerrada (abre el ${fechaLarga(abre).replace(/ de \S+$/, '')})`);
   }
-  return partes.length ? partes.join(' y ') + ' 🎄' : '';
+  return partes.length ? partes.join(' y ') + ` ${hoy?.emoji || '🎄'}` : '';
 }
