@@ -836,6 +836,9 @@ r.post('/admin/bot-ajustes', async (c) => {
   const sets = [];
   const vals = [];
   for (const k of ['ia_prompt', 'ia_knowledge']) if (typeof b[k] === 'string') { sets.push(`${k} = ?`); vals.push(b[k]); }
+  // Días especiales (feriados) también en tiendas de otra empresa del grupo (Angelo)
+  if ('dias_esp' in b) { sets.push('dias_esp = ?'); vals.push(SETTING_RULES.dias_esp(b.dias_esp)); }
+  if (b.ver_settings) { const r0 = await db.prepare('SELECT dias_esp FROM bot_settings WHERE store_id = ?').bind(id).first(); if (!('dias_esp' in b)) return c.json({ ok: true, dias_esp: r0?.dias_esp || null }); }
   // Agregar o reemplazar una sección «## titulo» del prompt sin mandar el prompt entero
   if (typeof b.bloque_titulo === 'string' && typeof b.bloque === 'string' && typeof b.ia_prompt !== 'string') {
     const cur = (await db.prepare('SELECT ia_prompt FROM bot_settings WHERE store_id = ?').bind(id).first())?.ia_prompt || '';
