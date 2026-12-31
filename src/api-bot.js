@@ -80,7 +80,7 @@ const SETTING_RULES = {
     const n = (x, d) => (x == null || x === '' ? undefined : Math.min(Math.max(Math.round(Number(x) * 2) / 2, 0), 24)); // medias horas (10.5 = 10:30)
     const out = a.filter((x) => x && /^\d{4}-\d{2}-\d{2}$/.test(x.dia || '')).slice(0, 30).map((x) => JSON.parse(JSON.stringify({
       dia: x.dia, cerrado: x.cerrado ? 1 : undefined, horario: x.horario ? clip(String(x.horario).trim(), 60) : undefined,
-      corte_h: n(x.corte_h), prov_corte_h: n(x.prov_corte_h), agencia_hasta: n(x.agencia_hasta), agencia_cerrada: x.agencia_cerrada ? 1 : undefined, emoji: x.emoji ? clip(String(x.emoji).trim(), 8) : undefined, nota: x.nota ? clip(String(x.nota).trim(), 40) : undefined,
+      corte_h: n(x.corte_h), prov_corte_h: n(x.prov_corte_h), agencia_hasta: n(x.agencia_hasta), agencia_cerrada: x.agencia_cerrada ? 1 : undefined, emoji: x.emoji ? clip(String(x.emoji).trim(), 8) : undefined, aviso: x.aviso ? clip(String(x.aviso).replace(/\s+/g, ' ').trim(), 220) : undefined, nota: x.nota ? clip(String(x.nota).trim(), 40) : undefined,
     })));
     return out.length ? JSON.stringify(out) : null;
   },

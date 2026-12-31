@@ -120,5 +120,6 @@ export function avisoAgencia(s, t, tz) {
     const abre = localDay(t + add * DAY, tz);
     partes.push(`${add === 2 ? 'mañana' : 'los próximos días'} está cerrada (abre el ${fechaLarga(abre).replace(/ de \S+$/, '')})`);
   }
-  return partes.length ? partes.join(' y ') + ` ${hoy?.emoji || '🎄'}` : '';
+  // 30 dic: frase propia del día (Año Nuevo: «luce tus prendas…»)
+  return partes.length ? partes.join(' y ') + ` ${hoy?.emoji || '🎄'}` + (hoy?.aviso ? ` ${hoy.aviso}` : '') : '';
 }
