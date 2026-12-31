@@ -105,6 +105,8 @@ export function cfgForChat(store, chat) {
   if (t) {
     cfg.precios = { ...t.precios };
     if (t.adelanto != null) cfg.adelanto = Number(t.adelanto) || 0;
+    // 30 dic: el tramo puede guardar su adelanto en % (Short Fajero: antes 50 %, desde hoy S/50 fijo)
+    if (t.adelanto_pct != null) cfg.adelanto_pct = Number(t.adelanto_pct) || 0;
     if (t.mayor_desde != null) { cfg.mayor_desde = Number(t.mayor_desde) || 0; cfg.mayor_unit = Number(t.mayor_unit) || 0; }
   }
   return cfg;

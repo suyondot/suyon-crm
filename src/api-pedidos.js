@@ -459,6 +459,7 @@ r.patch('/stores/:id/pedidos-config', async (c) => {
           for (const [k, v] of Object.entries(t?.precios || {})) if (Number(k) > 0 && Number(v) > 0) pr[Number(k)] = Math.round(Number(v) * 100) / 100;
           const x = { hasta: Math.round(Number(t?.hasta) || 0), precios: pr };
           if (t?.adelanto != null && t.adelanto !== '') x.adelanto = Math.max(0, Number(t.adelanto) || 0);
+          if (t?.adelanto_pct != null && t.adelanto_pct !== '') x.adelanto_pct = Math.min(100, Math.max(0, Number(t.adelanto_pct) || 0));
           if (t?.mayor_desde != null && t.mayor_desde !== '') { x.mayor_desde = Math.max(0, Math.round(Number(t.mayor_desde) || 0)); x.mayor_unit = Math.max(0, Number(t.mayor_unit) || 0); }
           return x;
         })
